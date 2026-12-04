@@ -91,7 +91,6 @@ impl Lightforge {
         Task::batch([
             self.reload(choice.code),
             self.check_client(),
-            Task::done(Message::AutoUpdateAddons),
             // The popular list is per flavor, so it follows the selection for
             // the same reason the installed list does.
             match self.addon_tab == AddonTab::Browse {

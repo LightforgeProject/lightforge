@@ -128,7 +128,7 @@ impl Lightforge {
                 self.config.addon_manager = on;
                 self.save_config();
                 if on {
-                    return Ok(Task::done(Message::AutoUpdateAddons));
+                    return Ok(Task::none());
                 }
                 // Back and forward must not lead to a page that is gone.
                 self.visited.retain(|screen| *screen != Screen::Addons);
@@ -379,36 +379,9 @@ impl Lightforge {
         })
     }
 
-    /// Updating: checking, the bulk update, and the unattended pass before Play.
+    /// Updating: checking, the bulk update, and the end of the pass before Play.
     fn update_addon_updates(&mut self, message: Message) -> Result<Task<Message>, Message> {
         Ok(match message {
-            Message::AutoUpdateAddons => {
-                // Not while a game runs (the prefix is asked too) or the user's
-                // own addon work is: both write the same directory.
-                if !self.config.addon_manager
-                    || self.addon_auto_running
-                    || self.addons_busy
-                    || self.in_play()
-                    || self.addon_auto_done.contains(&self.selected.code)
-                {
-                    return Ok(Task::none());
-                }
-                self.addon_auto_done.push(self.selected.code.clone());
-                self.addon_auto_running = true;
-                let (tx, _rx) = tokio::sync::watch::channel(addonwork::Progress::default());
-                Task::perform(
-                    addonwork::auto_update(
-                        self.http.clone(),
-                        self.layout.clone(),
-                        self.selected.code.clone(),
-                        self.config.addon_channel,
-                        self.config.addon_auto_update,
-                        tx,
-                    ),
-                    |result| Message::AutoUpdateFinished(result.map(|r| r.map(Box::new))),
-                )
-            }
-
             Message::AutoUpdateFinished(result) => {
                 self.addon_auto_running = false;
                 let mut tasks = Vec::new();

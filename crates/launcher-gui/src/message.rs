@@ -575,8 +575,6 @@ pub(crate) enum Message {
     AddonManager(bool),
     /// Whether addons update themselves unless they say otherwise.
     AddonAutoUpdateDefault(bool),
-    /// Update whatever updates itself, for the product on screen.
-    AutoUpdateAddons,
     /// `None` when there was nothing to update.
     AutoUpdateFinished(Result<Option<Box<lightforge_core::addons::Report>>, Problem>),
     SettingsTab(SettingsTab),

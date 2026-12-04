@@ -309,11 +309,32 @@ impl Lightforge {
         self.status = "pre-flight…".to_owned();
         self.launching = Some(code.clone());
 
-        // Wait for an addon pass extracting into what the client reads.
-        if self.addon_auto_running && !matches!(what, Launch::Client) {
-            self.status = "finishing addon updates…".to_owned();
-            self.launch_after_addons = Some((what, code));
-            return Task::none();
+        // Addons update on the first launch of a game this session, never at
+        // startup: a launcher that starts downloading when opened looks wrong.
+        // Not beside a running game (the prefix is asked too) or the user's
+        // own addon work: all of them write the same directory.
+        if self.config.addon_manager
+            && matches!(what, Launch::Game | Launch::BattleNet)
+            && !self.addons_busy
+            && self.playing.is_empty()
+            && !self.addon_auto_done.contains(&code)
+        {
+            self.status = "updating addons…".to_owned();
+            self.addon_auto_done.push(code.clone());
+            self.addon_auto_running = true;
+            self.launch_after_addons = Some((what, code.clone()));
+            let (tx, _rx) = tokio::sync::watch::channel(addonwork::Progress::default());
+            return Task::perform(
+                addonwork::auto_update(
+                    self.http.clone(),
+                    self.layout.clone(),
+                    code,
+                    self.config.addon_channel,
+                    self.config.addon_auto_update,
+                    tx,
+                ),
+                |result| Message::AutoUpdateFinished(result.map(|r| r.map(Box::new))),
+            );
         }
 
         // The client drops commands until it has signed in.

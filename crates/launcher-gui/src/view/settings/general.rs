@@ -47,10 +47,10 @@ impl Lightforge {
                 "Keep addons up to date",
                 "Once per game per session, before you play.",
                 self.hint(
-                    "When Lightforge starts, and again the first time you switch to another \
-                     game. A launch waits for it rather than writing into the AddOns folder the \
-                     client is reading. An addon can opt out on its own, and an ignored addon \
-                     never moves either way.",
+                    "When you press Play, the first time for each game. The game starts once \
+                     the addons are written, never while the client is reading the AddOns \
+                     folder. An addon can opt out on its own, and an ignored addon never moves \
+                     either way.",
                 ),
                 switch("addon auto update", self.config.addon_auto_update, Message::AddonAutoUpdateDefault),
             ),
