@@ -78,6 +78,17 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="1.0.0-beta.15" date="2026-12-16">
+      <description>
+        <p>
+          A fix update. The high-resolution texture switch is gone, with a
+          Delete for textures already downloaded, addons update on the first
+          Play instead of at startup, and extra multi-box clients start in
+          Seamless Battle.net Mode when a game has its own Proton build.
+        </p>
+      </description>
+      <url>https://github.com/LightforgeProject/lightforge/blob/main/RELEASES.md</url>
+    </release>
     <release version="1.0.0-beta.14" date="2026-11-27">
       <description>
         <p>
