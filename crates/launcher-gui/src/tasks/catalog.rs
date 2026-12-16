@@ -72,15 +72,10 @@ pub async fn offerings(
     http: Option<Http>,
     code: ProductCode,
     region: Region,
-    optional_tags: Vec<String>,
     store: Option<PathBuf>,
 ) -> Result<lightforge_core::tact::install::Offerings, String> {
     let http = http.ok_or_else(|| NO_HTTP.to_owned())?;
-    let options = InstallOptions {
-        region,
-        optional_tags,
-        ..InstallOptions::default()
-    };
+    let options = InstallOptions { region, ..InstallOptions::default() };
     // Reading the indices is disk work, so it stays off the runtime's
     // threads; a store that will not open is priced as empty.
     let probe = match store {

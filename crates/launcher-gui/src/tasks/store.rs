@@ -252,11 +252,10 @@ pub async fn optional_plan(
     layout: Layout,
     code: ProductCode,
     name: String,
-    remaining: Vec<String>,
 ) -> Result<lightforge_core::tact::reclaim::Reclaim, String> {
     let http = http.ok_or_else(|| NO_HTTP.to_owned())?;
     let install = layout.wow_install(&code);
-    lightforge_core::tact::reclaim::plan_optional(&http, &install, &code, &name, &remaining)
+    lightforge_core::tact::reclaim::plan_optional(&http, &install, &code, &name, &[])
         .await
         .map_err(|e| chain(&e))
 }

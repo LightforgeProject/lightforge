@@ -597,17 +597,15 @@ impl Lightforge {
             code: code.clone(),
             label: self.selected.label.clone(),
             stage: DialogStage::Calculating,
-            high_res: self.opted_optional(&code).iter().any(|t| t == HIGH_RES),
             targets,
             chosen,
         });
-        // Priced without opt-ins, against the existing store.
+        // Priced against the existing store.
         Task::perform(
             tasks::offerings(
                 self.http.clone(),
                 code.clone(),
                 self.build_region(&code),
-                Vec::new(),
                 Some(self.layout.wow_install(&code)),
             ),
             move |result| Message::InstallOffered(code.clone(), Box::new(result)),
@@ -629,12 +627,6 @@ impl Lightforge {
             if let Err(e) = self.target_install(&dialog.code, &target.id) {
                 self.error = Some(e.into());
                 return Task::none();
-            }
-        }
-        if let DialogStage::Ready(offerings) = &dialog.stage {
-            let offered = offerings.optional_bytes.iter().any(|(t, b)| t == HIGH_RES && *b > 0);
-            if offered {
-                self.set_optional(&dialog.code, HIGH_RES, dialog.high_res);
             }
         }
         self.install_dialog = None;

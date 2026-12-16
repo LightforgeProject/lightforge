@@ -14,14 +14,12 @@ pub struct TransferState {
     ///
     /// The size of the job, not the product.
     pub remaining: Option<u64>,
-    /// Optional content this build offers, as the manifest named it.
-    pub optional: Vec<String>,
 }
 
 /// Download `code` into its install directory, publishing progress to `tx`.
 ///
 /// A paused transfer is not an error; the next run resumes from the store.
-// Eight arguments, all of them a distinct input to one transfer; a struct
+// Seven arguments, all of them a distinct input to one transfer; a struct
 // here would only move the same list one level out.
 #[allow(clippy::too_many_arguments)]
 pub async fn download(
@@ -31,7 +29,6 @@ pub async fn download(
     region: Region,
     locale: String,
     limit_bytes_per_second: u64,
-    optional_tags: Vec<String>,
     pre_download: bool,
     cancel: Cancel,
     tx: tokio::sync::watch::Sender<TransferState>,
@@ -91,7 +88,6 @@ pub async fn download(
                     geo_country,
                     // Empty for a new install: its product config decides.
                     flavor: layout.known_flavor(&code).unwrap_or_default().to_owned(),
-                    optional_tags: optional_tags.clone(),
                     // Tighter than the CLI's 4 GiB: nobody watches a launcher.
                     checkpoint_bytes: 512 * 1024 * 1024,
                     limit_bytes_per_second,
@@ -108,7 +104,6 @@ pub async fn download(
                 let mut last = Instant::now() - Duration::from_secs(1);
                 let mut stage = String::from("preparing");
                 let mut remaining = None;
-                let mut optional: Vec<String> = Vec::new();
                 // A stage event carries no progress, so the last figures stay.
                 let mut latest = Progress::default();
 
@@ -126,9 +121,6 @@ pub async fn download(
                             if let Event::Planned { bytes, .. } = other {
                                 remaining = Some(*bytes);
                             }
-                            if let Event::Optional { names } = other {
-                                optional = names.clone();
-                            }
                             stage = describe(other);
                             latest
                         }
@@ -137,7 +129,6 @@ pub async fn download(
                         stage: stage.clone(),
                         progress,
                         remaining,
-                        optional: optional.clone(),
                     });
                 };
 

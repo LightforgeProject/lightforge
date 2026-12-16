@@ -303,11 +303,10 @@ pub(crate) enum Message {
     ClearShaderCache,
     /// `true` when there was a cache to delete.
     ShaderCacheCleared(Result<bool, String>),
-    /// Opt in or out of one optional download, by manifest tag name. On starts
-    /// the download; off asks whether to delete what it fetched.
-    OptionalContent(String, bool),
-    /// What the open Game Settings product's optional download weighs.
-    OptionalSized(ProductCode, Box<Result<lightforge_core::tact::install::Offerings, String>>),
+    /// How much of the texture pack the open Game Settings product has on disk.
+    TexturesFound(ProductCode, Box<Result<lightforge_core::tact::install::Offerings, String>>),
+    /// Work out what deleting the texture pack would free, then ask.
+    DeleteTextures,
     /// What deleting an optional download's files would free.
     OptionalPlanned(Result<Box<lightforge_core::tact::reclaim::Reclaim>, String>),
     /// Leave the files an option fetched where they are.
@@ -446,7 +445,6 @@ pub(crate) enum Message {
     ProtonSizes(Vec<(PathBuf, u64)>),
     StorageMeasured(Box<storage::Report>),
     InstallOffered(ProductCode, Box<Result<Offerings, String>>),
-    InstallHighRes(bool),
     InstallTarget(usize),
     InstallCancel,
     InstallStart,

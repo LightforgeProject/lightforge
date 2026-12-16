@@ -289,7 +289,6 @@ impl Lightforge {
                 self.build_region(&code),
                 self.config.locale_for(&code).to_owned(),
                 self.config.download_limit_bytes(),
-                self.opted_optional(&code),
                 self.queue[next].pre_download,
                 cancel,
                 tx,
@@ -362,33 +361,6 @@ impl Lightforge {
             ),
             move |result| Message::CancelCleaned(code.clone(), result),
         )
-    }
-
-    /// The optional downloads a product is opted into, limited to the ones
-    /// Lightforge offers; see [`offered_only`].
-    pub(crate) fn opted_optional(&self, code: &ProductCode) -> Vec<String> {
-        offered_only(
-            self.config.product(code).map(|p| p.profile.optional_content.as_slice()).unwrap_or(&[]),
-        )
-    }
-
-    /// Record what a build offers, if it has changed.
-    ///
-    /// Saved, not held in memory: the list is the only thing standing
-    /// between the settings panel and a hardcoded guess, and a guess is what
-    /// put a 37 GiB texture pack in a plan nobody asked for.
-    pub(crate) fn remember_optional(&mut self, code: &ProductCode, offered: Vec<String>) {
-        let changed = self
-            .config
-            .product(code)
-            .is_some_and(|p| p.profile.optional_available != offered);
-        if !changed {
-            return;
-        }
-        if let Some(product) = self.config.product_mut(code) {
-            product.profile.optional_available = offered;
-        }
-        self.save_config();
     }
 
     /// The queue as the next start should find it.
@@ -480,19 +452,6 @@ impl Lightforge {
             });
         }
         self.saved_queue = self.queue_snapshot();
-    }
-
-    /// Opt one product in or out of one optional download.
-    pub(crate) fn set_optional(&mut self, code: &ProductCode, name: &str, on: bool) {
-        if let Some(product) = self.config.product_mut(code) {
-            let list = &mut product.profile.optional_content;
-            list.retain(|n| n != name);
-            if on {
-                list.push(name.to_owned());
-                list.sort();
-            }
-        }
-        self.save_config();
     }
 
     /// Whether a download, running or waiting, writes into `install`. What it

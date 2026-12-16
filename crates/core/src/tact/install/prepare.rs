@@ -109,9 +109,9 @@ pub struct Offerings {
     /// Encoded bytes to fetch for the game with no optional content at all:
     /// all of it without a store, only what the store lacks with one.
     pub base_bytes: u64,
-    /// What each optional download adds on top of [`Offerings::base_bytes`],
-    /// in the order of [`Offerings::optional`].
-    pub optional_bytes: Vec<(String, u64)>,
+    /// Encoded bytes of each option's own files the store already holds, in
+    /// the order of [`Offerings::optional`]. Zero without a store.
+    pub optional_present: Vec<(String, u64)>,
 }
 
 /// The build a run targets, the live one or with [`Options::stage`] the one
@@ -159,17 +159,18 @@ pub async fn offerings(
     let tags = base_tags.clone().with_optional(options.optional_tags.clone());
 
     let missing = |ekey: &EKey| store.is_none_or(|probe| !probe.has(ekey));
-    let bytes = |tags: &TagSet| {
-        manifest.select(tags).iter().filter(|e| missing(&e.ekey)).map(|e| e.size).sum::<u64>()
+    let bytes = |tags: &TagSet, fetched: bool| {
+        manifest.select(tags).iter().filter(|e| missing(&e.ekey) == fetched).map(|e| e.size).sum::<u64>()
     };
     let wanted = manifest.select(&tags);
     let optional = manifest.optional_names(&tags);
-    let base_bytes = bytes(&base_tags);
-    let optional_bytes = optional
+    let base_bytes = bytes(&base_tags, true);
+    let base_present = bytes(&base_tags, false);
+    let optional_present = optional
         .iter()
         .map(|name| {
-            let with = bytes(&base_tags.clone().with_optional([name.clone()]));
-            (name.clone(), with.saturating_sub(base_bytes))
+            let with = bytes(&base_tags.clone().with_optional([name.clone()]), false);
+            (name.clone(), with.saturating_sub(base_present))
         })
         .collect();
     Ok(Offerings {
@@ -178,7 +179,7 @@ pub async fn offerings(
         wanted_files: wanted.len(),
         wanted_bytes: wanted.iter().map(|e| e.size).sum(),
         base_bytes,
-        optional_bytes,
+        optional_present,
     })
 }
 

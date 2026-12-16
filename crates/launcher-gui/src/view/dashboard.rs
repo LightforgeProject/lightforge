@@ -327,17 +327,6 @@ impl Lightforge {
             left = self.pre_download_lines(left);
         }
 
-        // What would come beyond the base game (37 GiB of textures on Forever).
-        let opted = self.opted_optional(&self.selected.code);
-        if !opted.is_empty() && matches!(action, ActionState::Install | ActionState::Update { .. })
-        {
-            let names: Vec<String> = opted.iter().map(|t| optional_label(t)).collect();
-            left = left.push(muted(
-                format!("includes optional content: {}", names.join(", ")),
-                theme::CAPTION,
-            ));
-        }
-
         left.push(self.product_links()).into()
     }
 

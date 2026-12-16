@@ -190,46 +190,34 @@ impl Lightforge {
             ));
         }
 
-        // Only where the build has textures behind the option.
-        if let Some(bytes) = settings.textures_bytes {
-            let on = self.opted_optional(&settings.code).iter().any(|n| n == HIGH_RES);
+        // Only where an earlier opt-in left the pack on disk.
+        if let Some(bytes) = settings.textures_found {
             let working = matches!(
                 settings.textures,
                 TexturesStep::Planning | TexturesStep::Removing
             );
-            let about = match (&settings.textures, on) {
-                (TexturesStep::Planning, _) => "Working out what can be deleted…".to_owned(),
-                (TexturesStep::Removing, _) => {
+            let about = match &settings.textures {
+                TexturesStep::Planning => "Working out what can be deleted…".to_owned(),
+                TexturesStep::Removing => {
                     "Deleting the textures. This rewrites game archives and takes a minute."
                         .to_owned()
                 }
-                (_, true) => format!("Downloaded and kept up to date, {}.", size_of(bytes)),
-                (_, false) => format!(
-                    "Sharper textures, {}. Switching on starts the download.",
+                _ => format!(
+                    "{} on disk from an earlier download. Lightforge no longer \
+                     downloads or updates them.",
                     size_of(bytes)
                 ),
             };
-            let switch: Element<'a, Message> = match working || self.locked() {
-                true => iced::widget::toggler(on)
-                    .size(theme::tap_text(20.0))
-                    .style(theme::switch)
-                    .into(),
-                false => clickable(
-                    "high res textures",
-                    iced::widget::toggler(on)
-                        .on_toggle(|on| Message::OptionalContent(HIGH_RES.to_owned(), on))
-                        .size(theme::tap_text(20.0))
-                        .style(theme::switch),
-                ),
-            };
-            rows.push(setting(optional_label(HIGH_RES), about, None, switch));
+            let delete = secondary("Delete", Message::DeleteTextures)
+                .enabled(!working && !self.locked() && !matches!(settings.textures, TexturesStep::Ask(_)));
+            rows.push(setting("High-resolution textures", about, None, delete));
 
             // The question, in the group it belongs to, once it is asked.
             if let TexturesStep::Ask(plan) = &settings.textures {
                 rows.push(setting(
-                    "Delete the texture files too?",
+                    "Delete the texture files?",
                     format!(
-                        "Switched off. Deleting them frees {} and leaves everything else alone.",
+                        "Deleting them frees {} and leaves everything else alone.",
                         size_of(plan.freed)
                     ),
                     None,

@@ -480,9 +480,6 @@ impl Lightforge {
     fn update_install_dialog(&mut self, message: Message) -> Result<Task<Message>, Message> {
         Ok(match message {
             Message::InstallOffered(code, result) => {
-                if let Ok(offerings) = result.as_ref() {
-                    self.remember_optional(&code, offerings.optional.clone());
-                }
                 if let Some(dialog) = self.install_dialog.as_mut().filter(|d| d.code == code) {
                     dialog.stage = match *result {
                         Ok(offerings) => DialogStage::Ready(Box::new(offerings)),
@@ -492,12 +489,6 @@ impl Lightforge {
                 Task::none()
             }
 
-            Message::InstallHighRes(on) => {
-                if let Some(dialog) = self.install_dialog.as_mut() {
-                    dialog.high_res = on;
-                }
-                Task::none()
-            }
 
             Message::InstallTarget(index) => {
                 if let Some(dialog) = self.install_dialog.as_mut() {

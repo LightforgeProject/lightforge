@@ -2,14 +2,13 @@
 
 use crate::*;
 
-/// What INSTALL opens before anything downloads: where it goes, what it
-/// costs, and whether to include high-resolution textures.
+/// What INSTALL opens before anything downloads: where it goes and what it
+/// costs.
 #[derive(Debug, Clone)]
 pub(crate) struct InstallDialog {
     pub(crate) code: ProductCode,
     pub(crate) label: String,
     pub(crate) stage: DialogStage,
-    pub(crate) high_res: bool,
     /// Every drive this game could go on, main first.
     pub(crate) targets: Vec<InstallTarget>,
     /// Index into `targets`.
@@ -235,9 +234,9 @@ pub(crate) struct GameSettings {
     pub(crate) confirm: Option<(PathBuf, BackupAction)>,
     /// The last outcome: a sentence, or what went wrong.
     pub(crate) note: Option<Result<String, String>>,
-    /// What the texture pack weighs, `None` until the manifest has said or
-    /// when this build has none behind the option.
-    pub(crate) textures_bytes: Option<u64>,
+    /// What an earlier opt-in left of the texture pack on disk, `None` until
+    /// the store has been read or when there is none.
+    pub(crate) textures_found: Option<u64>,
     /// Where deleting the texture pack stands.
     pub(crate) textures: TexturesStep,
     /// The library picked to move the game to, by id.
@@ -251,7 +250,7 @@ pub(crate) struct GameSettings {
     pub(crate) cache_cleared: bool,
 }
 
-/// The question asked when the high-resolution textures are switched off.
+/// Deleting high-resolution textures an earlier opt-in left on disk.
 #[derive(Debug, Clone, Default)]
 pub(crate) enum TexturesStep {
     #[default]
