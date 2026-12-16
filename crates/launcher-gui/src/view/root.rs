@@ -29,25 +29,30 @@ impl Lightforge {
         };
 
         // The download manager, top right on every screen, under its button.
-        // The setup note sits there too, under the manager when both want it.
-        let overlay: Option<Element<Message>> =
+        // The setup note sits there too, under the manager when both want it,
+        // but below the band: it is no dropdown, and the band's Battle.net
+        // button is under that corner.
+        let under_header = theme::XL + theme::LG;
+        let overlay: Option<(Element<Message>, f32)> =
             match (self.manager_open && !self.queue.is_empty(), &self.setup_notice) {
-                (true, _) => Some(self.manager()),
-                (false, Some(missing)) => Some(setup_notice(missing)),
+                (true, _) => Some((self.manager(), under_header)),
+                (false, Some(missing)) => {
+                    let band = if self.shows_band() { strip_height() + theme::SM } else { 0.0 };
+                    Some((setup_notice(missing), under_header + band))
+                }
                 (false, None) => None,
             };
-        // Clicks inside a panel never reach the dismissal beneath.
-        let overlay = overlay.map(|panel| focus::layer(mouse_area(panel).on_press(Message::MenuClick)));
 
         let screen = match overlay {
-            Some(panel) => stack![
+            Some((panel, top)) => stack![
                 screen,
-                container(panel)
+                // Clicks inside a panel never reach the dismissal beneath.
+                container(focus::layer(mouse_area(panel).on_press(Message::MenuClick)))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .align_x(Alignment::End)
                     .align_y(Alignment::Start)
-                    .padding([theme::XL + theme::LG, theme::LG]),
+                    .padding(iced::Padding { top, right: theme::LG, bottom: 0.0, left: theme::LG }),
             ]
             .into(),
             None => screen,
@@ -150,6 +155,7 @@ fn setup_notice(missing: &str) -> Element<'_, Message> {
         column![
             text(missing).size(theme::BODY),
             row![
+                secondary("Ignore", Message::ShowSetupNotice(false)).enabled(true),
                 Space::new().width(Length::Fill),
                 secondary("Close", Message::SetupNoticeClose).enabled(true),
                 secondary("Open setup", Message::SetupNoticeOpen).enabled(true),

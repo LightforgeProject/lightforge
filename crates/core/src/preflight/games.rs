@@ -111,6 +111,17 @@ pub fn wait_for_exit(pid: u32) -> std::io::Result<()> {
 }
 
 fn collect_games(system: &System, layout: &Layout) -> Vec<GameProcess> {
+    games_with_paths(system, layout).into_iter().map(|(game, _)| game).collect()
+}
+
+/// [`games_running`], each with its `argv[0]`: the Windows path Wine started.
+pub(super) fn games_running_with_paths(layout: &Layout) -> Vec<(GameProcess, String)> {
+    let mut system = System::new();
+    refresh(&mut system);
+    games_with_paths(&system, layout)
+}
+
+fn games_with_paths(system: &System, layout: &Layout) -> Vec<(GameProcess, String)> {
     let prefixes = owned_prefixes(layout);
 
     system
@@ -125,7 +136,8 @@ fn collect_games(system: &System, layout: &Layout) -> Vec<GameProcess> {
             if !belongs_to(proc.environ(), &prefixes) {
                 return None;
             }
-            Some(GameProcess { pid: pid.as_u32(), name })
+            let argv0 = proc.cmd().first().map(|a| a.to_string_lossy().into_owned()).unwrap_or_else(|| name.clone());
+            Some((GameProcess { pid: pid.as_u32(), name }, argv0))
         })
         .collect()
 }

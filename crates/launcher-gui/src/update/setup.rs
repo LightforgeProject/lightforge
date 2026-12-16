@@ -35,7 +35,12 @@ impl Lightforge {
                 // Not under the first run, which has its own setup step.
                 match &status {
                     Some(status) if status.is_ready() => self.setup_notice = None,
-                    Some(status) if !self.setup_notice_seen && !self.setup_running && self.wizard.is_none() => {
+                    Some(status)
+                        if !self.setup_notice_seen
+                            && !self.config.setup_notice_muted
+                            && !self.setup_running
+                            && self.wizard.is_none() =>
+                    {
                         let missing: Vec<&str> = status.outstanding().iter().map(|step| step.label()).collect();
                         self.setup_notice = Some(format!("Setup is not finished: {} missing", missing.join(", ")));
                         self.setup_notice_seen = true;
@@ -80,6 +85,15 @@ impl Lightforge {
 
             Message::SetupNoticeClose => {
                 self.setup_notice = None;
+                Task::none()
+            }
+
+            Message::ShowSetupNotice(show) => {
+                self.config.setup_notice_muted = !show;
+                self.save_config();
+                if !show {
+                    self.setup_notice = None;
+                }
                 Task::none()
             }
 

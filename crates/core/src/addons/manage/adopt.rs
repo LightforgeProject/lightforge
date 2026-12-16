@@ -97,6 +97,9 @@ pub async fn adopt(
             name: name.clone(),
             file_id: found.file_id.clone(),
             folders: folders.clone(),
+            // Another client (CurseForge's app, WowUp) likely installed it and
+            // keeps it current; both updating would fetch every build twice.
+            auto_update: Some(false),
             // Adopted: when it arrived is unknown.
             ..Record::default()
         });

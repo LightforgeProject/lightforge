@@ -154,14 +154,15 @@ impl Lightforge {
                     working: false,
                     confirm: None,
                     note: None,
-                    textures_bytes: None,
+                    textures_found: None,
                     textures: TexturesStep::Idle,
                     move_to: None,
                     leftovers: lightforge_core::migrate::leftovers(&self.layout, &self.selected.code),
                     leftover_confirm: None,
                     cache_cleared: false,
                 });
-                // Only if the manifest offers it (retail's does not).
+                // Up to beta.14 the texture pack was fetched on request; a
+                // store still holding some of it gets a Delete.
                 let code = self.selected.code.clone();
                 Task::batch([
                     self.list_backups(),
@@ -170,10 +171,9 @@ impl Lightforge {
                             self.http.clone(),
                             code.clone(),
                             self.build_region(&code),
-                            self.opted_optional(&code),
-                            None,
+                            Some(self.layout.wow_install(&code)),
                         ),
-                        move |result| Message::OptionalSized(code.clone(), Box::new(result)),
+                        move |result| Message::TexturesFound(code.clone(), Box::new(result)),
                     ),
                 ])
             }
@@ -284,14 +284,14 @@ impl Lightforge {
         Task::perform(async { tokio::time::sleep(ENV_SAVE_AFTER).await }, move |()| Message::EnvSettled(edit))
     }
 
-    /// Optional downloads such as the high-resolution textures: sizing, adding, removing.
+    /// High-resolution textures an earlier opt-in left on disk: finding and deleting them.
     fn update_optional_content(&mut self, message: Message) -> Result<Task<Message>, Message> {
         Ok(match message {
-            Message::OptionalSized(code, result) => {
+            Message::TexturesFound(code, result) => {
                 if let (Ok(offerings), Some(settings)) = (&*result, self.game_settings.as_mut()) {
                     if settings.code == code {
-                        settings.textures_bytes = offerings
-                            .optional_bytes
+                        settings.textures_found = offerings
+                            .optional_present
                             .iter()
                             .find(|(tag, _)| tag == HIGH_RES)
                             .map(|(_, bytes)| *bytes)
@@ -301,28 +301,18 @@ impl Lightforge {
                 Task::none()
             }
 
-            Message::OptionalContent(name, on) => {
-                let code = self.selected.code.clone();
-                self.set_optional(&code, &name, on);
-                if on {
-                    // Switching it on starts a download: out of the popup,
-                    // onto the page with its bar.
-                    self.game_settings = None;
-                    return Ok(self.enqueue_for(code));
-                }
+            Message::DeleteTextures => {
                 let Some(settings) = self.game_settings.as_mut() else {
                     return Ok(Task::none());
                 };
                 settings.note = None;
                 settings.textures = TexturesStep::Planning;
-                let remaining = self.opted_optional(&code);
                 Task::perform(
                     tasks::optional_plan(
                         self.http.clone(),
                         self.layout.clone(),
-                        code,
-                        name,
-                        remaining,
+                        settings.code.clone(),
+                        HIGH_RES.to_owned(),
                     ),
                     |result| Message::OptionalPlanned(result.map(Box::new)),
                 )
@@ -332,15 +322,16 @@ impl Lightforge {
                 if let Some(settings) = self.game_settings.as_mut() {
                     settings.textures = TexturesStep::Idle;
                     match result {
+                        // Everything found is shared with a build still on disk.
                         Ok(plan) if plan.entries.is_empty() => {
-                            settings.note =
-                                Some(Ok("Switched off. No texture files are installed.".to_owned()))
+                            settings.textures_found = None;
+                            settings.note = Some(Ok(
+                                "Nothing to delete: another installed version uses these files.".to_owned(),
+                            ))
                         }
                         Ok(plan) => settings.textures = TexturesStep::Ask(plan),
                         Err(e) => {
-                            settings.note = Some(Err(format!(
-                                "Switched off, but the files could not be listed: {e}"
-                            )))
+                            settings.note = Some(Err(format!("Could not list the texture files: {e}")))
                         }
                     }
                 }
@@ -350,9 +341,6 @@ impl Lightforge {
             Message::KeepOptional => {
                 if let Some(settings) = self.game_settings.as_mut() {
                     settings.textures = TexturesStep::Idle;
-                    settings.note = Some(Ok(
-                        "Switched off. The files stay on disk until you delete them.".to_owned(),
-                    ));
                 }
                 Task::none()
             }
@@ -383,6 +371,9 @@ impl Lightforge {
             Message::OptionalRemoved(result) => {
                 if let Some(settings) = self.game_settings.as_mut() {
                     settings.textures = TexturesStep::Idle;
+                    if result.is_ok() {
+                        settings.textures_found = None;
+                    }
                     settings.note = Some(match result {
                         Ok(freed) => Ok(format!("Deleted the textures, {} freed.", size_of(freed))),
                         Err(e) => Err(e.to_string()),

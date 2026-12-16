@@ -111,9 +111,6 @@ async fn update_game(config: &Config, layout: &Layout, code: &ProductCode) -> Re
         account_country,
         geo_country,
         flavor: layout.known_flavor(code).unwrap_or_default().to_owned(),
-        optional_tags: lightforge_core::product::offered_only(
-            config.product(code).map(|p| p.profile.optional_content.as_slice()).unwrap_or(&[]),
-        ),
         limit_bytes_per_second: config.download_limit_bytes(),
         agent_dir: Some(layout.agent_dir()),
         windows_path: Some(windows_wow_path(layout, code)),

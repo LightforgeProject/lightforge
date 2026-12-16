@@ -303,11 +303,10 @@ pub(crate) enum Message {
     ClearShaderCache,
     /// `true` when there was a cache to delete.
     ShaderCacheCleared(Result<bool, String>),
-    /// Opt in or out of one optional download, by manifest tag name. On starts
-    /// the download; off asks whether to delete what it fetched.
-    OptionalContent(String, bool),
-    /// What the open Game Settings product's optional download weighs.
-    OptionalSized(ProductCode, Box<Result<lightforge_core::tact::install::Offerings, String>>),
+    /// How much of the texture pack the open Game Settings product has on disk.
+    TexturesFound(ProductCode, Box<Result<lightforge_core::tact::install::Offerings, String>>),
+    /// Work out what deleting the texture pack would free, then ask.
+    DeleteTextures,
     /// What deleting an optional download's files would free.
     OptionalPlanned(Result<Box<lightforge_core::tact::reclaim::Reclaim>, String>),
     /// Leave the files an option fetched where they are.
@@ -364,6 +363,8 @@ pub(crate) enum Message {
     /// The start-up note that setup is not finished: open Setup, or close it.
     SetupNoticeOpen,
     SetupNoticeClose,
+    /// The note's "Ignore" (false) and its switch in Settings › General.
+    ShowSetupNotice(bool),
     RunSetup,
     /// The first-run wizard; see [`wizard`].
     Wizard(wizard::Msg),
@@ -387,6 +388,8 @@ pub(crate) enum Message {
     DownloadLimitChanged(String),
     /// The pause-while-playing switch was flipped.
     PauseWhilePlaying(bool),
+    /// Whether `lightforge play` updates the game and its addons first.
+    UpdateOnPlay(bool),
     /// The setup language, from Settings: what new games download in.
     GameLanguage(String),
     /// Whether the launcher gets out of the way once a game is up.
@@ -444,7 +447,6 @@ pub(crate) enum Message {
     ProtonSizes(Vec<(PathBuf, u64)>),
     StorageMeasured(Box<storage::Report>),
     InstallOffered(ProductCode, Box<Result<Offerings, String>>),
-    InstallHighRes(bool),
     InstallTarget(usize),
     InstallCancel,
     InstallStart,
@@ -575,10 +577,7 @@ pub(crate) enum Message {
     AddonManager(bool),
     /// Whether addons update themselves unless they say otherwise.
     AddonAutoUpdateDefault(bool),
-    /// Update whatever updates itself, for the product on screen.
-    AutoUpdateAddons,
-    /// `None` when there was nothing to update.
-    AutoUpdateFinished(Result<Option<Box<lightforge_core::addons::Report>>, Problem>),
+    AutoUpdateFinished(ProductCode, Result<addonwork::AutoPass, Problem>),
     SettingsTab(SettingsTab),
     SearchChanged(String),
     /// Search Browse for an addon by name: a missing dependency.

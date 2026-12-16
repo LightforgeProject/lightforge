@@ -165,8 +165,7 @@ Steam, Lutris or a system Wine.
 - **Manages addons** from CurseForge, WoWInterface, Tukui and GitHub, with
   update channels, changelogs, pinning, and WoWUp import and export.
 - **Tunes the game** with the CPU performance profile, MangoHud, Proton's
-  Wayland backend, optional high-resolution textures and your own environment
-  variables.
+  Wayland backend and your own environment variables.
 - **Sets Battle.net up for you**, then launches its games with one press. The
   in-game shop works too ([how](TECHDOC.md#the-in-game-shop)).
 - **Plays well on a controller**, with a handheld mode for the Steam Deck and

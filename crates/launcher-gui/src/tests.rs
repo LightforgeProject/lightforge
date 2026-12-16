@@ -2488,6 +2488,23 @@ fn a_closed_setup_notice_stays_closed_for_the_session() {
 }
 
 #[test]
+fn ignoring_the_setup_notice_turns_it_off_for_good() {
+    let (mut app, _scratch) = test_app();
+    let _ = app.update(Message::SetupStatus(Some(Box::new(setup_status(&app, true, false)))));
+    let _ = app.update(Message::ShowSetupNotice(false));
+    assert!(app.setup_notice.is_none());
+    assert!(app.config.setup_notice_muted);
+}
+
+#[test]
+fn a_muted_setup_notice_stays_away_on_the_next_start() {
+    let (mut app, _scratch) = test_app();
+    app.config.setup_notice_muted = true;
+    let _ = app.update(Message::SetupStatus(Some(Box::new(setup_status(&app, true, false)))));
+    assert!(app.setup_notice.is_none());
+}
+
+#[test]
 fn finishing_setup_takes_the_notice_away() {
     let (mut app, _scratch) = test_app();
     let _ = app.update(Message::SetupStatus(Some(Box::new(setup_status(&app, true, false)))));
@@ -2569,4 +2586,109 @@ fn launch_via_lightforge_starts_the_game_without_battle_net() {
 
     assert_eq!(app.launch_after_client, None);
     assert!(app.busy, "the direct start went ahead");
+}
+
+fn offerings_with_textures_on_disk(bytes: u64) -> lightforge_core::tact::install::Offerings {
+    lightforge_core::tact::install::Offerings {
+        remote: lightforge_core::tact::version::Version {
+            region: "eu".into(),
+            build_config: "8ef148828ac83e009f604e5db1c4eddb".into(),
+            cdn_config: "a5bee1bb8d8c1d424b443a4a22437d02".into(),
+            key_ring: None,
+            build_id: 71427,
+            versions_name: "1.60.1.71427".into(),
+            product_config: "0d21f2f209a32c57f8c9b838cb35fd0a".into(),
+        },
+        optional: vec!["Alternate".into(), "HighRes".into(), "Talebound".into()],
+        wanted_files: 1_042_087,
+        wanted_bytes: 50_573_000_000,
+        base_bytes: 0,
+        optional_present: vec![("Alternate".into(), 0), ("HighRes".into(), bytes), ("Talebound".into(), 0)],
+    }
+}
+
+#[test]
+fn textures_left_on_disk_are_offered_for_deletion() {
+    let (mut app, _scratch) = test_app();
+    let _ = app.update(Message::OpenGameSettings);
+    let code = app.selected.code.clone();
+    let _ = app.update(Message::TexturesFound(code, Box::new(Ok(offerings_with_textures_on_disk(5_782_467_206)))));
+    assert_eq!(app.game_settings.as_ref().and_then(|s| s.textures_found), Some(5_782_467_206));
+}
+
+#[test]
+fn a_store_without_the_textures_shows_no_texture_row() {
+    let (mut app, _scratch) = test_app();
+    let _ = app.update(Message::OpenGameSettings);
+    let code = app.selected.code.clone();
+    let _ = app.update(Message::TexturesFound(code, Box::new(Ok(offerings_with_textures_on_disk(0)))));
+    assert_eq!(app.game_settings.as_ref().map(|s| s.textures_found), Some(None));
+}
+
+#[test]
+fn another_client_joins_the_build_serving_the_prefix() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    assert_eq!(app.runs_for(Launch::Game, &code), tasks::Runs::Game);
+    app.playing.push(Session { code: code.clone(), game: game(4242), slot: 1, stopping: false });
+    assert_eq!(app.runs_for(Launch::Game, &code), tasks::Runs::Beside);
+}
+
+#[test]
+fn a_client_of_another_game_keeps_its_own_pin() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    app.playing.push(Session { code: ProductCode::ClassicEra, game: game(4242), slot: 1, stopping: false });
+    assert_ne!(code, ProductCode::ClassicEra);
+    assert_eq!(app.runs_for(Launch::Game, &code), tasks::Runs::Game);
+}
+
+#[test]
+fn a_failed_addon_pass_runs_again_on_the_next_play() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    app.addon_auto_done.push(code.clone());
+    let _ = app.update(Message::AutoUpdateFinished(code.clone(), Err("curseforge.com: connection refused".into())));
+    assert!(!app.addon_auto_done.contains(&code));
+}
+
+#[test]
+fn a_pass_skipped_for_a_running_game_runs_again_on_the_next_play() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    app.addon_auto_done.push(code.clone());
+    let _ = app.update(Message::AutoUpdateFinished(code.clone(), Ok(addonwork::AutoPass::Skipped)));
+    assert!(!app.addon_auto_done.contains(&code));
+}
+
+#[test]
+fn a_pass_with_an_addon_left_out_is_not_repeated_this_session() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    app.addon_auto_done.push(code.clone());
+    let left_out = lightforge_core::addons::manage::Unavailable {
+        name: "Details".into(),
+        reason: "the author does not allow third-party downloads".into(),
+        website_url: Some("https://www.curseforge.com/wow/addons/details".into()),
+        github: None,
+    };
+    let report = lightforge_core::addons::Report { unavailable: vec![left_out], ..Default::default() };
+    let _ = app.update(Message::AutoUpdateFinished(code.clone(), Ok(addonwork::AutoPass::Ran(Box::new(report)))));
+    assert!(app.addon_auto_done.contains(&code));
+}
+
+#[test]
+fn the_update_on_play_switch_is_saved_for_the_cli() {
+    let dir = std::env::temp_dir().join(format!("lightforge-updateonplay-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dirs = AppDirs::with_dirs(dir.join("config"), dir.join("cache"), dir.join("data"));
+    std::fs::create_dir_all(dirs.config_dir()).unwrap();
+    let (mut app, _scratch) = test_app();
+    app.dirs = Some(dirs.clone());
+    app.config_error = None;
+
+    let _ = app.update(Message::UpdateOnPlay(true));
+
+    assert!(Config::load_or_default(&dirs.config_file()).unwrap().update_on_play);
+    let _ = std::fs::remove_dir_all(&dir);
 }

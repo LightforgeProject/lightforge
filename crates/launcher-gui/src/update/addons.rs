@@ -128,7 +128,7 @@ impl Lightforge {
                 self.config.addon_manager = on;
                 self.save_config();
                 if on {
-                    return Ok(Task::done(Message::AutoUpdateAddons));
+                    return Ok(Task::none());
                 }
                 // Back and forward must not lead to a page that is gone.
                 self.visited.retain(|screen| *screen != Screen::Addons);
@@ -182,8 +182,8 @@ impl Lightforge {
                             0 => "nothing new recognised — every addon here is \
                                   either already managed or not on CurseForge"
                                 .to_owned(),
-                            1 => format!("{} is now managed", adopted[0].name),
-                            n => format!("{n} addons are now managed"),
+                            1 => format!("{} is now managed, automatic updates off", adopted[0].name),
+                            n => format!("{n} addons are now managed, automatic updates off"),
                         });
                         Task::perform(
                             addonwork::list(self.layout.clone(), self.selected.code.clone()),
@@ -379,44 +379,23 @@ impl Lightforge {
         })
     }
 
-    /// Updating: checking, the bulk update, and the unattended pass before Play.
+    /// Updating: checking, the bulk update, and the end of the pass before Play.
     fn update_addon_updates(&mut self, message: Message) -> Result<Task<Message>, Message> {
         Ok(match message {
-            Message::AutoUpdateAddons => {
-                // Not while a game runs (the prefix is asked too) or the user's
-                // own addon work is: both write the same directory.
-                if !self.config.addon_manager
-                    || self.addon_auto_running
-                    || self.addons_busy
-                    || self.in_play()
-                    || self.addon_auto_done.contains(&self.selected.code)
-                {
-                    return Ok(Task::none());
-                }
-                self.addon_auto_done.push(self.selected.code.clone());
-                self.addon_auto_running = true;
-                let (tx, _rx) = tokio::sync::watch::channel(addonwork::Progress::default());
-                Task::perform(
-                    addonwork::auto_update(
-                        self.http.clone(),
-                        self.layout.clone(),
-                        self.selected.code.clone(),
-                        self.config.addon_channel,
-                        self.config.addon_auto_update,
-                        tx,
-                    ),
-                    |result| Message::AutoUpdateFinished(result.map(|r| r.map(Box::new))),
-                )
-            }
-
-            Message::AutoUpdateFinished(result) => {
+            Message::AutoUpdateFinished(code, result) => {
                 self.addon_auto_running = false;
                 let mut tasks = Vec::new();
 
+                // A pass that never got to the addons is owed again on the
+                // next Play. One with addons left out is not: an author who
+                // forbids third-party downloads fails every time.
+                if matches!(result, Ok(addonwork::AutoPass::Skipped) | Err(_)) {
+                    self.addon_auto_done.retain(|done| done != &code);
+                }
                 match result {
                     // Nothing to do, so nothing to say.
-                    Ok(None) => {}
-                    Ok(Some(report)) => {
+                    Ok(addonwork::AutoPass::Nothing | addonwork::AutoPass::Skipped) => {}
+                    Ok(addonwork::AutoPass::Ran(report)) => {
                         if !report.installed.is_empty() {
                             self.addon_auto_note = Some(match report.installed.len() {
                                 1 => format!("{} updated automatically", report.installed[0]),

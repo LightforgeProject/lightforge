@@ -37,36 +37,7 @@ impl Lightforge {
                 );
             }
             DialogStage::Ready(offerings) => {
-                let extra = offerings
-                    .optional_bytes
-                    .iter()
-                    .find(|(tag, _)| tag == HIGH_RES)
-                    .map(|(_, bytes)| *bytes)
-                    // Every build names the tag; only some have textures
-                    // behind it. Retail's adds nothing, and a "+0 MiB"
-                    // switch is not a choice.
-                    .filter(|bytes| *bytes > 0);
-                if let Some(extra) = extra {
-                    body = body.push(field_row(
-                        "Optional".to_owned(),
-                        row![
-                            clickable(
-                                "high res",
-                                tick(dialog.high_res)
-                                    .label(optional_label(HIGH_RES))
-                                    .on_toggle(Message::InstallHighRes)
-                                    .text_size(theme::tap_text(theme::BODY)),
-                            ),
-                            muted(format!("+{}", size_of(extra)), theme::LABEL),
-                        ]
-                        .spacing(theme::SM)
-                        .align_y(Alignment::Center)
-                        .into(),
-                    ));
-                }
-
-                let need = offerings.base_bytes
-                    + if dialog.high_res { extra.unwrap_or(0) } else { 0 };
+                let need = offerings.base_bytes;
                 // Exact: priced against the store, the same test the plan
                 // applies, so shared files are already left out. Download
                 // size, not disk size, the extracted install files (the

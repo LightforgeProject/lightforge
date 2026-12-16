@@ -570,10 +570,6 @@ pub struct ProductProfile {
     /// [`crate::multibox::MAX_CLIENTS`]. `None` is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub multibox: Option<u8>,
-    /// Optional content opted in to, by tag name, e.g. `HighRes`.
-    pub optional_content: Vec<String>,
-    /// What the last plan said this product offers: a cache, not a setting.
-    pub optional_available: Vec<String>,
     /// The language this product is installed in, e.g. `deDE`. `None` follows
     /// [`crate::config::Config::locale`], the one chosen at setup.
     pub locale: Option<String>,
@@ -586,21 +582,10 @@ pub struct ProductProfile {
     pub executable: Option<String>,
 }
 
-/// The optional downloads Lightforge offers to switch on.
-///
-/// What is *shown*, not what is gated: every optional tag stays off unless
-/// opted in. `Alternate` and `Talebound` get no switch.
-pub const OFFERED_OPTIONAL: &[&str] = &[HIGH_RES];
-
-/// The high-resolution texture pack's manifest tag.
+/// The high-resolution texture pack's manifest tag. The launcher no longer
+/// fetches it, only finds and deletes what earlier builds did: of the WoW
+/// product configs only `wow_classic`'s `install_packages` offers it.
 pub const HIGH_RES: &str = "HighRes";
-
-/// The tags in `tags` that [`OFFERED_OPTIONAL`] names. An opt-in to anything
-/// else, from before that list existed, is ignored, not fetched behind a
-/// switch the user can no longer see.
-pub fn offered_only(tags: &[String]) -> Vec<String> {
-    tags.iter().filter(|tag| OFFERED_OPTIONAL.contains(&tag.as_str())).cloned().collect()
-}
 
 /// Lifecycle of a product's Wine/Proton prefix.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -629,15 +614,6 @@ pub enum ProductError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_offered_optional_content_is_shown_or_fetched() {
-        let tags = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        // What the Forever beta's manifest carries.
-        assert_eq!(offered_only(&tags(&["Alternate", "HighRes", "Talebound"])), tags(&["HighRes"]));
-        // A stale opt-in from before the list existed is dropped, not fetched.
-        assert!(offered_only(&tags(&["Talebound"])).is_empty());
-    }
 
     #[test]
     fn a_code_is_well_formed_only_as_a_plain_folder_name() {

@@ -403,8 +403,7 @@ fn close_prefix(config: &Config, layout: &Layout) {
         tracing::warn!("left the prefix running on exit: no installed Proton build serves it");
         return;
     };
-    let tools: Vec<String> = config.companions.iter().map(|tool| tool.name.clone()).collect();
-    match preflight::close_all(&runner, layout, &tools, STOP_GRACE) {
+    match preflight::close_all(&runner, layout, &config.companions, STOP_GRACE) {
         Ok(closed) if closed.is_empty() => {}
         Ok(closed) => tracing::info!("closed {} process(es) in the prefix on exit", closed.len()),
         Err(e) => tracing::info!("left the prefix running on exit: {}", chain(&e)),

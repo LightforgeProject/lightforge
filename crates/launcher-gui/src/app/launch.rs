@@ -309,11 +309,32 @@ impl Lightforge {
         self.status = "pre-flight…".to_owned();
         self.launching = Some(code.clone());
 
-        // Wait for an addon pass extracting into what the client reads.
-        if self.addon_auto_running && !matches!(what, Launch::Client) {
-            self.status = "finishing addon updates…".to_owned();
-            self.launch_after_addons = Some((what, code));
-            return Task::none();
+        // Addons update on the first launch of a game this session, never at
+        // startup: a launcher that starts downloading when opened looks wrong.
+        // Not beside a running game (the prefix is asked too) or the user's
+        // own addon work: all of them write the same directory.
+        if self.config.addon_manager
+            && matches!(what, Launch::Game | Launch::BattleNet)
+            && !self.addons_busy
+            && self.playing.is_empty()
+            && !self.addon_auto_done.contains(&code)
+        {
+            self.status = "updating addons…".to_owned();
+            self.addon_auto_done.push(code.clone());
+            self.addon_auto_running = true;
+            self.launch_after_addons = Some((what, code.clone()));
+            let (tx, _rx) = tokio::sync::watch::channel(addonwork::Progress::default());
+            return Task::perform(
+                addonwork::auto_update(
+                    self.http.clone(),
+                    self.layout.clone(),
+                    code.clone(),
+                    self.config.addon_channel,
+                    self.config.addon_auto_update,
+                    tx,
+                ),
+                move |result| Message::AutoUpdateFinished(code.clone(), result),
+            );
         }
 
         // The client drops commands until it has signed in.
@@ -336,15 +357,10 @@ impl Lightforge {
                 self.resume_after_play.push(code);
             }
         }
+        // Cleared under whichever build is about to run in the prefix.
+        let runs = self.runs_for(what, &code);
         Task::perform(
-            tasks::preflight(
-                self.config.clone(),
-                self.layout.clone(),
-                code,
-                self.downloads.clone(),
-                // Cleared under whichever build is about to run in the prefix.
-                Self::runs_for(what),
-            ),
+            tasks::preflight(self.config.clone(), self.layout.clone(), code, self.downloads.clone(), runs),
             move |result| Message::PreflightDone(what, result),
         )
     }
@@ -361,13 +377,14 @@ impl Lightforge {
         match what {
             Launch::Game => {
                 let slot = self.free_slot(&code);
+                let runs = self.runs_for(what, &code);
                 self.status = match slot {
                     1 => "starting the game…".to_owned(),
                     n => format!("starting client {n}…"),
                 };
                 Task::batch([
                     Task::perform(
-                        tasks::start_game(self.config.clone(), self.layout.clone(), code.clone(), slot, (cleared, self.downloads.clone())),
+                        tasks::start_game(self.config.clone(), self.layout.clone(), code.clone(), slot, runs, (cleared, self.downloads.clone())),
                         Message::GameStarted,
                     ),
                     self.minimize_if_asked(),
@@ -423,7 +440,7 @@ impl Lightforge {
     pub(crate) fn downgrade_ahead(&self, what: Launch, code: &ProductCode) -> Option<DowngradeDialog> {
         use lightforge_core::proton::PrefixFit;
 
-        let runs = Self::runs_for(what);
+        let runs = self.runs_for(what, code);
         let (pick, fit) = tasks::prefix_fit(&self.config, &self.layout, code, runs);
         let (pick, built_by) = match (pick, fit) {
             (Some(pick), PrefixFit::Older { built_by }) => (pick, built_by),
@@ -441,10 +458,11 @@ impl Lightforge {
         })
     }
 
-    /// Which workload an intent runs as, the game itself, or the client
-    /// acting for it.
-    pub(crate) fn runs_for(what: Launch) -> tasks::Runs {
+    /// Which workload an intent runs as: the game itself, beside a client of
+    /// it already up, or the client acting for it.
+    pub(crate) fn runs_for(&self, what: Launch, code: &ProductCode) -> tasks::Runs {
         match what {
+            Launch::Game if self.session(code).is_some() => tasks::Runs::Beside,
             Launch::Game => tasks::Runs::Game,
             Launch::BattleNet | Launch::Client | Launch::Install => tasks::Runs::BattleNet,
         }
@@ -576,17 +594,15 @@ impl Lightforge {
             code: code.clone(),
             label: self.selected.label.clone(),
             stage: DialogStage::Calculating,
-            high_res: self.opted_optional(&code).iter().any(|t| t == HIGH_RES),
             targets,
             chosen,
         });
-        // Priced without opt-ins, against the existing store.
+        // Priced against the existing store.
         Task::perform(
             tasks::offerings(
                 self.http.clone(),
                 code.clone(),
                 self.build_region(&code),
-                Vec::new(),
                 Some(self.layout.wow_install(&code)),
             ),
             move |result| Message::InstallOffered(code.clone(), Box::new(result)),
@@ -608,12 +624,6 @@ impl Lightforge {
             if let Err(e) = self.target_install(&dialog.code, &target.id) {
                 self.error = Some(e.into());
                 return Task::none();
-            }
-        }
-        if let DialogStage::Ready(offerings) = &dialog.stage {
-            let offered = offerings.optional_bytes.iter().any(|(t, b)| t == HIGH_RES && *b > 0);
-            if offered {
-                self.set_optional(&dialog.code, HIGH_RES, dialog.high_res);
             }
         }
         self.install_dialog = None;

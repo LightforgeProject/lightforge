@@ -34,18 +34,7 @@ pub(crate) fn usage_row<'a>(
     .into()
 }
 
-pub(crate) use lightforge_core::product::{offered_only, HIGH_RES};
-
-/// A human label for an optional-download tag.
-///
-/// The manifest's own name is the fallback, for anything added to
-/// [`lightforge_core::product::OFFERED_OPTIONAL`] before it gets a phrase.
-pub(crate) fn optional_label(tag: &str) -> String {
-    match tag {
-        "HighRes" => "High-resolution textures".to_owned(),
-        other => other.to_owned(),
-    }
-}
+pub(crate) use lightforge_core::product::HIGH_RES;
 
 /// `~/Games/Blizzard`, not `/home/ann/Games/Blizzard`. Only the home
 /// prefix: `/run/media/ann/ssd` names the drive.

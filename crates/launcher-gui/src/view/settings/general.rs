@@ -47,10 +47,10 @@ impl Lightforge {
                 "Keep addons up to date",
                 "Once per game per session, before you play.",
                 self.hint(
-                    "When Lightforge starts, and again the first time you switch to another \
-                     game. A launch waits for it rather than writing into the AddOns folder the \
-                     client is reading. An addon can opt out on its own, and an ignored addon \
-                     never moves either way.",
+                    "When you press Play, the first time for each game. The game starts once \
+                     the addons are written, never while the client is reading the AddOns \
+                     folder. An addon can opt out on its own, and an ignored addon never moves \
+                     either way.",
                 ),
                 switch("addon auto update", self.config.addon_auto_update, Message::AddonAutoUpdateDefault),
             ),
@@ -170,6 +170,12 @@ impl Lightforge {
                     "Once per version. The notes are always under Lightforge Updates.",
                     None,
                     switch("release notes", !self.config.patch_notes_muted, Message::ShowReleaseNotes),
+                ),
+                setting(
+                    "Remind me when setup is not finished",
+                    "A note at startup while Proton, the Wine prefix or Battle.net is missing.",
+                    self.hint("Ignore on the note turns this off."),
+                    switch("setup reminder", !self.config.setup_notice_muted, Message::ShowSetupNotice),
                 ),
                 setting(
                     "Tell me about new releases",
@@ -347,6 +353,17 @@ impl Lightforge {
                     self.config.pause_downloads_while_playing,
                     Message::PauseWhilePlaying,
                 ),
+            ),
+            setting(
+                "Update before starting from the command line",
+                "lightforge play brings the game and its addons up to date first.",
+                self.hint(
+                    "For scripts and shortcuts nobody watches. PLAY in this window is not \
+                     affected: it offers Update when one is due. Addons follow Keep addons \
+                     up to date. With Battle.net running in the prefix, a due update stops \
+                     the start instead, since both write the same files.",
+                ),
+                switch("update on play", self.config.update_on_play, Message::UpdateOnPlay),
             ),
         ])
     }

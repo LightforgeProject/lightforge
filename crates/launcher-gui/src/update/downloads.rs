@@ -46,13 +46,6 @@ impl Lightforge {
                     }
                     // Rate on this run's bytes only.
                     entry.rate.sample(entry.sample.progress.bytes_stored);
-
-                    // Only a run reads the manifest; cache what it offers.
-                    let (code, offered) =
-                        (entry.code.clone(), entry.sample.optional.clone());
-                    if !offered.is_empty() {
-                        self.remember_optional(&code, offered);
-                    }
                 }
                 Task::none()
             }
@@ -111,6 +104,12 @@ impl Lightforge {
                 Task::none()
             }
 
+            Message::UpdateOnPlay(on) => {
+                self.config.update_on_play = on;
+                self.save_config();
+                Task::none()
+            }
+
             Message::CheckForUpdates => {
                 self.gear_open = false;
                 self.busy = true;
@@ -122,7 +121,6 @@ impl Lightforge {
                         self.http.clone(),
                         code.clone(),
                         self.build_region(&code),
-                        self.opted_optional(&code),
                         None,
                     ),
                     move |result| Message::CheckedForUpdates(code.clone(), Box::new(result)),
@@ -133,8 +131,6 @@ impl Lightforge {
                 self.busy = false;
                 match *result {
                     Ok(offerings) => {
-                        // Kept whatever product is showing now.
-                        self.remember_optional(&code, offerings.optional.clone());
                         if code != self.selected.code {
                             return Ok(Task::none());
                         }

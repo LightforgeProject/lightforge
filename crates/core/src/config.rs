@@ -78,7 +78,7 @@ pub struct Config {
     pub minimize_on_launch: bool,
     /// Whether `lightforge play` first updates the game and the addons that
     /// update themselves, for a script or shortcut nobody watches. Off by
-    /// default; config only, the GUI has its Update button.
+    /// default; Settings › Downloads shows it, PLAY in the GUI is unaffected.
     #[serde(default)]
     pub update_on_play: bool,
     /// Whether Battle.net comes up minimized for a hand-off. On by default,
@@ -120,6 +120,10 @@ pub struct Config {
     /// hand-off titles. Reversible from Settings.
     #[serde(default)]
     pub battle_net_declined: bool,
+    /// Whether the startup note about unfinished setup is off for good
+    /// (GitHub #38). Settings › General turns it back on.
+    #[serde(default)]
+    pub setup_notice_muted: bool,
     /// What a SteamOS machine is used as, asked during setup: nothing on the
     /// machine tells a Deck from a desktop. `None` elsewhere.
     #[serde(default)]
@@ -210,6 +214,7 @@ impl Default for Config {
             locale: default_locale(),
             setup_complete: false,
             battle_net_declined: false,
+            setup_notice_muted: false,
             steamos_use: None,
             patch_notes_muted: false,
             patch_notes_seen: None,

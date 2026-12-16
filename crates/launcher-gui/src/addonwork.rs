@@ -534,13 +534,13 @@ pub async fn auto_update(
     channel: Channel,
     default_auto: bool,
     tx: tokio::sync::watch::Sender<Progress>,
-) -> Result<Option<Report>, Problem> {
+) -> Result<AutoPass, Problem> {
     let dirs = AppDirs::discover().map_err(|e| Problem::of(&e))?;
     let ledger = installed_ledger(&dirs, &layout, &code)?;
     let requests = manage::auto_update_requests(&ledger, channel, default_auto);
 
     if requests.is_empty() {
-        return Ok(None);
+        return Ok(AutoPass::Nothing);
     }
     // A game already running in the prefix, one this run of Lightforge did
     // not start, has the addons loaded and writes beside them on exit.
@@ -553,10 +553,20 @@ pub async fn auto_update(
     if in_game {
         let skipped = history::Run::problem(Trigger::Automatic, "skipped: a game was running".to_owned());
         History::record(&manage::ledger_path(dirs.data_dir(), &layout.addons_dir(&code), &code), skipped);
-        return Ok(None);
+        return Ok(AutoPass::Skipped);
     }
     let mode = Mode { trigger: Trigger::Automatic, ..Mode::default() };
-    run(http, layout, code, requests, mode, channel, tx).await.map(Some)
+    run(http, layout, code, requests, mode, channel, tx).await.map(|report| AutoPass::Ran(Box::new(report)))
+}
+
+/// How an unattended pass ended.
+#[derive(Debug, Clone)]
+pub enum AutoPass {
+    /// No addon of this game updates itself.
+    Nothing,
+    /// A game started outside Lightforge had the addons loaded.
+    Skipped,
+    Ran(Box<Report>),
 }
 
 /// How one run differs from an ordinary install.

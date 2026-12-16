@@ -283,8 +283,6 @@ impl Lightforge {
         // What was downloading when the app closed carries on, as it does in
         // Battle.net.
         let resume = self.pump();
-        // Quiet; only a launch waits for it (`preflight`).
-        let addons = Task::done(Message::AutoUpdateAddons);
         // Which tile each product belongs to, for the games Battle.net runs.
         let families = Task::perform(
             tasks::game_families(self.layout.clone(), self.config.prefix_user.clone(), self.config.region),
@@ -300,7 +298,6 @@ impl Lightforge {
         let client = self.warm_client();
         Task::batch([
             self.reload(self.selected.code.clone()),
-            addons,
             families,
             probe,
             installed,
