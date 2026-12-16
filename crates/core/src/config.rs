@@ -120,6 +120,10 @@ pub struct Config {
     /// hand-off titles. Reversible from Settings.
     #[serde(default)]
     pub battle_net_declined: bool,
+    /// Whether the startup note about unfinished setup is off for good
+    /// (GitHub #38). Settings › General turns it back on.
+    #[serde(default)]
+    pub setup_notice_muted: bool,
     /// What a SteamOS machine is used as, asked during setup: nothing on the
     /// machine tells a Deck from a desktop. `None` elsewhere.
     #[serde(default)]
@@ -210,6 +214,7 @@ impl Default for Config {
             locale: default_locale(),
             setup_complete: false,
             battle_net_declined: false,
+            setup_notice_muted: false,
             steamos_use: None,
             patch_notes_muted: false,
             patch_notes_seen: None,

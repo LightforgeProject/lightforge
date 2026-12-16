@@ -364,6 +364,8 @@ pub(crate) enum Message {
     /// The start-up note that setup is not finished: open Setup, or close it.
     SetupNoticeOpen,
     SetupNoticeClose,
+    /// The note's "Ignore" (false) and its switch in Settings › General.
+    ShowSetupNotice(bool),
     RunSetup,
     /// The first-run wizard; see [`wizard`].
     Wizard(wizard::Msg),

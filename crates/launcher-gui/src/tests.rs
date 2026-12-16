@@ -2488,6 +2488,23 @@ fn a_closed_setup_notice_stays_closed_for_the_session() {
 }
 
 #[test]
+fn ignoring_the_setup_notice_turns_it_off_for_good() {
+    let (mut app, _scratch) = test_app();
+    let _ = app.update(Message::SetupStatus(Some(Box::new(setup_status(&app, true, false)))));
+    let _ = app.update(Message::ShowSetupNotice(false));
+    assert!(app.setup_notice.is_none());
+    assert!(app.config.setup_notice_muted);
+}
+
+#[test]
+fn a_muted_setup_notice_stays_away_on_the_next_start() {
+    let (mut app, _scratch) = test_app();
+    app.config.setup_notice_muted = true;
+    let _ = app.update(Message::SetupStatus(Some(Box::new(setup_status(&app, true, false)))));
+    assert!(app.setup_notice.is_none());
+}
+
+#[test]
 fn finishing_setup_takes_the_notice_away() {
     let (mut app, _scratch) = test_app();
     let _ = app.update(Message::SetupStatus(Some(Box::new(setup_status(&app, true, false)))));

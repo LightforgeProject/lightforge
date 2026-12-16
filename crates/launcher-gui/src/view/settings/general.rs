@@ -172,6 +172,12 @@ impl Lightforge {
                     switch("release notes", !self.config.patch_notes_muted, Message::ShowReleaseNotes),
                 ),
                 setting(
+                    "Remind me when setup is not finished",
+                    "A note at startup while Proton, the Wine prefix or Battle.net is missing.",
+                    self.hint("Ignore on the note turns this off."),
+                    switch("setup reminder", !self.config.setup_notice_muted, Message::ShowSetupNotice),
+                ),
+                setting(
                     "Tell me about new releases",
                     "Asks GitHub once at startup. Nothing is downloaded.",
                     self.hint(

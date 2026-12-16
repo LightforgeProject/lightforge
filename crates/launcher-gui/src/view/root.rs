@@ -150,6 +150,7 @@ fn setup_notice(missing: &str) -> Element<'_, Message> {
         column![
             text(missing).size(theme::BODY),
             row![
+                secondary("Ignore", Message::ShowSetupNotice(false)).enabled(true),
                 Space::new().width(Length::Fill),
                 secondary("Close", Message::SetupNoticeClose).enabled(true),
                 secondary("Open setup", Message::SetupNoticeOpen).enabled(true),
