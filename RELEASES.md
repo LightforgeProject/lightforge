@@ -1,6 +1,19 @@
 # Lightforge release notes
 
 
+## 1.0.0-beta.15
+
+Lightforge 1.0.0-beta.15 is a fix update. The high-resolution texture switch is gone, addons no longer update the moment Lightforge opens, and multi-boxing works in Seamless Battle.net Mode when a game has a Proton build of its own.
+
+- The High-resolution textures switch is gone from Game Settings and the install dialog. Battle.net offers the texture pack for no WoW game but MoP Classic, and on WoW Forever it was a 37 GiB download that looked like an update. If you switched it on before, Game Settings shows how much of it is on disk, with a Delete button. Thanks to Diztiler for the report.
+- Addons no longer update as soon as Lightforge opens. The automatic pass now runs the first time you press Play for each game, and the status line says updating addons while it does. Thanks to strucky for the report.
+- If that pass fails, for example without a network, or is skipped because the game was already running, it runs again on the next Play instead of waiting for Lightforge to restart.
+- Addons that Recognise them takes over from another program, like the CurseForge app, no longer update by themselves, so the two programs do not both download every update. Switch it on for each addon that Lightforge should keep current.
+- Multi-box in Seamless Battle.net Mode: Launch additional client now works when the game has its own Proton build in Game Settings. Extra clients now run under the build Battle.net started the first one with, instead of stopping with "runs under another Proton build".
+- The note about unfinished setup has an Ignore button that keeps it away for good, and Settings, General has a switch to bring it back. The note no longer covers the Battle.net button at the right end of the games band. Thanks to justinnamilee for the report.
+- Close Battle.net and tools when Lightforge closes now also closes Game Tools that start through a small launcher under another name, like Forever Profiteer, which kept the prefix open before. Thanks to unsiria-creator for the report.
+- New switch in Settings, Downloads: Update before starting from the command line, for update_on_play. With it on, lightforge play updates the game and its addons before it starts.
+
 ## 1.0.0-beta.14
 
 Lightforge 1.0.0-beta.14 adds multi-boxing, a history of addon updates, and PLAY through Battle.net in Seamless Battle.net Mode. It also fixes Battle.net's login window showing no text on some systems, and Lightforge opening on the Setup page at every start.
