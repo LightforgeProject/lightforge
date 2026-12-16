@@ -61,12 +61,12 @@ fn clear(
     prefix().preflights.fetch_add(1, Ordering::SeqCst);
     let report = Preflight::new(config.prefix_user.clone())
         .with_managed(config.managed_products())
-        .keeping_client(config.keeps_battle_net(runs == Runs::Game))
+        .keeping_client(config.keeps_battle_net(runs != Runs::BattleNet))
         .with_background_client(config.battle_net_in_background)
         .run(runner, layout, Some(code), downloads)
         .map_err(|e| Problem::of(&e))?;
     // Closed for a game under another build: it comes back after.
-    if runs == Runs::Game
+    if runs != Runs::BattleNet
         && config.battle_net_in_background
         && report.processes.iter().any(|o| o.process.kind == lightforge_core::preflight::ProcKind::BattleNet)
     {
@@ -134,17 +134,21 @@ pub enum Started {
 /// Proton child. If it never appears, the child's exit status is reported.
 ///
 /// `slot` 1 is the main client; a higher one is a multi-box client with a
-/// config of its own.
+/// config of its own. `runs` is [`Runs::Game`] or, beside a client already
+/// up, [`Runs::Beside`], as its pre-flight was.
 pub async fn start_game(
     config: Config,
     layout: Layout,
     code: ProductCode,
     slot: u8,
+    runs: Runs,
     cleared: (Cleared, SharedDownloads),
 ) -> Result<Started, Problem> {
     off_runtime("game-start", move || -> Result<_, Problem> {
         let dirs = AppDirs::discover().map_err(|e| Problem::of(&e))?;
-        let mut planned = DirectLaunch::plan(&config, &layout, &dirs, &code, None).map_err(|e| Problem::of(&e))?;
+        let pin = runs.pin(&config, &layout, &code);
+        let mut planned =
+            DirectLaunch::plan(&config, &layout, &dirs, &code, pin.as_deref()).map_err(|e| Problem::of(&e))?;
         if slot > 1 {
             planned.args = lightforge_core::multibox::prepare(&layout.wtf_dir(&code), slot).map_err(|e| Problem::of(&e))?;
         }
@@ -152,7 +156,7 @@ pub async fn start_game(
         let exe = &planned.exe;
         let mut launch = planned.command();
 
-        let mut prefix = hold_for_spawn(&config, &layout, &code, Runs::Game, cleared)?;
+        let mut prefix = hold_for_spawn(&config, &layout, &code, runs, cleared)?;
         prefix.launches += 1;
         let generation = prefix.launches;
 

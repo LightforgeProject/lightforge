@@ -357,15 +357,10 @@ impl Lightforge {
                 self.resume_after_play.push(code);
             }
         }
+        // Cleared under whichever build is about to run in the prefix.
+        let runs = self.runs_for(what, &code);
         Task::perform(
-            tasks::preflight(
-                self.config.clone(),
-                self.layout.clone(),
-                code,
-                self.downloads.clone(),
-                // Cleared under whichever build is about to run in the prefix.
-                Self::runs_for(what),
-            ),
+            tasks::preflight(self.config.clone(), self.layout.clone(), code, self.downloads.clone(), runs),
             move |result| Message::PreflightDone(what, result),
         )
     }
@@ -382,13 +377,14 @@ impl Lightforge {
         match what {
             Launch::Game => {
                 let slot = self.free_slot(&code);
+                let runs = self.runs_for(what, &code);
                 self.status = match slot {
                     1 => "starting the game…".to_owned(),
                     n => format!("starting client {n}…"),
                 };
                 Task::batch([
                     Task::perform(
-                        tasks::start_game(self.config.clone(), self.layout.clone(), code.clone(), slot, (cleared, self.downloads.clone())),
+                        tasks::start_game(self.config.clone(), self.layout.clone(), code.clone(), slot, runs, (cleared, self.downloads.clone())),
                         Message::GameStarted,
                     ),
                     self.minimize_if_asked(),
@@ -444,7 +440,7 @@ impl Lightforge {
     pub(crate) fn downgrade_ahead(&self, what: Launch, code: &ProductCode) -> Option<DowngradeDialog> {
         use lightforge_core::proton::PrefixFit;
 
-        let runs = Self::runs_for(what);
+        let runs = self.runs_for(what, code);
         let (pick, fit) = tasks::prefix_fit(&self.config, &self.layout, code, runs);
         let (pick, built_by) = match (pick, fit) {
             (Some(pick), PrefixFit::Older { built_by }) => (pick, built_by),
@@ -462,10 +458,11 @@ impl Lightforge {
         })
     }
 
-    /// Which workload an intent runs as, the game itself, or the client
-    /// acting for it.
-    pub(crate) fn runs_for(what: Launch) -> tasks::Runs {
+    /// Which workload an intent runs as: the game itself, beside a client of
+    /// it already up, or the client acting for it.
+    pub(crate) fn runs_for(&self, what: Launch, code: &ProductCode) -> tasks::Runs {
         match what {
+            Launch::Game if self.session(code).is_some() => tasks::Runs::Beside,
             Launch::Game => tasks::Runs::Game,
             Launch::BattleNet | Launch::Client | Launch::Install => tasks::Runs::BattleNet,
         }

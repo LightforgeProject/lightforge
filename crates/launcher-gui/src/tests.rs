@@ -2624,3 +2624,21 @@ fn a_store_without_the_textures_shows_no_texture_row() {
     let _ = app.update(Message::TexturesFound(code, Box::new(Ok(offerings_with_textures_on_disk(0)))));
     assert_eq!(app.game_settings.as_ref().map(|s| s.textures_found), Some(None));
 }
+
+#[test]
+fn another_client_joins_the_build_serving_the_prefix() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    assert_eq!(app.runs_for(Launch::Game, &code), tasks::Runs::Game);
+    app.playing.push(Session { code: code.clone(), game: game(4242), slot: 1, stopping: false });
+    assert_eq!(app.runs_for(Launch::Game, &code), tasks::Runs::Beside);
+}
+
+#[test]
+fn a_client_of_another_game_keeps_its_own_pin() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    app.playing.push(Session { code: ProductCode::ClassicEra, game: game(4242), slot: 1, stopping: false });
+    assert_ne!(code, ProductCode::ClassicEra);
+    assert_eq!(app.runs_for(Launch::Game, &code), tasks::Runs::Game);
+}

@@ -8,6 +8,7 @@ use super::{PreflightError, DEFAULT_GRACE};
 use crate::battlenet;
 use crate::paths::Layout;
 use crate::prefix::ProtonRunner;
+use crate::proton::ProtonRelease;
 use crate::product::ProductCode;
 
 /// A downloader pre-flight pauses before Battle.net starts: it and Agent
@@ -211,6 +212,13 @@ pub fn served_by(runner: &ProtonRunner, layout: &Layout) -> bool {
         .filter(|p| p.kind == ProcKind::WineServer)
         .filter_map(|p| p.exe)
         .all(|exe| exe == ours)
+}
+
+/// The build in `builds` whose wineserver serves the prefix now, the only
+/// one another client of a running game can join. `None` with none running.
+pub fn serving_build<'a>(builds: &'a [ProtonRelease], layout: &Layout) -> Option<&'a ProtonRelease> {
+    let server = scan(layout).into_iter().filter(|p| p.kind == ProcKind::WineServer).find_map(|p| p.exe)?;
+    builds.iter().find(|build| server.starts_with(build.path.canonicalize().unwrap_or_else(|_| build.path.clone())))
 }
 
 /// Everything a pre-flight pass did, for the CLI and the UI's status line.
