@@ -182,8 +182,8 @@ impl Lightforge {
                             0 => "nothing new recognised — every addon here is \
                                   either already managed or not on CurseForge"
                                 .to_owned(),
-                            1 => format!("{} is now managed", adopted[0].name),
-                            n => format!("{n} addons are now managed"),
+                            1 => format!("{} is now managed, automatic updates off", adopted[0].name),
+                            n => format!("{n} addons are now managed, automatic updates off"),
                         });
                         Task::perform(
                             addonwork::list(self.layout.clone(), self.selected.code.clone()),

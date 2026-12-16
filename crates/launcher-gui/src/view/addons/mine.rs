@@ -157,7 +157,8 @@ impl Lightforge {
                     .size(theme::BODY),
                     muted(
                         "Lightforge can recognise them by their contents and \
-                         manage them from here — updates, channels and all."
+                         manage them from here. They don't update on their own \
+                         unless you switch that on for each."
                             .to_owned(),
                         theme::CAPTION,
                     ),

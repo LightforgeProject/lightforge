@@ -2676,3 +2676,19 @@ fn a_pass_with_an_addon_left_out_is_not_repeated_this_session() {
     let _ = app.update(Message::AutoUpdateFinished(code.clone(), Ok(addonwork::AutoPass::Ran(Box::new(report)))));
     assert!(app.addon_auto_done.contains(&code));
 }
+
+#[test]
+fn the_update_on_play_switch_is_saved_for_the_cli() {
+    let dir = std::env::temp_dir().join(format!("lightforge-updateonplay-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dirs = AppDirs::with_dirs(dir.join("config"), dir.join("cache"), dir.join("data"));
+    std::fs::create_dir_all(dirs.config_dir()).unwrap();
+    let (mut app, _scratch) = test_app();
+    app.dirs = Some(dirs.clone());
+    app.config_error = None;
+
+    let _ = app.update(Message::UpdateOnPlay(true));
+
+    assert!(Config::load_or_default(&dirs.config_file()).unwrap().update_on_play);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -354,6 +354,17 @@ impl Lightforge {
                     Message::PauseWhilePlaying,
                 ),
             ),
+            setting(
+                "Update before starting from the command line",
+                "lightforge play brings the game and its addons up to date first.",
+                self.hint(
+                    "For scripts and shortcuts nobody watches. PLAY in this window is not \
+                     affected: it offers Update when one is due. Addons follow Keep addons \
+                     up to date. With Battle.net running in the prefix, a due update stops \
+                     the start instead, since both write the same files.",
+                ),
+                switch("update on play", self.config.update_on_play, Message::UpdateOnPlay),
+            ),
         ])
     }
 

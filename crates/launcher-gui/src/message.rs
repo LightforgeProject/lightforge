@@ -388,6 +388,8 @@ pub(crate) enum Message {
     DownloadLimitChanged(String),
     /// The pause-while-playing switch was flipped.
     PauseWhilePlaying(bool),
+    /// Whether `lightforge play` updates the game and its addons first.
+    UpdateOnPlay(bool),
     /// The setup language, from Settings: what new games download in.
     GameLanguage(String),
     /// Whether the launcher gets out of the way once a game is up.

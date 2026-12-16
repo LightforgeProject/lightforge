@@ -104,6 +104,12 @@ impl Lightforge {
                 Task::none()
             }
 
+            Message::UpdateOnPlay(on) => {
+                self.config.update_on_play = on;
+                self.save_config();
+                Task::none()
+            }
+
             Message::CheckForUpdates => {
                 self.gear_open = false;
                 self.busy = true;

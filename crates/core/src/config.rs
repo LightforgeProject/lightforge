@@ -78,7 +78,7 @@ pub struct Config {
     pub minimize_on_launch: bool,
     /// Whether `lightforge play` first updates the game and the addons that
     /// update themselves, for a script or shortcut nobody watches. Off by
-    /// default; config only, the GUI has its Update button.
+    /// default; Settings › Downloads shows it, PLAY in the GUI is unaffected.
     #[serde(default)]
     pub update_on_play: bool,
     /// Whether Battle.net comes up minimized for a hand-off. On by default,

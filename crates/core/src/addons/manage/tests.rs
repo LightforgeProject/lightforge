@@ -800,3 +800,24 @@ fn an_uninstalled_game_s_ledger_is_forgotten() {
 
     assert!(!ledger_path(data.path(), addons, &code).exists());
 }
+
+#[tokio::test]
+async fn an_adopted_addon_does_not_update_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = questie_options(dir.path());
+    std::fs::create_dir_all(options.addons_dir.join("Details")).unwrap();
+    std::fs::write(options.addons_dir.join("Details/Details.toc"), "## Interface: 11508\n## Title: Details\n").unwrap();
+    let print = crate::addons::fingerprint::of_folder(&options.addons_dir.join("Details")).unwrap();
+    let reply = serde_json::json!({ "matches": { print.to_string(): {
+        "id": "61284", "name": "Details! Damage Meter", "file_id": "7011234", "folders": ["Details"],
+    }}});
+    std::fs::write(dir.path().join("fingerprints.json"), reply.to_string()).unwrap();
+    let catalog = Catalog::new(crate::addons::catalog::Origin::Dir(dir.path().to_path_buf()));
+
+    let adopted = adopt::adopt(&Http::new().unwrap(), Some(&catalog), &options).await.unwrap();
+
+    assert_eq!(adopted.len(), 1);
+    let ledger = Ledger::load(&options.ledger_path).unwrap();
+    let record = ledger.find("curse", "61284").unwrap();
+    assert!(!record.updates_itself(true), "the global default is on, the adopted row still stays off");
+}
