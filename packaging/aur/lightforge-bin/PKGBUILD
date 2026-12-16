@@ -30,7 +30,7 @@ options=('!debug' '!strip')
 source=("lightforge-${_tag#v}-x86_64-linux.tar.gz::$url/releases/download/$_tag/lightforge-${_tag#v}-x86_64-linux.tar.gz")
 # Of the tarball attached to the v1.0.0-beta.15 release, as published in its
 # SHA256SUMS. Regenerate with `updpkgsums` if the artifacts are ever rebuilt.
-sha256sums=('0d2e9140613bd9e1420f285a3ab2547dcefcfefc22cc1dc87a8d3637681175af')
+sha256sums=('b6286101f06ed01c4cc0e3201e17b46583947cbdc6afd781602071e249135002')
 _srcdir="lightforge-${_tag#v}"
 
 package() {
