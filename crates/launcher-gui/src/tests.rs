@@ -2642,3 +2642,37 @@ fn a_client_of_another_game_keeps_its_own_pin() {
     assert_ne!(code, ProductCode::ClassicEra);
     assert_eq!(app.runs_for(Launch::Game, &code), tasks::Runs::Game);
 }
+
+#[test]
+fn a_failed_addon_pass_runs_again_on_the_next_play() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    app.addon_auto_done.push(code.clone());
+    let _ = app.update(Message::AutoUpdateFinished(code.clone(), Err("curseforge.com: connection refused".into())));
+    assert!(!app.addon_auto_done.contains(&code));
+}
+
+#[test]
+fn a_pass_skipped_for_a_running_game_runs_again_on_the_next_play() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    app.addon_auto_done.push(code.clone());
+    let _ = app.update(Message::AutoUpdateFinished(code.clone(), Ok(addonwork::AutoPass::Skipped)));
+    assert!(!app.addon_auto_done.contains(&code));
+}
+
+#[test]
+fn a_pass_with_an_addon_left_out_is_not_repeated_this_session() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    app.addon_auto_done.push(code.clone());
+    let left_out = lightforge_core::addons::manage::Unavailable {
+        name: "Details".into(),
+        reason: "the author does not allow third-party downloads".into(),
+        website_url: Some("https://www.curseforge.com/wow/addons/details".into()),
+        github: None,
+    };
+    let report = lightforge_core::addons::Report { unavailable: vec![left_out], ..Default::default() };
+    let _ = app.update(Message::AutoUpdateFinished(code.clone(), Ok(addonwork::AutoPass::Ran(Box::new(report)))));
+    assert!(app.addon_auto_done.contains(&code));
+}

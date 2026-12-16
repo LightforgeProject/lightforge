@@ -382,14 +382,20 @@ impl Lightforge {
     /// Updating: checking, the bulk update, and the end of the pass before Play.
     fn update_addon_updates(&mut self, message: Message) -> Result<Task<Message>, Message> {
         Ok(match message {
-            Message::AutoUpdateFinished(result) => {
+            Message::AutoUpdateFinished(code, result) => {
                 self.addon_auto_running = false;
                 let mut tasks = Vec::new();
 
+                // A pass that never got to the addons is owed again on the
+                // next Play. One with addons left out is not: an author who
+                // forbids third-party downloads fails every time.
+                if matches!(result, Ok(addonwork::AutoPass::Skipped) | Err(_)) {
+                    self.addon_auto_done.retain(|done| done != &code);
+                }
                 match result {
                     // Nothing to do, so nothing to say.
-                    Ok(None) => {}
-                    Ok(Some(report)) => {
+                    Ok(addonwork::AutoPass::Nothing | addonwork::AutoPass::Skipped) => {}
+                    Ok(addonwork::AutoPass::Ran(report)) => {
                         if !report.installed.is_empty() {
                             self.addon_auto_note = Some(match report.installed.len() {
                                 1 => format!("{} updated automatically", report.installed[0]),

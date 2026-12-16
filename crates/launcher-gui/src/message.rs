@@ -575,8 +575,7 @@ pub(crate) enum Message {
     AddonManager(bool),
     /// Whether addons update themselves unless they say otherwise.
     AddonAutoUpdateDefault(bool),
-    /// `None` when there was nothing to update.
-    AutoUpdateFinished(Result<Option<Box<lightforge_core::addons::Report>>, Problem>),
+    AutoUpdateFinished(ProductCode, Result<addonwork::AutoPass, Problem>),
     SettingsTab(SettingsTab),
     SearchChanged(String),
     /// Search Browse for an addon by name: a missing dependency.

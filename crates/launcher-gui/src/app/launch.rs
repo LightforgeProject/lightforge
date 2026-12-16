@@ -328,12 +328,12 @@ impl Lightforge {
                 addonwork::auto_update(
                     self.http.clone(),
                     self.layout.clone(),
-                    code,
+                    code.clone(),
                     self.config.addon_channel,
                     self.config.addon_auto_update,
                     tx,
                 ),
-                |result| Message::AutoUpdateFinished(result.map(|r| r.map(Box::new))),
+                move |result| Message::AutoUpdateFinished(code.clone(), result),
             );
         }
 
