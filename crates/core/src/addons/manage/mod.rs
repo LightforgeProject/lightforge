@@ -165,6 +165,9 @@ pub enum ManageError {
     Install(#[from] InstallError),
 
     #[error(transparent)]
+    Addon(#[from] crate::addons::AddonError),
+
+    #[error(transparent)]
     Net(#[from] crate::net::NetError),
 
     #[error("the catalog reported this addon as available but gave no download URL")]
@@ -175,7 +178,7 @@ pub enum ManageError {
     #[error("{0} is not an https address")]
     InsecureDownload(String),
 
-    #[error("{name} downloaded as {actual}, expected {expected} — the package is damaged")]
+    #[error("{name} downloaded as {actual}, expected {expected}: the package is damaged")]
     Checksum { name: String, expected: String, actual: String },
 
     #[error("i/o error at {path}")]

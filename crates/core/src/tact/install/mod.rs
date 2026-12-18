@@ -76,6 +76,33 @@ pub struct Options {
     pub geo_country: String,
 }
 
+impl Options {
+    /// A download into `code`'s own install, as the launcher makes it: the
+    /// configured locale and speed cap, the install's flavor, and Battle.net's
+    /// record, so it lists the game as installed instead of offering to
+    /// install what is already there.
+    pub fn for_managed(
+        layout: &crate::paths::Layout,
+        config: &crate::config::Config,
+        code: &crate::product::ProductCode,
+        region: Region,
+    ) -> Self {
+        let (account_country, geo_country) = super::productdb::countries(&layout.agent_dir());
+        Self {
+            region,
+            locale: config.locale_for(code).to_owned(),
+            account_country,
+            geo_country,
+            // Empty for a new install: its product config decides.
+            flavor: layout.known_flavor(code).unwrap_or_default().to_owned(),
+            limit_bytes_per_second: config.download_limit_bytes(),
+            agent_dir: Some(layout.agent_dir()),
+            windows_path: Some(layout.windows_wow_path(code)),
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {

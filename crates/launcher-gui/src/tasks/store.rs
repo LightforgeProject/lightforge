@@ -138,26 +138,6 @@ pub struct UninstallPreview {
     pub reclaim: Option<Result<lightforge_core::tact::reclaim::Reclaim, String>>,
 }
 
-/// Plan the store reclaim for `code`, unless the whole store is going.
-pub(crate) async fn reclaim_plan(
-    http: &Http,
-    install: &std::path::Path,
-    code: &ProductCode,
-    plan: &lightforge_core::tact::uninstall::Plan,
-) -> Option<Result<lightforge_core::tact::reclaim::Reclaim, String>> {
-    use lightforge_core::tact::reclaim;
-    if plan.is_whole_install() || !plan.has_row {
-        return None;
-    }
-    let departing = lightforge_core::buildinfo::BuildInfo::load(install.join(".build.info"))
-        .map_err(|e| chain(&e))
-        .and_then(|info| reclaim::Build::installed(&info, code).map_err(|e| chain(&e)));
-    Some(match departing {
-        Ok(build) => reclaim::plan(http, install, &build).await.map_err(|e| chain(&e)),
-        Err(e) => Err(e),
-    })
-}
-
 /// What uninstalling `code` would delete and free. Nothing is touched.
 pub async fn uninstall_plan(
     http: Option<Http>,
@@ -174,7 +154,7 @@ pub async fn uninstall_plan(
         .map_err(|e| chain(&e))??
     };
     let reclaim = match &http {
-        Some(http) => reclaim_plan(http, &install, &code, &plan).await,
+        Some(http) => lightforge_core::removal::plan_reclaim(http, &install, &code, &plan).await,
         None => Some(Err(NO_HTTP.to_owned())),
     };
     Ok(UninstallPreview { plan, reclaim })
@@ -194,52 +174,29 @@ pub async fn uninstall(
     code: ProductCode,
     copied: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> Result<u64, Problem> {
-    use lightforge_core::tact::{productdb, reclaim, uninstall};
-
-    let alive = layout.clone();
-    let busy = tokio::task::spawn_blocking(move || {
-        make_way(&config, &alive);
-        lightforge_core::preflight::scan(&alive)
-    })
-        .await
-        .map_err(|e| Problem::of(&e))?;
-    if let Some(process) = busy.first() {
-        return Err(format!("close {} first, the game files are in use", process.name).into());
-    }
+    use lightforge_core::{removal, tact::uninstall};
 
     let install = layout.wow_install(&code);
-    let windows_path = layout
-        .library(&code)
-        .map(|library| library.windows_wow_path())
-        .unwrap_or_else(|| lightforge_core::paths::WINDOWS_WOW_PATH.to_owned());
     let plan = uninstall::plan(&install, &code).map_err(|e| Problem::of(&e))?;
-    tracing::info!("uninstalling {} from {}", code.as_str(), install.display());
-    // A reclaim that cannot be planned is skipped, not fatal: the uninstall
-    // itself is still exactly what was asked for.
     let reclaim = match &http {
-        Some(http) => reclaim_plan(http, &install, &code, &plan).await.and_then(Result::ok),
+        Some(http) => removal::plan_reclaim(http, &install, &code, &plan).await.and_then(Result::ok),
         None => None,
     };
 
     tokio::task::spawn_blocking(move || -> Result<_, Problem> {
-        let addons_dir = plan.flavor_dir.as_ref().map(|dir| dir.join("Interface").join("AddOns"));
-        let removed = uninstall::execute(&install, &code, &plan, &windows_path)
-            .map_err(|e| Problem::of(&e))?;
-        let reclaimed = match &reclaim {
-            Some(reclaim) => reclaim::execute(&install, reclaim, |bytes| {
-                copied.store(bytes, std::sync::atomic::Ordering::Relaxed)
-            })
-            .map_err(|e| Problem::of(&e))?,
-            None => 0,
-        };
-        productdb::unregister(&layout.agent_dir(), code.as_str()).map_err(|e| Problem::of(&e))?;
-        if let (Some(addons_dir), Ok(dirs)) = (addons_dir, AppDirs::discover()) {
-            if let Err(e) = lightforge_core::addons::manage::forget_ledger(dirs.data_dir(), &code, &addons_dir) {
-                tracing::warn!("the addon ledger for {} stayed after the uninstall: {e}", code.as_str());
-            }
-        }
-        tracing::info!("uninstalled {}: {} B removed, {reclaimed} B reclaimed", code.as_str(), removed.bytes);
-        Ok(removed.bytes + reclaimed)
+        make_way(&config, &layout);
+        let dirs = AppDirs::discover().ok();
+        let removed = removal::execute(
+            &layout,
+            &install,
+            &code,
+            &plan,
+            reclaim.as_ref(),
+            dirs.as_ref().map(AppDirs::data_dir),
+            |bytes| copied.store(bytes, std::sync::atomic::Ordering::Relaxed),
+        )
+        .map_err(|e| Problem::of(&e))?;
+        Ok(removed.bytes + removed.reclaimed)
     })
     .await
     .map_err(|e| Problem::of(&e))?

@@ -19,16 +19,11 @@ pub struct TransferState {
 /// Download `code` into its install directory, publishing progress to `tx`.
 ///
 /// A paused transfer is not an error; the next run resumes from the store.
-// Seven arguments, all of them a distinct input to one transfer; a struct
-// here would only move the same list one level out.
-#[allow(clippy::too_many_arguments)]
 pub async fn download(
     config: Config,
     layout: Layout,
     code: ProductCode,
     region: Region,
-    locale: String,
-    limit_bytes_per_second: u64,
     pre_download: bool,
     cancel: Cancel,
     tx: tokio::sync::watch::Sender<TransferState>,
@@ -74,29 +69,11 @@ pub async fn download(
                 // Its own client: connections belong to the runtime that opened them.
                 let http = Http::new().map_err(|e| Problem::of(&e))?;
                 let dest = layout.wow_install(&code);
-                // The library's own Windows path, for `.product.db`.
-                let windows_path = layout
-                    .library(&code)
-                    .map(|library| library.windows_wow_path())
-                    .unwrap_or_else(|| lightforge_core::paths::WINDOWS_WOW_PATH.to_owned());
-                let (account_country, geo_country) =
-                    lightforge_core::tact::productdb::countries(&layout.agent_dir());
                 let options = InstallOptions {
-                    region,
-                    locale,
-                    account_country,
-                    geo_country,
-                    // Empty for a new install: its product config decides.
-                    flavor: layout.known_flavor(&code).unwrap_or_default().to_owned(),
                     // Tighter than the CLI's 4 GiB: nobody watches a launcher.
                     checkpoint_bytes: 512 * 1024 * 1024,
-                    limit_bytes_per_second,
-                    // So Battle.net lists the product as installed instead of
-                    // offering to install what is already there.
-                    agent_dir: Some(layout.agent_dir()),
-                    windows_path: Some(windows_path),
                     stage: pre_download,
-                    ..InstallOptions::default()
+                    ..InstallOptions::for_managed(&layout, &config, &code, region)
                 };
 
                 // Coalesce here, not in core: stages are rare and always
@@ -295,10 +272,7 @@ pub async fn discard_download(
         .map(reclaim::Build::from_staged)
         .collect();
     let plan = uninstall::plan(&install, &code).map_err(|e| chain(&e))?;
-    let windows_path = layout
-        .library(&code)
-        .map(|library| library.windows_wow_path())
-        .unwrap_or_else(|| lightforge_core::paths::WINDOWS_WOW_PATH.to_owned());
+    let windows_path = layout.windows_wow_path(&code);
 
     // Whatever belongs to this product on the filesystem: a partial flavour
     // directory, and the store itself when nothing else is reading it.

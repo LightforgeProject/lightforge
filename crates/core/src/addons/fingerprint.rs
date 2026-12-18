@@ -126,7 +126,7 @@ fn declared(dir: &Path) -> std::collections::BTreeSet<std::path::PathBuf> {
     }
 
     for toc in tocs {
-        let Ok(text) = std::fs::read_to_string(&toc) else { continue };
+        let Ok(text) = super::read_toc(&toc) else { continue };
         out.insert(toc.clone());
 
         for line in text.lines() {

@@ -59,10 +59,7 @@ fn clear(
     downloads: &mut SharedDownloads,
 ) -> Result<lightforge_core::preflight::Report, Problem> {
     prefix().preflights.fetch_add(1, Ordering::SeqCst);
-    let report = Preflight::new(config.prefix_user.clone())
-        .with_managed(config.managed_products())
-        .keeping_client(config.keeps_battle_net(runs != Runs::BattleNet))
-        .with_background_client(config.battle_net_in_background)
+    let report = Preflight::for_launch(config, runs != Runs::BattleNet)
         .run(runner, layout, Some(code), downloads)
         .map_err(|e| Problem::of(&e))?;
     // Closed for a game under another build: it comes back after.

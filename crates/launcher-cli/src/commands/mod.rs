@@ -11,6 +11,14 @@ pub(crate) mod addons;
 pub(crate) mod storage;
 pub(crate) mod inspect;
 
+impl Ctx {
+    /// `--region`, else the region the game logs into, else the configured
+    /// one: what the GUI checks and updates against (GlitchTip #46).
+    pub(crate) fn region_for(&self, code: &ProductCode, flag: Option<Region>) -> Region {
+        flag.unwrap_or_else(|| lightforge_core::portal::build_region(&self.layout, code, self.config.region))
+    }
+}
+
 /// Clap's check on every product code argument: a custom code becomes a
 /// folder name, so it is held to the same rule as one in the config.
 pub(crate) fn product_code(code: &str) -> Result<ProductCode, String> {
@@ -29,35 +37,24 @@ pub(crate) fn default_install(layout: &Layout) -> std::path::PathBuf {
         .unwrap_or_else(|| layout.games_root().join(lightforge_core::paths::WOW_DIR))
 }
 
-/// How Battle.net addresses a product's install, which depends on the library
-/// it is in; see [`lightforge_core::library::Library::windows_wow_path`].
-pub(crate) fn windows_wow_path(layout: &Layout, code: &ProductCode) -> String {
-    layout
-        .library(code)
-        .map(|library| library.windows_wow_path())
-        .unwrap_or_else(|| lightforge_core::paths::WINDOWS_WOW_PATH.to_owned())
-}
-
 /// The settings as a run from here honours them. Battle.net stays in the
 /// background only beside a running GUI, the one thing that closes it again:
 /// without one, a client left in the tray stays there.
-pub(crate) fn beside_gui(mut config: Config) -> Config {
-    config.battle_net_in_background &= AppDirs::discover().is_ok_and(|dirs| dirs.gui_running());
+pub(crate) fn beside_gui(mut config: Config, dirs: &AppDirs) -> Config {
+    config.battle_net_in_background &= dirs.gui_running();
     config
 }
 
 /// A pre-flight that closed the GUI's background client leaves word for it to
 /// start one again, as the GUI's own pre-flights do.
-pub(crate) fn owe_gui_client(config: &Config, report: &lightforge_core::preflight::Report) {
+pub(crate) fn owe_gui_client(config: &Config, dirs: &AppDirs, report: &lightforge_core::preflight::Report) {
     use lightforge_core::preflight::ProcKind;
 
     let closed = report.processes.iter().any(|outcome| outcome.process.kind == ProcKind::BattleNet);
     if !config.battle_net_in_background || !closed {
         return;
     }
-    let Ok(owed) = AppDirs::discover().map(|dirs| dirs.instance_file("owed")) else {
-        return;
-    };
+    let owed = dirs.instance_file("owed");
     if let Err(e) = std::fs::write(&owed, "") {
         eprintln!("warning: Lightforge will not start Battle.net again by itself: {}: {e}", owed.display());
     }
@@ -126,37 +123,19 @@ pub(crate) fn warn_on_downgrade(layout: &Layout, build: &lightforge_core::proton
     }
 }
 
-/// Resolve the Proton build to run against the shared prefix, and a runner for
-/// it. `None` selects the tested build, see `proton::select`.
+/// [`lightforge_core::launch::prefix_runner`], saying how to get a build
+/// when there is none.
 pub(crate) fn proton_runner(
     layout: &Layout,
+    dirs: &AppDirs,
     version: Option<&str>,
-) -> Result<(
-    lightforge_core::prefix::ProtonRunner,
-    lightforge_core::proton::ProtonRelease,
-)> {
-    use lightforge_core::prefix::ProtonRunner;
-    use lightforge_core::proton;
+) -> Result<(lightforge_core::prefix::ProtonRunner, lightforge_core::proton::ProtonRelease)> {
+    use lightforge_core::launch::{prefix_runner, LaunchError};
 
-    if layout.prefix_away() {
-        return Err(lightforge_core::prefix::PrefixError::Away(layout.compat_data()).into());
+    match prefix_runner(layout, dirs, version) {
+        Err(e @ LaunchError::NoProton) => anyhow::bail!("{e}: run `lightforge proton-install`"),
+        found => Ok(found?),
     }
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let steam = lightforge_core::steam::SteamRoot::discover();
-    let builds = proton::discover_all(steam.as_ref(), &dirs.proton_dir());
-    let build = proton::select(&builds, version).with_context(|| match version {
-        Some(tag) => format!("no installed Proton build tagged `{tag}`"),
-        None => {
-            "no supported Proton-GE build installed — run `lightforge proton-install`".to_owned()
-        }
-    })?;
-
-    let runner = ProtonRunner::new(
-        build,
-        layout,
-        ProtonRunner::steam_client_path(steam.as_ref(), &dirs),
-    );
-    Ok((runner, build.clone()))
 }
 
 pub(crate) fn truncate(text: &str, width: usize) -> String {

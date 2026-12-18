@@ -1,14 +1,14 @@
 //! Battle.net: installing, configuring and running it, and Agent's registry.
 
-use super::{beside_gui, default_install, print_preflight, proton_runner, warn_on_downgrade, windows_wow_path};
+use super::{beside_gui, default_install, print_preflight, proton_runner, warn_on_downgrade};
 use crate::*;
 
-pub(crate) async fn battlenet_fetch() -> Result<()> {
+pub(crate) async fn battlenet_fetch(ctx: Ctx) -> Result<()> {
     use lightforge_core::battlenet;
     use lightforge_core::net::Http;
     use std::io::Write;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
+    let Ctx { dirs, .. } = ctx;
     let http = Http::new()?;
     let start = std::time::Instant::now();
     let path = battlenet::fetch_installer(&http, dirs.cache_dir(), |done, total| {
@@ -30,15 +30,14 @@ pub(crate) async fn battlenet_fetch() -> Result<()> {
 }
 
 pub(crate) fn battlenet_setup(ctx: Ctx, proton: Option<String>, locale: String, installer: Option<PathBuf>, timeout: u64) -> Result<()> {
-    let Ctx { layout, config } = ctx;
+    let Ctx { layout, config, dirs } = ctx;
     use lightforge_core::battlenet::{self, Installer};
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
     let installer_path =
         installer.unwrap_or_else(|| dirs.cache_dir().join(battlenet::INSTALLER_FILE));
     let user = &config.prefix_user;
 
-    let (runner, build) = proton_runner(&layout, battle_net_pin(proton.as_deref(), &config, None))?;
+    let (runner, build) = proton_runner(&layout, &dirs, battle_net_pin(proton.as_deref(), &config, None))?;
     println!("using {} ({})", build.version, build.path.display());
     warn_on_downgrade(&layout, &build);
     println!("installer {}", installer_path.display());
@@ -71,15 +70,15 @@ pub(crate) fn battlenet_setup(ctx: Ctx, proton: Option<String>, locale: String, 
     println!("registry        {} values applied", report.registry_values);
     println!("config          {}", report.config_path.display());
     match report.account_configs.len() {
-        0 => println!("accounts        none yet — log in once, then re-run `battlenet-config`"),
+        0 => println!("accounts        none yet: log in once, then run `lightforge battlenet-setup` again"),
         n => println!("accounts        {n} updated"),
     }
     Ok(())
 }
 
 pub(crate) fn battlenet_config(ctx: Ctx) -> Result<()> {
-    let Ctx { layout, config } = ctx;
-    let config = beside_gui(config);
+    let Ctx { layout, config, dirs } = ctx;
+    let config = beside_gui(config, &dirs);
     use lightforge_core::battlenet;
 
     let user = &config.prefix_user;
@@ -98,7 +97,7 @@ pub(crate) fn battlenet_config(ctx: Ctx) -> Result<()> {
     let accounts = battlenet::configure_accounts(&layout, user, &account_tweaks)
         .context("writing the per-account config")?;
     if accounts.is_empty() {
-        println!("\nno per-account config yet — it appears after the first login");
+        println!("\nno per-account config yet: it appears after the first login");
     }
     for account in &accounts {
         println!("\n{}", account.display());
@@ -110,10 +109,10 @@ pub(crate) fn battlenet_config(ctx: Ctx) -> Result<()> {
 // One parameter per command-line flag.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn battlenet_run(ctx: Ctx, proton: Option<String>, product: Option<ProductCode>, exec: Option<String>, uri: Option<String>, install_game: Option<String>, skip_preflight: bool) -> Result<()> {
-    let Ctx { layout, config } = ctx;
-    let config = beside_gui(config);
+    let Ctx { layout, config, dirs } = ctx;
+    let config = beside_gui(config, &dirs);
     use lightforge_core::battlenet::{self, Launch};
-    use lightforge_core::preflight::{DownloadGuard, NoDownloads, Preflight};
+    use lightforge_core::preflight::{NoDownloads, Preflight};
 
     let launch = match (&product, &uri) {
         _ if install_game.is_some() => Launch::InstallFlow {
@@ -126,36 +125,38 @@ pub(crate) fn battlenet_run(ctx: Ctx, proton: Option<String>, product: Option<Pr
         },
         (None, None) => Launch::Client,
     };
-
-    // The product this launch is for, so its own pin is honoured the
-    // same way the launcher honours it.
-    let for_product = match &launch {
+    // The product this launch is for: its own pin is honoured, and its game
+    // starts with the mount and shader cache it has when started directly.
+    let code = match &launch {
         Launch::Product { code, .. } => Some(code.clone()),
-        _ => None,
+        Launch::Client | Launch::Autostart | Launch::Uri(_) | Launch::InstallFlow { .. } => None,
     };
-    let (mut runner, build) =
-        proton_runner(&layout, battle_net_pin(proton.as_deref(), &config, for_product.as_ref()))?;
+
+    // The shared Battle.net profile, as the GUI applies it: this is always
+    // the client, and every game it starts inherits it.
+    let shared = &config.battle_net_tweaks;
+    let tools = lightforge_core::tweaks::HostTools::detect();
+    let pin = battle_net_pin(proton.as_deref(), &config, code.as_ref());
+    let (mut runner, build) = match &code {
+        Some(code) => lightforge_core::launch::runner(&layout, &dirs, code, pin, shared, &tools)?,
+        None => {
+            let (mut runner, build) = proton_runner(&layout, &dirs, pin)?;
+            for (key, value) in shared.environment(&tools) {
+                runner = runner.with_env(key, value);
+            }
+            (runner, build)
+        }
+    };
     let (exe, args) = launch.command(&layout.battle_net_dir());
     println!("using {} ({})", build.version, build.path.display());
     warn_on_downgrade(&layout, &build);
 
     // Never spawn the client into a prefix that still has one running.
-    let code = match &launch {
-        Launch::Product { code, .. } => Some(code.clone()),
-        Launch::Client
-        | Launch::Autostart
-        | Launch::Uri(_)
-        | Launch::InstallFlow { .. } => None,
-    };
-    let mut downloads = NoDownloads;
-    let mut download_paused = false;
     if !skip_preflight {
-        let report = Preflight::new(config.prefix_user.clone()).with_managed(config.managed_products())
-            .with_background_client(config.battle_net_in_background)
-            .run(&runner, &layout, code.as_ref(), &mut downloads)
+        let report = Preflight::for_launch(&config, false)
+            .run(&runner, &layout, code.as_ref(), &mut NoDownloads)
             .context("pre-flight cleanup")?;
         print_preflight(&report);
-        download_paused = report.download_paused;
     }
 
     let steam = lightforge_core::steam::SteamRoot::discover();
@@ -165,28 +166,9 @@ pub(crate) fn battlenet_run(ctx: Ctx, proton: Option<String>, product: Option<Pr
     }
 
     println!("running {}{}", exe.display(), if args.is_empty() { String::new() } else { format!(" {}", args.join(" ")) });
-    // The shared Battle.net profile, as the GUI applies it. This is always
-    // the client, so the wrappers belong here.
-    let shared = AppDirs::discover()
-        .ok()
-        .and_then(|dirs| Config::load_or_default(&dirs.config_file()).ok())
-        .map(|config| config.battle_net_tweaks)
-        .unwrap_or_default();
-    let tools = lightforge_core::tweaks::HostTools::detect();
-    for (key, value) in shared.environment(&tools) {
-        runner = runner.with_env(key, value);
-    }
-    let mut child =
-        battlenet::launch_wrapped(&runner, &layout, &launch, &shared.wrappers(&tools))
-            .context("launching Battle.net")?;
+    let mut child = battlenet::launch_wrapped(&runner, &layout, &launch, &shared.wrappers(&tools))
+        .context("launching Battle.net")?;
     let status = child.wait().context("waiting for Battle.net")?;
-
-    if download_paused {
-        if let Some(code) = &code {
-            downloads.resume(code).context("resuming the download")?;
-            println!("download        resumed");
-        }
-    }
 
     // Battle.net exits non-zero on ordinary paths: printed, not fatal.
     match status.code() {
@@ -214,7 +196,7 @@ pub(crate) fn product_db(ctx: Ctx, path: Option<PathBuf>, products: Vec<ProductC
     let mut records = Vec::new();
     let mut info = info;
     for code in &codes {
-        let windows_path = windows_wow_path(&layout, code);
+        let windows_path = layout.windows_wow_path(code);
         let flavor = lightforge_core::paths::flavor_dir_name(&install, code);
         let mut record = ProductInstall::from_build_info(&info, code, &flavor, &windows_path)?
             .with_countries(&account_country, &geo_country);
@@ -241,7 +223,7 @@ pub(crate) fn product_db(ctx: Ctx, path: Option<PathBuf>, products: Vec<ProductC
             let written = productdb::write(&install, &records)?;
             println!("\nwrote           {} ({} bytes)", written.display(), std::fs::metadata(&written)?.len());
             if let Some(first) = codes.first() {
-                println!("install path    {}", windows_wow_path(&layout, first));
+                println!("install path    {}", layout.windows_wow_path(first));
             }
         }
     }

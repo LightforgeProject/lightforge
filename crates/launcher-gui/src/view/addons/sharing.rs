@@ -91,7 +91,7 @@ impl Lightforge {
                         clickable(
                             "export token",
                             text_input("", &self.export_token)
-                                .on_input(Message::ExportEdited)
+                                .on_input(|_| Message::ExportEdited)
                                 .style(theme::field)
                                 .size(theme::BODY)
                                 .padding(theme::SM),

@@ -296,6 +296,12 @@ impl Layout {
         library.games().join(WOW_DIR)
     }
 
+    /// How Battle.net addresses a product's install, which depends on the
+    /// library it is in; see [`Library::windows_wow_path`].
+    pub fn windows_wow_path(&self, code: &ProductCode) -> String {
+        self.library(code).map_or_else(|| WINDOWS_WOW_PATH.to_owned(), Library::windows_wow_path)
+    }
+
     /// The `C:` symlink, for the **main** library only: adopted installs have
     /// that path recorded. Others use [`Library::windows_wow_path`].
     pub fn wow_symlink(&self) -> PathBuf {

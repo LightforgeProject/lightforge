@@ -156,7 +156,7 @@ pub(crate) fn casc_rebuild(src: PathBuf, dst: PathBuf, percent: u8) -> Result<()
     if failed > 0 {
         println!("{failed} source entries could not be read");
     }
-    println!("\nverify with:  lightforge content {} --locale enUS", dst.display());
+    println!("\nverify with:  lightforge verify --deep {}", dst.display());
     Ok(())
 }
 

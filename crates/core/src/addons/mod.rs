@@ -535,7 +535,7 @@ pub fn missing_dependencies(installed: &[Installed]) -> Vec<(String, String)> {
 
 /// Read a `.toc` lossily: some have a BOM or are not UTF-8, and the header
 /// fields are ASCII anyway.
-fn read_toc(path: &Path) -> Result<String, std::io::Error> {
+pub(crate) fn read_toc(path: &Path) -> Result<String, std::io::Error> {
     let bytes = std::fs::read(path)?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     Ok(text.trim_start_matches('\u{feff}').to_owned())
@@ -621,7 +621,7 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AddonError {
-    #[error("this is not a WoWUp import token — it is not valid base64")]
+    #[error("this is not a WoWUp import token: it is not valid base64")]
     NotBase64,
 
     #[error("the token decoded, but is not a WoWUp addon list")]

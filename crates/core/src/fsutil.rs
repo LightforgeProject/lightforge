@@ -60,7 +60,9 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<(), (PathBuf, io::Erro
 
 fn copy_entries(from: &Path, to: &Path) -> Result<(), (PathBuf, io::Error)> {
     std::fs::create_dir_all(to).map_err(at(to))?;
-    for entry in std::fs::read_dir(from).map_err(at(from))?.filter_map(Result::ok) {
+    // An entry that cannot be listed fails the copy: the source goes next.
+    for entry in std::fs::read_dir(from).map_err(at(from))? {
+        let entry = entry.map_err(at(from))?;
         let (source, target) = (entry.path(), to.join(entry.file_name()));
         match entry.file_type().map_err(at(&source))? {
             kind if kind.is_dir() => copy_entries(&source, &target)?,

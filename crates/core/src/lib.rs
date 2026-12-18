@@ -44,6 +44,7 @@ pub mod preflight;
 pub mod product;
 pub mod proton;
 pub mod releases;
+pub mod removal;
 pub mod runtime;
 pub mod setup;
 mod staging;

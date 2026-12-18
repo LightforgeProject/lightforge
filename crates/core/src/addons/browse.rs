@@ -454,7 +454,10 @@ async fn cached_json<T: serde::de::DeserializeOwned>(
         Ok(parsed) => parsed,
         Err(source) => return Err(CatalogError::Fixture { path, source }),
     };
-    let _ = crate::fsutil::write_atomic(&path, &body);
+    // Only a cost: the next start fetches it again.
+    if let Err(e) = crate::fsutil::write_atomic(&path, &body) {
+        tracing::warn!("could not cache {}: {e}", path.display());
+    }
     Ok(parsed)
 }
 

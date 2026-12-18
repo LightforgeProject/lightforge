@@ -195,10 +195,7 @@ impl Lightforge {
 
             Message::CopyExport => iced::clipboard::write(self.export_token.clone()),
 
-            Message::ExportEdited(text) => {
-                self.export_token = text;
-                Task::none()
-            }
+            Message::ExportEdited => Task::none(),
             other => return Err(other),
         })
     }

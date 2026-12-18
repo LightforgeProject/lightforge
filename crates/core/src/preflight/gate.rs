@@ -63,6 +63,16 @@ impl Preflight {
         }
     }
 
+    /// The pass in front of a launch, as `config` asks for it. `play` for a
+    /// game started directly, which can leave a running client up; `false`
+    /// for Battle.net itself, kept only when it lives in the background.
+    pub fn for_launch(config: &crate::config::Config, play: bool) -> Self {
+        Self::new(config.prefix_user.clone())
+            .with_managed(config.managed_products())
+            .keeping_client(config.keeps_battle_net(play))
+            .with_background_client(config.battle_net_in_background)
+    }
+
     /// Do not close a Battle.net client that is already up, for a direct game
     /// launch. Cache and config work waits for a launch that finds it closed.
     pub fn keeping_client(mut self, keep: bool) -> Self {

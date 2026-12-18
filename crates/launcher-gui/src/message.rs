@@ -502,9 +502,9 @@ pub(crate) enum Message {
     ExportAddons,
     /// Put the built token on the clipboard.
     CopyExport,
-    /// Typing in the export box. Kept so the field can be selected and copied
-    /// from; the token is rebuilt by Export, never by editing.
-    ExportEdited(String),
+    /// Typing in the export box, which changes nothing. The field takes input
+    /// so it can be selected and copied from; only Export makes the token.
+    ExportEdited,
     /// Show the product's AddOns folder in the file manager.
     OpenAddonsDir,
     AddonRemoved(Result<Vec<String>, String>),

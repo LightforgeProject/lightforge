@@ -109,7 +109,18 @@ pub async fn resolve(http: &Http, requests: &[Request], flavor: &str) -> Provide
             continue;
         };
 
-        let manifest = fetch_manifest(http, &release).await;
+        // A manifest that is there but did not arrive is no reason to guess:
+        // the guess can be another flavor's zip.
+        let manifest = match fetch_manifest(http, &release).await {
+            Ok(manifest) => manifest,
+            Err(e) => {
+                resolved.push(missing(
+                    &request.id,
+                    format!("the release.json of {} could not be read: {e}", release.tag_name),
+                ));
+                continue;
+            }
+        };
         let picked = pick_asset(&release, manifest.as_ref(), flavor);
 
         resolved.push(match picked {
@@ -124,7 +135,7 @@ pub async fn resolve(http: &Http, requests: &[Request], flavor: &str) -> Provide
                     download_url: Some(asset.browser_download_url.clone()),
                     website_url: release.html_url.clone(),
                     note: guessed.then(|| {
-                        "flavor inferred from the file name — this release publishes no release.json"
+                        "flavor inferred from the file name: this release publishes no release.json"
                             .to_owned()
                     }),
                     ..blank(&request.id)
@@ -190,10 +201,12 @@ fn channel_of(release: &Release) -> Channel {
     }
 }
 
-/// Fetch the packager's `release.json`, if the release publishes one.
-async fn fetch_manifest(http: &Http, release: &Release) -> Option<ReleaseManifest> {
-    let asset = release.assets.iter().find(|a| a.name == "release.json")?;
-    http.get_json(&asset.browser_download_url).await.ok()
+/// Fetch the packager's `release.json`, `None` when the release publishes none.
+async fn fetch_manifest(http: &Http, release: &Release) -> Result<Option<ReleaseManifest>, crate::net::NetError> {
+    let Some(asset) = release.assets.iter().find(|a| a.name == "release.json") else {
+        return Ok(None);
+    };
+    http.get_json(&asset.browser_download_url).await.map(Some)
 }
 
 /// What choosing an asset produced.

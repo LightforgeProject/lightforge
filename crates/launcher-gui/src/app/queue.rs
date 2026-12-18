@@ -305,8 +305,6 @@ impl Lightforge {
                 self.layout.clone(),
                 code.clone(),
                 self.build_region(&code),
-                self.config.locale_for(&code).to_owned(),
-                self.config.download_limit_bytes(),
                 self.queue[next].pre_download,
                 cancel,
                 tx,

@@ -79,7 +79,7 @@ Usage: lightforge status [OPTIONS]
 Options:
       --product <PRODUCT>  Product code, e.g. `wow` or `wow_classic_era` [default: wow]
       --root <ROOT>        Override the Blizzard root (default: ~/Games/Blizzard)
-      --region <REGION>    [default: eu]
+      --region <REGION>    Blizzard region. Default: the one the game logs into, else `region` in config.toml
       --offline            Skip the version service and report what the disk alone implies
   -h, --help               Print help
 ```
@@ -97,7 +97,7 @@ Arguments:
 Options:
       --product <PRODUCT>  Product code, e.g. `wow` [default: wow]
       --root <ROOT>        Override the Blizzard root (default: ~/Games/Blizzard)
-      --region <REGION>    Blizzard region to ask [default: eu]
+      --region <REGION>    Blizzard region. Default: the one the game logs into, else `region` in config.toml
   -h, --help               Print help
 ```
 
@@ -307,10 +307,10 @@ Options:
 ```text
 Download a product from Blizzard's CDN into a CASC store
 
-Usage: lightforge download [OPTIONS] <DEST>
+Usage: lightforge download [OPTIONS] [DEST]
 
 Arguments:
-  <DEST>  Install root to build. Created if absent
+  [DEST]  Install root to build. Created if absent. Default: the game's own install, which is then registered with Battle.net as the GUI does
 
 Options:
       --product <PRODUCT>
@@ -318,9 +318,9 @@ Options:
       --root <ROOT>
           Override the Blizzard root (default: ~/Games/Blizzard)
       --region <REGION>
-          [default: eu]
+          Blizzard region. Default: the one the game logs into, else `region` in config.toml
       --locale <LOCALE>
-          Locale to install, e.g. `enUS` [default: enUS]
+          Locale to install, e.g. `enUS`. Default: the game's in config.toml
       --flavor <FLAVOR>
           Flavor directory the install files go in. Default: the one the product config names, e.g. `_forever_` for `wowf`
       --dry-run
@@ -655,7 +655,7 @@ Usage: lightforge products [OPTIONS]
 
 Options:
       --region <REGION>
-          [default: eu]
+          Blizzard region. Default: `region` in config.toml
 
       --root <ROOT>
           Override the Blizzard root (default: ~/Games/Blizzard)

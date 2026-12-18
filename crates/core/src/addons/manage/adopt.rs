@@ -33,11 +33,14 @@ pub async fn adopt(
         .flat_map(|record| record.folders.iter().cloned())
         .collect();
 
-    let present: Vec<String> = crate::addons::scan(&options.addons_dir, &crate::addons::Client::default())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|addon| addon.folder)
-        .collect();
+    // No `AddOns` yet is nothing to adopt; one that cannot be read is an error,
+    // not an empty folder.
+    let installed = match crate::addons::scan(&options.addons_dir, &crate::addons::Client::default()) {
+        Ok(installed) => installed,
+        Err(crate::addons::AddonError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let present: Vec<String> = installed.into_iter().map(|addon| addon.folder).collect();
 
     // Fingerprint to folder, to read the catalog's answer back.
     let mut by_print: std::collections::BTreeMap<u32, String> = Default::default();
