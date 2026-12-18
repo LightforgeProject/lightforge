@@ -111,6 +111,10 @@ pub fn report(layout: &Layout, dirs: &AppDirs) -> Report {
     let prefix_on = layout.compat_data();
     // Battle.net's own titles, attributed to the drive they are on.
     let installed = battle_net_games(layout);
+    // Walked once: the games in it are measured already, and the prefix is
+    // hundreds of thousands of small files.
+    let games_measured: Vec<(&Path, u64)> = installed.iter().map(|g| (g.path.as_path(), g.bytes)).collect();
+    let prefix_bytes = dir_size_besides(&prefix_on, &games_measured);
     // The library whose root contains the prefix.
     let prefix_owner = layout
         .libraries()
@@ -168,10 +172,12 @@ pub fn report(layout: &Layout, dirs: &AppDirs) -> Report {
                     let marker = std::fs::metadata(library.marker())
                         .map(|m| m.len())
                         .unwrap_or(0);
+                    let mut measured = games_measured.clone();
+                    measured.push((&install, wow));
                     usage.push(Usage {
                         label: "Other games".to_owned(),
                         path: library.games().to_path_buf(),
-                        bytes: dir_size(library.games())
+                        bytes: dir_size_besides(library.games(), &measured)
                             .saturating_sub(wow)
                             .saturating_sub(in_games)
                             .saturating_sub(marker),
@@ -182,7 +188,7 @@ pub fn report(layout: &Layout, dirs: &AppDirs) -> Report {
                         // The prefix minus Battle.net's games inside it.
                         usage.push(Usage {
                             label: "Wine prefix and Battle.net".to_owned(),
-                            bytes: dir_size(&prefix_on).saturating_sub(
+                            bytes: prefix_bytes.saturating_sub(
                                 mine.iter()
                                     .filter(|g| g.path.starts_with(&prefix_on))
                                     .map(|g| g.bytes)
@@ -247,7 +253,7 @@ pub fn report(layout: &Layout, dirs: &AppDirs) -> Report {
         app_root: dirs.data_dir().to_path_buf(),
         app_disk: disk(dirs.data_dir()).ok(),
         prefix: PrefixUsage {
-            bytes: dir_size(&prefix_on),
+            bytes: prefix_bytes,
             disk: disk(&prefix_on).ok(),
             path: prefix_on,
         },
@@ -432,6 +438,28 @@ fn clearable_entries(dirs: &AppDirs) -> Vec<PathBuf> {
         .filter(|entry| entry.file_name() != SHADER_CACHE_DIR)
         .map(|entry| entry.path())
         .collect()
+}
+
+/// [`dir_size`], taking each folder in `measured` at the size given instead
+/// of walking it again.
+fn dir_size_besides(dir: &Path, measured: &[(&Path, u64)]) -> u64 {
+    if let Some((_, bytes)) = measured.iter().find(|(path, _)| *path == dir) {
+        return *bytes;
+    }
+    if !measured.iter().any(|(path, _)| path.starts_with(dir)) {
+        return dir_size(dir);
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(t) if t.is_dir() => dir_size_besides(&entry.path(), measured),
+            Ok(t) if t.is_file() => entry.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
 }
 
 fn entry_size(path: &Path) -> u64 {

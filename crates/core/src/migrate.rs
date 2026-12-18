@@ -226,7 +226,7 @@ async fn copy_store(
 ) -> Result<(usize, u64), MoveError> {
     let build = Build::installed(info, code)?;
     let mut source = Storage::open(from)?;
-    let wanted = reclaim::keep_keys(http, from, &mut source, &build).await?;
+    let wanted = reclaim::keep_keys(http, from, &mut source, &build, None).await?;
     let present: HashSet<[u8; 9]> =
         Storage::open(dest).map(|store| store.files().map(|e| e.key).collect()).unwrap_or_default();
 

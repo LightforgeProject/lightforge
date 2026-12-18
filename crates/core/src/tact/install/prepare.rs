@@ -61,8 +61,12 @@ pub struct StoreProbe {
 
 impl StoreProbe {
     pub fn open(dest: &Path) -> Self {
-        match Storage::open(dest) {
-            Ok(store) => Self {
+        Self::of(Storage::open(dest).ok().as_ref())
+    }
+
+    fn of(store: Option<&Storage>) -> Self {
+        match store {
+            Some(store) => Self {
                 present: store
                     .files()
                     .map(|e| {
@@ -73,7 +77,7 @@ impl StoreProbe {
                     .collect(),
                 opened: true,
             },
-            Err(_) => Self { present: HashSet::new(), opened: false },
+            None => Self { present: HashSet::new(), opened: false },
         }
     }
 
@@ -158,26 +162,26 @@ pub async fn offerings(
     let base_tags = TagSet::parse(&options.tag_column_for(&locale));
     let tags = base_tags.clone().with_optional(options.optional_tags.clone());
 
-    let missing = |ekey: &EKey| store.is_none_or(|probe| !probe.has(ekey));
-    let bytes = |tags: &TagSet, fetched: bool| {
-        manifest.select(tags).iter().filter(|e| missing(&e.ekey) == fetched).map(|e| e.size).sum::<u64>()
-    };
-    let wanted = manifest.select(&tags);
+    let present = |ekey: &EKey| store.is_some_and(|probe| probe.has(ekey));
+    let present_bytes = |tags: &TagSet| manifest.selecting(tags).filter(|e| present(&e.ekey)).map(|e| e.size).sum::<u64>();
+    let (wanted_files, wanted_bytes) = manifest.selecting(&tags).fold((0, 0), |(n, b), e| (n + 1, b + e.size));
+    let (base_bytes, base_present) = manifest.selecting(&base_tags).fold((0, 0), |(missing, held), e| match present(&e.ekey) {
+        true => (missing, held + e.size),
+        false => (missing + e.size, held),
+    });
     let optional = manifest.optional_names(&tags);
-    let base_bytes = bytes(&base_tags, true);
-    let base_present = bytes(&base_tags, false);
     let optional_present = optional
         .iter()
         .map(|name| {
-            let with = bytes(&base_tags.clone().with_optional([name.clone()]), false);
+            let with = present_bytes(&base_tags.clone().with_optional([name.clone()]));
             (name.clone(), with.saturating_sub(base_present))
         })
         .collect();
     Ok(Offerings {
         remote,
         optional,
-        wanted_files: wanted.len(),
-        wanted_bytes: wanted.iter().map(|e| e.size).sum(),
+        wanted_files,
+        wanted_bytes,
         base_bytes,
         optional_present,
     })
@@ -193,9 +197,12 @@ pub async fn prepare(
 ) -> Result<Prepared, InstallError> {
     // A damaged index prices the whole game as missing and stops the writer
     // only after minutes of manifests; a Deep Scan repairs it, so say it now.
-    if let Err(e @ StorageError::DamagedIndex { .. }) = Storage::open(dest) {
-        return Err(e.into());
-    }
+    // Nothing of ours writes the store until the plan is built: what is here
+    // now is what resume skips.
+    let probe = match Storage::open(dest) {
+        Err(e @ StorageError::DamagedIndex { .. }) => return Err(e.into()),
+        opened => StoreProbe::of(opened.ok().as_ref()),
+    };
     let (remote, cdn, client) = resolve(http, code, options).await?;
     let product = match remote.product_config.is_empty() {
         true => None,
@@ -319,9 +326,9 @@ pub async fn prepare(
     let loose = match cache.cached(&file_index_hash, size, FileIndex::parse) {
         Some(loose) => loose,
         None => {
-            let bytes = client.fetch_index(http, &file_index_hash, size).await?;
+            let (bytes, loose) = client.fetch_index(http, &file_index_hash, size, FileIndex::parse).await?;
             cache.store(&file_index_hash, &bytes)?;
-            FileIndex::parse(&bytes)?
+            loose
         }
     };
     on_event(Event::Loose { files: loose.len() });
@@ -330,7 +337,6 @@ pub async fn prepare(
     on_event(Event::Located { located: locations.len(), wanted: wanted.len() });
 
     // Skip what the store holds: this is resume.
-    let probe = StoreProbe::open(dest);
     let have = |ekey: &EKey| probe.has(ekey);
 
     let mut plan = Plan::build(

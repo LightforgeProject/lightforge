@@ -16,7 +16,7 @@
 //! Offsets are 30 bits in an index entry, so an archive cannot exceed
 //! [`MAX_ARCHIVE_SIZE`]; the writer rolls to a new one before that happens.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -85,6 +85,8 @@ pub struct StoreWriter {
     /// Write position within the current archive.
     offset: u64,
     max_archive: u64,
+    /// Archives this writer opened, for [`Summary::archives`].
+    opened: usize,
     files: usize,
     bytes: u64,
     /// Generation to write each bucket's index at, when rebuilding a store
@@ -112,13 +114,12 @@ impl StoreWriter {
     /// operation that checks or changes the store before writing to it.
     pub fn create_locked(data_dir: impl Into<PathBuf>, lock: StoreLock) -> Result<Self, WriteError> {
         let data_dir = data_dir.into();
-        let archive_id = next_archive_id(&data_dir)?;
-
         let mut indices: HashMap<u8, Index> = (0..BUCKETS).map(|b| (b, Index::new(b))).collect();
         for path in idx::discover(&data_dir).map_err(WriteError::Idx)? {
             let existing = Index::load(&path)?;
             indices.insert(existing.bucket(), existing);
         }
+        let archive_id = taken_archive_ids(&data_dir, &indices)?.into_iter().max().map_or(0, |id| id + 1);
 
         Ok(Self {
             data_dir,
@@ -128,6 +129,7 @@ impl StoreWriter {
             archive: None,
             offset: 0,
             max_archive: MAX_ARCHIVE_SIZE,
+            opened: 0,
             files: 0,
             bytes: 0,
             generations: HashMap::new(),
@@ -287,7 +289,7 @@ impl StoreWriter {
 
         Ok(Summary {
             data_dir: self.data_dir,
-            archives: (self.files > 0).then_some(self.archive_id).map_or(0, |id| usize::from(id) + 1),
+            archives: self.opened,
             files: self.files,
             bytes: self.bytes,
             indices: written,
@@ -314,7 +316,7 @@ impl StoreWriter {
 
             // Never rewrite a generation: one name, two contents.
             self.generations.insert(bucket, sequence.saturating_add(1));
-            prune_old_generations(&self.data_dir, bucket, sequence)?;
+            idx::prune_generations(&self.data_dir, bucket, &path).map_err(WriteError::Idx)?;
             written.push(path);
         }
 
@@ -331,7 +333,10 @@ impl StoreWriter {
                 .map_err(io(&path))?;
         }
         self.archive_id = match (self.fill_gaps, had_open) {
-            (true, _) => lowest_free_archive_id(&self.data_dir)?,
+            (true, _) => {
+                let taken = taken_archive_ids(&self.data_dir, &self.indices)?;
+                (0..=MAX_ARCHIVE_ID).find(|id| !taken.contains(id)).unwrap_or(MAX_ARCHIVE_ID + 1)
+            }
             (false, true) => self.archive_id + 1,
             (false, false) => self.archive_id,
         };
@@ -357,6 +362,7 @@ impl StoreWriter {
         }
 
         self.archive = Some(archive);
+        self.opened += 1;
         self.offset = idx::ARCHIVE_RESERVED as u64;
         Ok(())
     }
@@ -371,6 +377,7 @@ impl StoreWriter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     pub data_dir: PathBuf,
+    /// Archives this run opened, not the store's whole count.
     pub archives: usize,
     pub files: usize,
     /// Archived bytes, entry headers included.
@@ -379,64 +386,25 @@ pub struct Summary {
     pub indices: Vec<PathBuf>,
 }
 
-/// Delete every generation of `bucket` except the one just written: a real
-/// install has sixteen `.idx` files and no history.
-fn prune_old_generations(data_dir: &Path, bucket: u8, keep: u32) -> Result<(), WriteError> {
-    let entries = match std::fs::read_dir(data_dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => return Err(WriteError::Io { path: data_dir.to_path_buf(), source }),
-    };
-
-    for entry in entries.flatten() {
-        let Some((b, sequence)) = idx::parse_file_name(&entry.file_name().to_string_lossy()) else {
-            continue;
-        };
-        if b == bucket && sequence != keep {
-            // Not fatal: readers pick the highest generation.
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-
-    Ok(())
+/// Every archive number in use: a file on disk, or one an index entry still
+/// names. An archive lost to a crash or a hand-deleted file keeps its entries
+/// until a repair, and new bytes under that number would read as them.
+fn taken_archive_ids(data_dir: &Path, indices: &HashMap<u8, Index>) -> Result<HashSet<u16>, WriteError> {
+    let mut taken = archives_on_disk(data_dir)?;
+    taken.extend(indices.values().flat_map(|i| i.entries().iter().map(|e| e.archive_id)));
+    Ok(taken)
 }
 
-/// The archive number a fresh writer should start at.
-fn next_archive_id(data_dir: &Path) -> Result<u16, WriteError> {
-    let entries = match std::fs::read_dir(data_dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(source) => return Err(WriteError::Io { path: data_dir.to_path_buf(), source }),
-    };
-
-    let highest = entries
-        .flatten()
-        .filter_map(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .strip_prefix("data.")
-                .and_then(|n| n.parse::<u16>().ok())
-        })
-        .max();
-    Ok(highest.map_or(0, |id| id + 1))
-}
-
-/// The lowest `data.NNN` number with no file behind it.
-fn lowest_free_archive_id(data_dir: &Path) -> Result<u16, WriteError> {
-    let taken: std::collections::HashSet<u16> = match std::fs::read_dir(data_dir) {
-        Ok(entries) => entries
+/// Every `data.NNN` number with a file behind it.
+fn archives_on_disk(data_dir: &Path) -> Result<HashSet<u16>, WriteError> {
+    match std::fs::read_dir(data_dir) {
+        Ok(entries) => Ok(entries
             .flatten()
-            .filter_map(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .strip_prefix("data.")
-                    .and_then(|n| n.parse::<u16>().ok())
-            })
-            .collect(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
-        Err(source) => return Err(WriteError::Io { path: data_dir.to_path_buf(), source }),
-    };
-    Ok((0..=u16::MAX).find(|id| !taken.contains(id)).unwrap_or(u16::MAX))
+            .filter_map(|e| super::storage::archive_id_of(&e.file_name().to_string_lossy()))
+            .collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashSet::new()),
+        Err(source) => Err(WriteError::Io { path: data_dir.to_path_buf(), source }),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -757,6 +725,24 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_an_index_still_names_is_not_filled() {
+        let dir = scratch("stale-gap");
+        let data = dir.join("data");
+        let mut writer = StoreWriter::create(&data).unwrap();
+        writer.write(&ekey(1), &blte(b"old")).unwrap();
+        writer.finish().unwrap();
+        // Lost without a repair: the index still names data.000.
+        std::fs::remove_file(data.join("data.000")).unwrap();
+
+        let mut writer = StoreWriter::create(&data).unwrap().filling_gaps();
+        writer.write(&ekey(2), &blte(b"new")).unwrap();
+        writer.finish().unwrap();
+
+        assert!(!data.join("data.000").exists());
+        assert!(data.join("data.001").is_file());
+    }
+
+    #[test]
     fn a_fresh_writer_does_not_reuse_an_existing_archive_number() {
         // Distinct from the other resume test's scratch dir: `scratch` wipes
         // the directory, so a shared name races under the parallel runner.
@@ -766,12 +752,12 @@ mod tests {
         std::fs::write(data.join("data.000"), b"existing").unwrap();
         std::fs::write(data.join("data.007"), b"existing").unwrap();
 
-        assert_eq!(next_archive_id(&data).unwrap(), 8);
-
-        // And the previous archives are left exactly as they were.
         let mut writer = StoreWriter::create(&data).unwrap();
         writer.write(&ekey(3), &blte(b"new")).unwrap();
         writer.finish().unwrap();
+        assert!(data.join("data.008").is_file());
+
+        // And the previous archives are left exactly as they were.
         assert_eq!(std::fs::read(data.join("data.000")).unwrap(), b"existing");
     }
 }

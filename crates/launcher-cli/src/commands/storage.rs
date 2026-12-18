@@ -32,7 +32,7 @@ pub(crate) fn verify(ctx: Ctx, path: Option<PathBuf>, deep: bool, repair: bool, 
                 last = Instant::now();
                 eprintln!("  {}/{} checked, {} damaged", p.checked, p.total, p.damaged);
             }
-        }),
+        })?,
         true => {
             // The deep scan opens the store itself, after snapshotting
             // it, so a write between the two is caught.

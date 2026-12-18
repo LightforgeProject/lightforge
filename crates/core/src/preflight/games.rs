@@ -5,7 +5,7 @@ use sysinfo::{Signal, System};
 
 use super::scan::{
     belongs_to, collect, executable_name, is_cef_child_arg, is_windows_exe, owned_prefixes, refresh, scan,
-    ProcKind,
+    PrefixProcess, ProcKind,
 };
 use super::shutdown::{signal_all, Disposition};
 use crate::paths::Layout;
@@ -65,10 +65,24 @@ pub fn client_running(layout: &Layout) -> bool {
 /// [`client_running`], and whether [`games_running`] would find any, from one
 /// scan: for a poll that wants both.
 pub fn client_and_games(layout: &Layout) -> (bool, bool) {
-    let mut system = System::new();
-    refresh(&mut system);
-    let client = collect(&system, layout).iter().any(|p| p.kind == ProcKind::BattleNet);
-    (client, !collect_games(&system, layout).is_empty())
+    let seen = Seen::now(layout);
+    (seen.found.iter().any(|p| p.kind == ProcKind::BattleNet), !seen.games.is_empty())
+}
+
+/// One look at the prefix: everything running in it, and which of that are
+/// games. A scan reads every process's environment: measured 5 ms over 368
+/// processes, 40 ms the first time in a process.
+pub(super) struct Seen {
+    pub(super) found: Vec<PrefixProcess>,
+    pub(super) games: Vec<GameProcess>,
+}
+
+impl Seen {
+    pub(super) fn now(layout: &Layout) -> Self {
+        let mut system = System::new();
+        refresh(&mut system);
+        Self { found: collect(&system, layout), games: collect_games(&system, layout) }
+    }
 }
 
 /// Processes in the prefix that are not Battle.net's and not Wine's own.

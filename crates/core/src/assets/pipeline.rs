@@ -83,19 +83,15 @@ impl Pipeline {
             return Err(AssetError::NoArtwork(code.as_str().to_owned()));
         };
 
-        // The two images are fetched together: one round trip.
-        let (logo, background) = futures_util::future::try_join(
+        // Fetched together: one round trip.
+        let (logo, background, icon) = futures_util::future::try_join3(
             self.asset(http, logo_ref, Slot::Logo),
             self.asset(http, background_ref, Slot::Background),
+            self.icon(http, manifest, code),
         )
         .await?;
 
-        Ok(Branding {
-            label: theme.label.clone(),
-            logo,
-            background,
-            icon: self.icon(http, manifest, code).await?,
-        })
+        Ok(Branding { label: theme.label.clone(), logo, background, icon })
     }
 
     /// Resolve just a product's icon, for the product bar. A failure is

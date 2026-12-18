@@ -182,6 +182,9 @@ pub async fn install_all(
 /// Write what a pass installed into the ledger as it is now. The user's
 /// choices (channel, ignore, auto-update, pin) come from the current row.
 pub(super) fn save_merged(path: &std::path::Path, written: Vec<(Record, Option<String>)>, holding: bool) -> Result<(), ManageError> {
+    if written.is_empty() {
+        return Ok(());
+    }
     let mut ledger = Ledger::load(path)?;
     for (mut record, asked) in written {
         if let Some(current) = ledger.find(&record.provider, &record.id) {

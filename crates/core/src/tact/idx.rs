@@ -435,6 +435,26 @@ impl Index {
     }
 }
 
+/// Delete every generation of `bucket` but `keep`, once it is written: a real
+/// install has sixteen `.idx` files and no history.
+pub(crate) fn prune_generations(dir: &Path, bucket: u8, keep: &Path) -> Result<(), IdxError> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io(dir)(e)),
+    };
+    for entry in entries.flatten() {
+        let Some((b, _)) = parse_file_name(&entry.file_name().to_string_lossy()) else {
+            continue;
+        };
+        if b == bucket && entry.path() != keep {
+            // Not fatal: readers pick the highest generation.
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
 /// `<bucket:02x><sequence:08x>.idx`
 pub fn file_name(bucket: u8, sequence: u32) -> String {
     format!("{bucket:02x}{sequence:08x}.idx")

@@ -45,7 +45,8 @@ pub async fn scan_and_repair(
         let store = Storage::open_skipping_damaged(&install).map_err(|e| chain(&e))?;
         let report = verify::scan(&store, |progress| {
             let _ = tx.send(progress);
-        });
+        })
+        .map_err(|e| chain(&e))?;
         tracing::info!(
             "scan checked {} entries, {} damaged, {} unreadable indices",
             report.checked,

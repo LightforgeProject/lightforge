@@ -209,6 +209,13 @@ pub async fn install_release(
         return Err(crate::archive::ArchiveError::UnsafePath(name.to_path_buf()).into());
     }
     let archive = scratch.join(name);
+    // Before the ~400 MB download: GE publishes one for every release, and a
+    // missing or malformed one stops the install.
+    let asset = release
+        .checksum_for(tarball)
+        .ok_or_else(|| ProtonError::NoChecksum(release.tag_name.clone()))?;
+    let expected = parse_sha512sum(&http.get_text(&asset.browser_download_url).await?)
+        .ok_or_else(|| ProtonError::MalformedChecksum(asset.name.clone()))?;
     tracing::info!(
         "installing {} from {} into {}",
         release.tag_name,
@@ -222,13 +229,6 @@ pub async fn install_release(
 
     // The ~400 MB tarball goes, whatever happens from here.
     let installed: Result<ProtonRelease, ProtonError> = async {
-        // GE publishes one for every release; a missing one stops the install.
-        let expected = match release.checksum_for(tarball) {
-            Some(asset) => parse_sha512sum(&http.get_text(&asset.browser_download_url).await?)
-                .ok_or_else(|| ProtonError::MalformedChecksum(asset.name.clone()))?,
-            None => return Err(ProtonError::NoChecksum(release.tag_name.clone())),
-        };
-
         if !digest.eq_ignore_ascii_case(&expected) {
             return Err(ProtonError::ChecksumMismatch {
                 version: release.tag_name.clone(),

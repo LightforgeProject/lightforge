@@ -188,12 +188,12 @@ pub async fn plan(
     departing: &Build,
 ) -> Result<Reclaim, ReclaimError> {
     let config = build_config(http, install, departing).await?;
-    let gone = manifest_keys(http, departing, &config).await?;
+    let gone = manifest_keys(&download_manifest(http, departing, &config).await?);
 
     let mut store = Storage::open(install)?;
     let mut keep = HashSet::new();
     for build in kept(&builds(install)?, departing) {
-        keep.extend(keep_keys(http, install, &mut store, build).await?);
+        keep.extend(keep_keys(http, install, &mut store, build, None).await?);
     }
 
     let snapshot = Snapshot::take(store.data_dir())?;
@@ -217,7 +217,7 @@ pub async fn plan_unused(http: &Http, install: &Path) -> Result<Reclaim, Reclaim
     let mut store = Storage::open(install)?;
     let mut keep = HashSet::new();
     for build in builds(install)? {
-        keep.extend(keep_keys(http, install, &mut store, &build).await?);
+        keep.extend(keep_keys(http, install, &mut store, &build, None).await?);
     }
 
     let snapshot = Snapshot::take(store.data_dir())?;
@@ -252,8 +252,9 @@ pub async fn plan_optional(
     let mut store = Storage::open(install)?;
     let mut keep = HashSet::new();
     for build in builds(install)? {
-        let mut needs = keep_keys(http, install, &mut store, &build).await?;
-        if build.product == target.product && build.build_key == target.build_key {
+        let is_target = build.product == target.product && build.build_key == target.build_key;
+        let mut needs = keep_keys(http, install, &mut store, &build, is_target.then_some(&manifest)).await?;
+        if is_target {
             needs.retain(|key| !only.contains(key));
         }
         keep.extend(needs);
@@ -327,18 +328,23 @@ async fn config_text(http: &Http, install: &Path, build: &Build) -> Result<Strin
 
 /// Everything in the store `build` needs: its download manifest's files, and
 /// every key its build config names, with the content-key-only ones (root,
-/// patch) resolved through its encoding manifest.
+/// patch) resolved through its encoding manifest. `fetched` is its download
+/// manifest when the caller already has it.
 pub(crate) async fn keep_keys(
     http: &Http,
     install: &Path,
     store: &mut Storage,
     build: &Build,
+    fetched: Option<&DownloadManifest>,
 ) -> Result<HashSet<[u8; 9]>, ReclaimError> {
     let text = config_text(http, install, build).await?;
     let product = build.product.as_str().to_owned();
     let config = BuildConfig::parse(&text)
         .map_err(|e| ReclaimError::Manifest { product: product.clone(), reason: e.to_string() })?;
-    let mut keep = manifest_keys(http, build, &config).await?;
+    let mut keep = match fetched {
+        Some(manifest) => manifest_keys(manifest),
+        None => manifest_keys(&download_manifest(http, build, &config).await?),
+    };
 
     let named: Vec<[u8; 16]> = text
         .lines()
@@ -379,17 +385,8 @@ pub(crate) async fn keep_keys(
 
 /// Every file an installed build's download manifest lists, as 9-byte index
 /// keys, regardless of tags: too large a keep-set only costs space.
-async fn manifest_keys(
-    http: &Http,
-    build: &Build,
-    config: &BuildConfig,
-) -> Result<HashSet<[u8; 9]>, ReclaimError> {
-    let manifest = download_manifest(http, build, config).await?;
-    Ok(manifest
-        .entries()
-        .iter()
-        .map(|e| e.ekey[..9].try_into().expect("9 of 16 bytes"))
-        .collect())
+fn manifest_keys(manifest: &DownloadManifest) -> HashSet<[u8; 9]> {
+    manifest.entries().iter().map(|e| e.ekey[..9].try_into().expect("9 of 16 bytes")).collect()
 }
 
 /// An installed build's download manifest, from the CDN.

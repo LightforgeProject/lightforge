@@ -209,10 +209,12 @@ pub async fn theme(
         }
     };
 
-    // Every product's mark: the bar shows them all.
+    // Every product's mark: the bar shows them all. Asked together, each
+    // is a revalidation round trip.
+    let fetched = futures_util::future::join_all(codes.iter().map(|product| pipeline.icon(&http, &manifest, product))).await;
     let mut icons = HashMap::new();
-    for product in &codes {
-        if let Ok(Some(icon)) = pipeline.icon(&http, &manifest, product).await {
+    for (product, fetched) in codes.iter().zip(fetched) {
+        if let Ok(Some(icon)) = fetched {
             // Scaled here: the renderer's reduction pixelates.
             icons.insert(product.clone(), Mark::decode(icon.path));
         }

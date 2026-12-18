@@ -129,17 +129,14 @@ impl IndexCache {
                     return (hash, Fetched::Cached, Some(index));
                 }
                 let failed = |detail: String| (hash, Fetched::Failed { detail }, None);
-                let bytes = match client.fetch_index(http, hash, size).await {
-                    Ok(bytes) => bytes,
+                let (bytes, index) = match client.fetch_index(http, hash, size, |bytes| ArchiveIndex::parse(bytes, hash)).await {
+                    Ok(fetched) => fetched,
                     Err(e) => return failed(e.to_string()),
                 };
                 if let Err(e) = self.store(hash, &bytes) {
                     return failed(e.to_string());
                 }
-                match ArchiveIndex::parse(&bytes, hash) {
-                    Ok(index) => (hash, Fetched::Downloaded { bytes: bytes.len() as u64 }, Some(index)),
-                    Err(e) => failed(e.to_string()),
-                }
+                (hash, Fetched::Downloaded { bytes: bytes.len() as u64 }, Some(index))
             })
             .buffered(concurrency.max(1));
 
@@ -211,13 +208,11 @@ impl Locations {
         kept
     }
 
-    /// Where a key lives: its archive hash and the bytes to request.
-    pub fn get(&self, ekey: &super::storage::EKey) -> Option<(&str, super::archive::Located)> {
+    /// Where a key lives: its archive, as a position in
+    /// [`Locations::archives`], and the bytes to request.
+    pub fn get(&self, ekey: &super::storage::EKey) -> Option<(u32, super::archive::Located)> {
         let (archive, offset, size) = *self.entries.get(ekey)?;
-        Some((
-            self.archives[archive as usize].as_str(),
-            super::archive::Located { ekey: *ekey, size, offset },
-        ))
+        Some((archive, super::archive::Located { ekey: *ekey, size, offset }))
     }
 
     pub fn len(&self) -> usize {
@@ -479,7 +474,7 @@ mod tests {
         assert_eq!(locations.len(), 2);
 
         let (archive, located) = locations.get(&key(3)).unwrap();
-        assert_eq!(archive, "archive-a");
+        assert_eq!(locations.archives()[archive as usize], "archive-a");
         assert_eq!((located.offset, located.size), (30, 30));
         assert!(locations.get(&key(2)).is_none());
     }
@@ -495,7 +490,7 @@ mod tests {
         assert_eq!(locations.absorb(&second, &wanted), 0);
 
         let (archive, located) = locations.get(&key(1)).unwrap();
-        assert_eq!(archive, "archive-a");
+        assert_eq!(locations.archives()[archive as usize], "archive-a");
         assert_eq!(located.size, 10);
         assert_eq!(locations.archives().len(), 2);
     }

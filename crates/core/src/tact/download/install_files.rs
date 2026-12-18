@@ -60,6 +60,7 @@ pub fn locate_install(entries: &[&crate::tact::manifest::InstallEntry], catalog:
             .ekey_for(&entry.ckey)
             .ok_or_else(|| format!("encoding does not list content key {}", hex(&entry.ckey)))?;
         if let Some((archive, located)) = locations.get(&ekey) {
+            let archive = &locations.archives()[archive as usize];
             let range = located
                 .range()
                 .ok_or_else(|| format!("encoding key {} has size 0 in archive {archive}", hex(&ekey)))?;

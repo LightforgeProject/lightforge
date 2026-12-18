@@ -132,10 +132,15 @@ impl Report {
 
 /// Verify every file entry in `store`, read-only. `on_progress` is called
 /// periodically: per entry it would cost more than the check.
-pub fn scan(store: &Storage, mut on_progress: impl FnMut(Progress)) -> Report {
+///
+/// # Errors
+///
+/// Only when the data directory cannot be listed for the snapshot a repair
+/// is checked against; damage is in the report.
+pub fn scan(store: &Storage, mut on_progress: impl FnMut(Progress)) -> Result<Report, VerifyError> {
     let data_dir = store.data_dir().to_path_buf();
     let mut report = Report {
-        snapshot: Snapshot::take(&data_dir).unwrap_or_default(),
+        snapshot: Snapshot::take(&data_dir)?,
         damaged_indices: store.damaged_indices().to_vec(),
         ..Report::default()
     };
@@ -219,7 +224,7 @@ pub fn scan(store: &Storage, mut on_progress: impl FnMut(Progress)) -> Report {
         damaged: report.damaged.len() as u64,
         ..Progress::default()
     });
-    report
+    Ok(report)
 }
 
 /// Check one header against the index entry that pointed at it.
@@ -560,7 +565,8 @@ pub fn repair(data_dir: &Path, report: &Report) -> Result<usize, VerifyError> {
     remove_entries(data_dir, report.damaged.iter().map(|d| d.entry))
 }
 
-/// Swap each unreadable bucket index for an empty generation, then delete it.
+/// Swap each unreadable bucket index for an empty generation, then delete the
+/// old ones.
 /// Its files become absent and the next download fetches them, a sixteenth
 /// of the store; the archive bytes they held are left for compaction.
 fn replace_damaged_indices(data_dir: &Path, damaged: &[PathBuf]) -> Result<(), VerifyError> {
@@ -571,8 +577,8 @@ fn replace_damaged_indices(data_dir: &Path, damaged: &[PathBuf]) -> Result<(), V
         else {
             continue;
         };
-        Index::new(bucket).save_new_generation(data_dir)?;
-        std::fs::remove_file(path).map_err(|source| super::idx::IdxError::Io { path: path.clone(), source })?;
+        let written = Index::new(bucket).save_new_generation(data_dir)?;
+        super::idx::prune_generations(data_dir, bucket, &written)?;
         tracing::warn!("replaced the unreadable index {} with an empty one", path.display());
     }
     Ok(())
@@ -605,7 +611,8 @@ pub fn remove_entries(
                 removed += 1;
             }
         }
-        index.save_new_generation(data_dir)?;
+        let written = index.save_new_generation(data_dir)?;
+        super::idx::prune_generations(data_dir, bucket, &written)?;
     }
     Ok(removed)
 }
@@ -707,7 +714,7 @@ mod tests {
         index.insert(alias);
         index.save_generation(&data, 0x40).unwrap();
 
-        let report = scan(&open(&dir), |_| {});
+        let report = scan(&open(&dir), |_| {}).unwrap();
         assert_eq!(report.damaged, vec![Damage { entry: alias, fault: Fault::LoneAlias }]);
         assert_eq!(repair(&data, &report).unwrap(), 1);
         assert_eq!(open(&dir).files().count(), 0, "the planner sees the key as absent");
@@ -751,7 +758,7 @@ mod tests {
         let dir = store_with(&[(1, b"hello"), (2, b"world")]);
         let data = dir.path().join("Data").join("data");
         let path = truncate_index_of(&dir, 1);
-        let report = scan(&Storage::open_skipping_damaged(dir.path()).unwrap(), |_| {});
+        let report = scan(&Storage::open_skipping_damaged(dir.path()).unwrap(), |_| {}).unwrap();
 
         repair_unchanged(&data, &report).unwrap();
 
@@ -764,7 +771,7 @@ mod tests {
     #[test]
     fn a_store_the_writer_just_built_verifies_clean() {
         let dir = store_with(&[(1, b"hello"), (2, b"world")]);
-        let report = scan(&open(&dir), |_| {});
+        let report = scan(&open(&dir), |_| {}).unwrap();
 
         assert_eq!(report.checked, 2);
         assert_eq!(report.headers_read, 2);
@@ -780,7 +787,7 @@ mod tests {
         let file = std::fs::OpenOptions::new().write(true).open(&archive).unwrap();
         file.set_len(len - 4).unwrap();
 
-        let report = scan(&open(&dir), |_| {});
+        let report = scan(&open(&dir), |_| {}).unwrap();
         assert!(!report.is_healthy());
         assert_eq!(report.damaged.last().unwrap().fault, Fault::PastEnd);
     }
@@ -796,7 +803,7 @@ mod tests {
         bytes[entry.offset as usize + 0x16] ^= 0x40;
         std::fs::write(&archive, &bytes).unwrap();
 
-        let report = scan(&open(&dir), |_| {});
+        let report = scan(&open(&dir), |_| {}).unwrap();
         assert_eq!(report.damaged.len(), 1);
         assert_eq!(report.damaged[0].fault, Fault::BadChecksum);
     }
@@ -816,7 +823,7 @@ mod tests {
         bytes[entry.offset as usize + 15] ^= 0xff;
         std::fs::write(&archive, &bytes).unwrap();
 
-        let report = scan(&open(&dir), |_| {});
+        let report = scan(&open(&dir), |_| {}).unwrap();
         assert_eq!(report.damaged[0].fault, Fault::KeyMismatch);
     }
 
@@ -844,6 +851,26 @@ mod tests {
     }
 
     #[test]
+    fn a_repair_leaves_one_index_per_bucket() {
+        let dir = store_with(&[(1, b"hello"), (2, b"world")]);
+        let data = dir.path().join("Data").join("data");
+        let entry = *open(&dir).files().next().unwrap();
+        let report = Report { damaged: vec![Damage { entry, fault: Fault::BadChecksum }], ..Report::default() };
+
+        repair(&data, &report).unwrap();
+
+        let buckets: Vec<u8> = std::fs::read_dir(&data)
+            .unwrap()
+            .filter_map(|e| crate::tact::idx::parse_file_name(&e.unwrap().file_name().to_string_lossy()))
+            .map(|(bucket, _)| bucket)
+            .collect();
+        let mut unique = buckets.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(buckets.len(), unique.len(), "{buckets:?}");
+    }
+
+    #[test]
     fn repairing_nothing_changes_nothing() {
         let dir = store_with(&[(1, b"hello")]);
         let data = dir.path().join("Data").join("data");
@@ -855,7 +882,7 @@ mod tests {
     fn progress_reports_the_total_it_is_working_through() {
         let dir = store_with(&[(1, b"a"), (2, b"b"), (3, b"c")]);
         let mut last = Progress::default();
-        scan(&open(&dir), |p| last = p);
+        scan(&open(&dir), |p| last = p).unwrap();
         assert_eq!((last.checked, last.total), (3, 3));
     }
 
@@ -922,7 +949,7 @@ mod tests {
         let dir = deep_store(&[(key, bytes.clone())]);
         flip(&dir, bytes.len() - 2);
 
-        assert!(scan(&open(&dir), |_| {}).is_healthy());
+        assert!(scan(&open(&dir), |_| {}).unwrap().is_healthy());
         let report = deep(&dir).unwrap();
         assert_eq!(report.damaged.len(), 1);
         assert_eq!(report.damaged[0].fault, Fault::BadChunk);

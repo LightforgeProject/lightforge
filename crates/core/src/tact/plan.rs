@@ -134,10 +134,8 @@ impl Plan {
         options: Options,
     ) -> Self {
         let mut plan = Self::default();
-        // (archive index into `archives`, offset, size, ekey)
+        // (archive, as a position in `locations.archives()`, offset, size, ekey)
         let mut archived: Vec<(u32, u32, u32, EKey)> = Vec::new();
-        let mut archives: Vec<String> = Vec::new();
-        let mut archive_id = HashMap::<String, u32>::new();
 
         for entry in wanted {
             if already_have(&entry.ekey) {
@@ -146,12 +144,7 @@ impl Plan {
             }
 
             if let Some((archive, located)) = locations.get(&entry.ekey) {
-                #[allow(clippy::cast_possible_truncation, reason = "archive ids number in the thousands")]
-                let id = *archive_id.entry(archive.to_owned()).or_insert_with(|| {
-                    archives.push(archive.to_owned());
-                    (archives.len() - 1) as u32
-                });
-                archived.push((id, located.offset, located.size, entry.ekey));
+                archived.push((archive, located.offset, located.size, entry.ekey));
             } else if let Some(entry_loose) = loose_index.lookup(&entry.ekey) {
                 plan.loose.push(Loose {
                     ekey: entry.ekey,
@@ -166,13 +159,15 @@ impl Plan {
         // Sorted: the merge is one pass, and each archive reads sequentially.
         archived.sort_unstable();
 
+        let archives = locations.archives();
         let mut current: Option<Run> = None;
-        for (id, offset, size, ekey) in archived {
+        let mut current_archive = 0;
+        for (archive, offset, size, ekey) in archived {
             let piece_end = u64::from(offset) + u64::from(size);
 
             let extends = current.as_ref().is_some_and(|run| {
                 let run_end = u64::from(run.offset) + u64::from(run.length);
-                archives[id as usize] == run.archive
+                archive == current_archive
                     // A start before the run's end is an overlap; merge it.
                     && u64::from(offset) <= run_end + u64::from(options.max_gap)
                     && piece_end - u64::from(run.offset) <= u64::from(options.max_run)
@@ -195,8 +190,9 @@ impl Plan {
                     if let Some(done) = current.take() {
                         plan.runs.push(done);
                     }
+                    current_archive = archive;
                     current = Some(Run {
-                        archive: archives[id as usize].clone(),
+                        archive: archives[archive as usize].clone(),
                         offset,
                         length: size,
                         pieces: vec![Piece { ekey, ckey: ckeys.get(&ekey).copied(), at: 0, size }],
