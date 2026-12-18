@@ -398,6 +398,23 @@ impl Config {
         Ok(true)
     }
 
+    /// Mark claimed every library whose marker names it, returning whether
+    /// anything changed and the config needs saving.
+    ///
+    /// Setup claims a first run's library through the layout, which leaves
+    /// the config's copy unclaimed; an unclaimed library on an unmounted
+    /// drive reads as new, and would be claimed again on the bare mount point.
+    pub fn settle_claims(&mut self) -> bool {
+        let mut changed = false;
+        for library in &mut self.libraries {
+            if !library.claimed && library.state() == crate::library::State::Ready {
+                library.claimed = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The library a product is in, or would be installed into.
     pub fn library_of(&self, code: &ProductCode) -> Option<&crate::library::Library> {
         let assigned = self
@@ -542,6 +559,20 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> ConfigError + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_claimed_on_disk_is_claimed_in_the_config_and_reads_missing_once_unmounted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::with_default_products();
+        config.libraries = vec![crate::library::Library::on_partition(dir.path(), "data", None)];
+        // What setup does, through the layout's copy.
+        config.libraries[0].clone().claim().unwrap();
+
+        assert!(config.settle_claims());
+        assert!(!config.settle_claims(), "once");
+        std::fs::remove_file(config.libraries[0].marker()).unwrap();
+        assert_eq!(config.libraries[0].state(), crate::library::State::Missing);
+    }
 
     #[test]
     fn an_empty_file_is_an_error_not_the_defaults() {

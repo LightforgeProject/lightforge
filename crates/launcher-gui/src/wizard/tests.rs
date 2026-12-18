@@ -1,4 +1,4 @@
-use super::adopt::hand_off_entry;
+use super::adopt::{adopt_taken, hand_off_entry};
 use super::steps::welcome_answered;
 use super::*;
 use crate::tests::test_app;
@@ -263,4 +263,22 @@ fn an_install_that_cannot_be_adopted_is_shown_but_not_ticked() {
     assert_eq!(rows.len(), 1, "it is still listed, so the user can see why");
     assert!(!rows[0].take);
     assert_eq!(rows[0].blocked.as_deref(), Some("already added"));
+}
+
+#[test]
+fn stepping_back_and_forward_keeps_the_hand_offs_waiting_for_their_links() {
+    let (mut app, _scratch) = test_app();
+    let found = Found {
+        prefix: PathBuf::from("/home/u/Games/battlenet/pfx"),
+        origin: Origin::Lutris,
+        battle_net: None,
+        wow: Vec::new(),
+        hand_offs: vec![game("Hearthstone")],
+    };
+    app.wizard = Some(Wizard { step: Step::Found, rows: rows_of(vec![found]), ..Wizard::default() });
+
+    adopt_taken(&mut app);
+    adopt_taken(&mut app);
+
+    assert_eq!(app.wizard.as_ref().map(|w| w.pending.len()), Some(1));
 }

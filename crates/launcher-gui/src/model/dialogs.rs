@@ -259,8 +259,6 @@ pub(crate) enum TexturesStep {
     Planning,
     /// Waiting for the answer to "delete them too?".
     Ask(Box<lightforge_core::tact::reclaim::Reclaim>),
-    /// Deleting, which rewrites archives and takes a while.
-    Removing,
 }
 
 /// One addon's builds, while the user chooses between them.

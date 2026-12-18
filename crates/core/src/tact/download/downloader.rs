@@ -95,56 +95,63 @@ impl Downloader {
 
         // Raced against the pause: waiting out `concurrency` requests of
         // hundreds of megabytes read as a hang. Dropped bytes were never stored.
-        while let Either::Left((Some(fetched), _)) =
-            future::select(fetches.next(), pin!(cancelled(cancel))).await
-        {
-            match fetched {
-                Fetched::Skipped => continue,
-                Fetched::Failed { ekeys, reason } => {
-                    sink.state.requests_done += 1;
-                    for ekey in ekeys {
-                        sink.outcome.failed.push(Failure { ekey, reason: reason.clone() });
-                    }
-                }
-                Fetched::Run { run, body } => {
-                    sink.state.requests_done += 1;
-                    for piece in &run.pieces {
-                        match run.slice(&body, piece) {
-                            Some(bytes) => sink.store(&piece.ekey, piece.ckey.as_ref(), bytes)?,
-                            None => sink.outcome.failed.push(Failure {
-                                ekey: piece.ekey,
-                                reason: format!(
-                                    "range request returned {} bytes, too short for a file at +{} of {}",
-                                    body.len(),
-                                    piece.at,
-                                    piece.size
-                                ),
-                            }),
+        let fetching = async {
+            while let Either::Left((Some(fetched), _)) =
+                future::select(fetches.next(), pin!(cancelled(cancel))).await
+            {
+                match fetched {
+                    Fetched::Skipped => continue,
+                    Fetched::Failed { ekeys, reason } => {
+                        sink.state.requests_done += 1;
+                        for ekey in ekeys {
+                            sink.outcome.failed.push(Failure { ekey, reason: reason.clone() });
                         }
                     }
+                    Fetched::Run { run, body } => {
+                        sink.state.requests_done += 1;
+                        for piece in &run.pieces {
+                            match run.slice(&body, piece) {
+                                Some(bytes) => sink.store(&piece.ekey, piece.ckey.as_ref(), bytes)?,
+                                None => sink.outcome.failed.push(Failure {
+                                    ekey: piece.ekey,
+                                    reason: format!(
+                                        "range request returned {} bytes, too short for a file at +{} of {}",
+                                        body.len(),
+                                        piece.at,
+                                        piece.size
+                                    ),
+                                }),
+                            }
+                        }
+                    }
+                    Fetched::Loose { ekey, ckey, body } => {
+                        sink.state.requests_done += 1;
+                        sink.store(&ekey, ckey.as_ref(), &body)?;
+                    }
                 }
-                Fetched::Loose { ekey, ckey, body } => {
-                    sink.state.requests_done += 1;
-                    sink.store(&ekey, ckey.as_ref(), &body)?;
+
+                if sink.since_checkpoint >= checkpoint_every {
+                    sink.writer.checkpoint()?;
+                    sink.since_checkpoint = 0;
                 }
-            }
 
-            if sink.since_checkpoint >= checkpoint_every {
-                sink.writer.checkpoint()?;
-                sink.since_checkpoint = 0;
+                progress(sink.state);
             }
-
-            progress(sink.state);
+            Ok::<(), DownloadError>(())
         }
+        .await;
+
+        // Finished, failed or cancelled: leave the store readable. After a
+        // failed write too, or everything stored since the last checkpoint
+        // is dead space no index points at.
+        let checkpoint = sink.writer.checkpoint();
+        fetching?;
+        checkpoint?;
 
         let mut outcome = sink.outcome;
         outcome.cancelled = cancel.is_cancelled();
         outcome.files_stored = sink.state.files_stored;
         outcome.bytes_stored = sink.state.bytes_stored;
-
-        // Finished, failed or cancelled: leave the store readable.
-        sink.writer.checkpoint()?;
-
         Ok(outcome)
     }
 }

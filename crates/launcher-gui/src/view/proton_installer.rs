@@ -84,7 +84,8 @@ impl Lightforge {
             self.setup.as_ref().map(|s| s.installed.as_slice()).unwrap_or_default();
 
         let mut rows = column![self.explain(
-            "Steam downloads these: Install asks the running Steam to install the version,              and it shows up as installed once Steam is done. Not tested with Lightforge.",
+            "Steam downloads these: Install asks the running Steam to install the version, \
+             and it shows up as installed once Steam is done. Not tested with Lightforge.",
         )]
         .spacing(theme::SM);
 

@@ -30,20 +30,7 @@ impl Lightforge {
             }
 
             Message::AddonChannelFor(provider, id, choice) => {
-                let Some(options) = addonwork::manage_options(
-                    &self.layout,
-                    &self.selected.code,
-                    self.config.addon_channel,
-                ) else {
-                    return Ok(Task::none());
-                };
-                if let Err(e) = manage::set_channel(&options, &provider, &id, choice.0) {
-                    self.error = Some(Problem::of(&e));
-                }
-                Task::perform(
-                    addonwork::list(self.layout.clone(), self.selected.code.clone()),
-                    |listing| Message::AddonsListed(Box::new(listing)),
-                )
+                self.edit_ledger(|options| manage::set_channel(options, &provider, &id, choice.0))
             }
 
             Message::AddonMenu(which) => {
@@ -52,77 +39,18 @@ impl Lightforge {
             }
 
             Message::AddonIgnore(provider, id, ignored) => {
-                self.addon_menu_open = None;
-                let Some(options) = addonwork::manage_options(
-                    &self.layout,
-                    &self.selected.code,
-                    self.config.addon_channel,
-                ) else {
-                    return Ok(Task::none());
-                };
-                if let Err(e) = manage::set_ignored(&options, &provider, &id, ignored) {
-                    self.error = Some(Problem::of(&e));
-                }
-                // Re-list, not patch the row in place: the ledger on
-                // disk is the truth the rest of the page is drawn from.
-                Task::perform(
-                    addonwork::list(self.layout.clone(), self.selected.code.clone()),
-                    |listing| Message::AddonsListed(Box::new(listing)),
-                )
+                self.edit_ledger(|options| manage::set_ignored(options, &provider, &id, ignored))
             }
 
             Message::AddonAutoUpdate(provider, id, choice) => {
-                self.addon_menu_open = None;
-                let Some(options) = addonwork::manage_options(
-                    &self.layout,
-                    &self.selected.code,
-                    self.config.addon_channel,
-                ) else {
-                    return Ok(Task::none());
-                };
-                if let Err(e) = manage::set_auto_update(&options, &provider, &id, choice) {
-                    self.error = Some(Problem::of(&e));
-                }
-                Task::perform(
-                    addonwork::list(self.layout.clone(), self.selected.code.clone()),
-                    |listing| Message::AddonsListed(Box::new(listing)),
-                )
+                self.edit_ledger(|options| manage::set_auto_update(options, &provider, &id, choice))
             }
 
             Message::AddonPin(provider, id, file_id) => {
-                self.addon_menu_open = None;
-                let Some(options) = addonwork::manage_options(
-                    &self.layout,
-                    &self.selected.code,
-                    self.config.addon_channel,
-                ) else {
-                    return Ok(Task::none());
-                };
-                if let Err(e) = manage::set_pinned(&options, &provider, &id, file_id) {
-                    self.error = Some(Problem::of(&e));
-                }
-                Task::perform(
-                    addonwork::list(self.layout.clone(), self.selected.code.clone()),
-                    |listing| Message::AddonsListed(Box::new(listing)),
-                )
+                self.edit_ledger(|options| manage::set_pinned(options, &provider, &id, file_id))
             }
 
-            Message::UnpinAddons => {
-                let Some(options) = addonwork::manage_options(
-                    &self.layout,
-                    &self.selected.code,
-                    self.config.addon_channel,
-                ) else {
-                    return Ok(Task::none());
-                };
-                if let Err(e) = manage::unpin_all(&options) {
-                    self.error = Some(Problem::of(&e));
-                }
-                Task::perform(
-                    addonwork::list(self.layout.clone(), self.selected.code.clone()),
-                    |listing| Message::AddonsListed(Box::new(listing)),
-                )
-            }
+            Message::UnpinAddons => self.edit_ledger(manage::unpin_all),
 
             Message::AddonManager(on) => {
                 self.config.addon_manager = on;
@@ -151,6 +79,30 @@ impl Lightforge {
             }
             other => return Err(other),
         })
+    }
+
+    /// Write one choice into the selected game's ledger, then re-list rather
+    /// than patch the row: the ledger on disk is the truth the page is drawn
+    /// from. Not while an addon run is going, whose save would land on top.
+    fn edit_ledger<T>(
+        &mut self,
+        edit: impl FnOnce(&manage::Options) -> Result<T, manage::ManageError>,
+    ) -> Task<Message> {
+        self.addon_menu_open = None;
+        if self.addons_locked() {
+            return Task::none();
+        }
+        let Some(options) = addonwork::manage_options(&self.layout, &self.selected.code, self.config.addon_channel)
+        else {
+            return Task::none();
+        };
+        if let Err(e) = edit(&options) {
+            self.error = Some(Problem::of(&e));
+        }
+        Task::perform(
+            addonwork::list(self.layout.clone(), self.selected.code.clone()),
+            |listing| Message::AddonsListed(Box::new(listing)),
+        )
     }
 
     /// Taking in hand-installed addons, and importing or exporting a list.
@@ -601,7 +553,8 @@ impl Lightforge {
             }
 
             Message::SearchSettled(seq) => {
-                // A later keystroke has already scheduled its own search.
+                // A later keystroke has already scheduled its own search; one
+                // in flight runs this query when its stale reply lands.
                 match seq == self.search_seq && !self.searching {
                     true => self.update(Message::RunSearch),
                     false => Task::none(),
@@ -611,25 +564,28 @@ impl Lightforge {
             Message::RunSearch => {
                 // An empty query asks for the most-downloaded addons.
                 let query = self.search_input.trim().to_owned();
+                let code = self.selected.code.clone();
                 self.searching = true;
                 Task::perform(
-                    addonwork::search(
-                        self.http.clone(),
-                        self.layout.clone(),
-                        self.selected.code.clone(),
-                        query,
-                    ),
-                    |outcome| Message::SearchDone(Box::new(outcome)),
+                    addonwork::search(self.http.clone(), code.clone(), query),
+                    move |outcome| Message::SearchDone(code.clone(), Box::new(outcome)),
                 )
             }
 
-            Message::SearchDone(outcome) => {
+            Message::SearchDone(code, outcome) => {
                 self.searching = false;
-                // Ignore a reply for a query the user has already moved past.
-                if outcome.query == self.search_input.trim() {
+                let query = self.search_input.trim();
+                if code == self.selected.code && outcome.query == query {
                     self.search = *outcome;
+                    return Ok(Task::none());
                 }
-                Task::none()
+                // The user moved past this one, to another query or another
+                // game, and what they asked for meanwhile waited for it.
+                let wanted = query.is_empty() || query.chars().count() >= SEARCH_MIN;
+                match wanted && self.addon_tab == AddonTab::Browse {
+                    true => self.update(Message::RunSearch),
+                    false => Task::none(),
+                }
             }
             other => return Err(other),
         })

@@ -104,7 +104,7 @@ pub async fn check_updates(
     }
 
     tracing::info!("addons: checking {} for updates ({})", requests.len(), options.flavor);
-    let resolved = resolve_everywhere(http, catalog, &requests, &options.flavor).await?;
+    let resolved = resolve_everywhere(http, catalog, &requests, &options.flavor).await;
 
     Ok(ledger
         .addons

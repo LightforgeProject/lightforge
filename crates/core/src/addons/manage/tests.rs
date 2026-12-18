@@ -597,7 +597,9 @@ fn questie_catalog(dir: &Path, url: &str) -> Catalog {
     Catalog::new(crate::addons::catalog::Origin::Dir(dir.to_path_buf()))
 }
 
+/// Options for an installed Forever client in `dir`.
 fn questie_options(dir: &Path) -> Options {
+    std::fs::create_dir_all(dir.join("_forever_")).unwrap();
     Options {
         flavor: "forever".to_owned(),
         addons_dir: dir.join("_forever_/Interface/AddOns"),
@@ -639,6 +641,46 @@ async fn installing_an_addon_brings_its_required_dependencies() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(leftovers, ["AddOns"], "no package or staging folder stays behind");
+}
+
+#[tokio::test]
+async fn a_provider_typed_in_capitals_lands_on_the_ledgers_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = questie_catalog(dir.path(), &questie_packages());
+    let options = questie_options(dir.path());
+    let request = Request { provider: "Curse".to_owned(), ..questie_request() };
+
+    let http = Http::new().unwrap();
+    install_all(&http, Some(&catalog), &[request], &options, |_| {}).await.unwrap();
+
+    let ledger = Ledger::load(&options.ledger_path).unwrap();
+    assert!(ledger.find("curse", "334372").is_some());
+}
+
+#[tokio::test]
+async fn a_game_that_is_not_installed_gets_no_addons_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = questie_catalog(dir.path(), &questie_packages());
+    let options = questie_options(dir.path());
+    std::fs::remove_dir(dir.path().join("_forever_")).unwrap();
+
+    let http = Http::new().unwrap();
+    let report = install_all(&http, Some(&catalog), &[questie_request()], &options, |_| {}).await.unwrap();
+
+    assert!(report.installed.is_empty());
+    assert!(!dir.path().join("_forever_").exists());
+}
+
+#[tokio::test]
+async fn a_catalogue_that_does_not_answer_fails_its_addons_not_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = Catalog::new(crate::addons::catalog::Origin::Dir(dir.path().join("missing")));
+    let options = questie_options(dir.path());
+
+    let http = Http::new().unwrap();
+    let report = install_all(&http, Some(&catalog), &[questie_request()], &options, |_| {}).await.unwrap();
+
+    assert!(report.unavailable[0].reason.contains("could not be reached"), "{}", report.unavailable[0].reason);
 }
 
 #[tokio::test]

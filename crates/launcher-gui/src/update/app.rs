@@ -33,8 +33,8 @@ impl Lightforge {
                     self.queue_frozen = true;
                     self.pause(&code);
                 }
-                // Other store writers finish too; `pump` closes the window after.
-                match self.store_writer() {
+                // Other writers finish too; the window closes after them.
+                match self.close_waits_for() {
                     Some(what) => {
                         self.closing = Some(id);
                         self.status = format!("finishing {what} safely…");

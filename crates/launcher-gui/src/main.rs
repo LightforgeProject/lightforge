@@ -460,6 +460,9 @@ struct Lightforge {
     delete_after_cancel: Vec<ProductCode>,
     /// A given-up download's files being removed right now.
     discarding: Option<ProductCode>,
+    /// The product whose texture pack is being deleted. Kept here, not in
+    /// the popup: the rewrite goes on after Game Settings closes.
+    removing_textures: Option<ProductCode>,
     /// The product being launched, from pre-flight until its game is seen
     /// or the launch ends without one.
     launching: Option<ProductCode>,
@@ -611,7 +614,7 @@ impl Lightforge {
     fn step(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
         self.persist_queue();
-        Task::batch([task, self.keep_awake()])
+        Task::batch([task, self.keep_awake(), self.close_when_free()])
     }
 
     fn subscription(&self) -> Subscription<Message> {

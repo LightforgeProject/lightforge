@@ -649,21 +649,13 @@ async fn run(
 /// Search every provider that can answer.
 ///
 /// An empty query asks for the most-downloaded addons instead.
-pub async fn search(
-    http: Option<Http>,
-    layout: Layout,
-    code: ProductCode,
-    query: String,
-) -> SearchOutcome {
+pub async fn search(http: Option<Http>, code: ProductCode, query: String) -> SearchOutcome {
     use lightforge_core::addons::browse;
 
-    let Ok(dirs) = AppDirs::discover() else {
-        return SearchOutcome::default();
+    // Still answered with its query, or the reply would look stale and be asked again.
+    let (Ok(dirs), Some(http)) = (AppDirs::discover(), http) else {
+        return SearchOutcome { query, ..SearchOutcome::default() };
     };
-    let Some(http) = http else {
-        return SearchOutcome::default();
-    };
-    let _ = &layout;
 
     let flavor = addons::flavor_of(&code);
     let results = match query.is_empty() {

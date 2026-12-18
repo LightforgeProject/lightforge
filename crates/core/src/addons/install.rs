@@ -264,6 +264,19 @@ pub struct Extracted {
     pub bytes: u64,
 }
 
+/// Make `Interface/AddOns` inside an installed client folder.
+///
+/// Creating the whole chain would conjure a `_retail_` for a game that is
+/// not installed.
+pub(crate) fn create_addons_dir(addons_dir: &Path) -> Result<(), InstallError> {
+    if let Some(client) = addons_dir.ancestors().nth(2) {
+        if !client.is_dir() {
+            return Err(InstallError::GameNotInstalled(client.to_path_buf()));
+        }
+    }
+    std::fs::create_dir_all(addons_dir).map_err(io(addons_dir))
+}
+
 /// Extract an addon package into `addons_dir`.
 ///
 /// Replaces whole folders (a stale `.lua` still loads); `retire` names extra
@@ -342,14 +355,7 @@ fn extract_within(
         }
     }
 
-    // Creating the whole chain would conjure a `_retail_` for a game that is
-    // not installed.
-    if let Some(client) = addons_dir.ancestors().nth(2) {
-        if !client.is_dir() {
-            return Err(InstallError::GameNotInstalled(client.to_path_buf()));
-        }
-    }
-    std::fs::create_dir_all(addons_dir).map_err(io(addons_dir))?;
+    create_addons_dir(addons_dir)?;
     // In `Interface`: nothing there is read as an addon.
     let interface = addons_dir.parent().unwrap_or(addons_dir);
     // Dropped at the end either way, taking the replaced copies with it.

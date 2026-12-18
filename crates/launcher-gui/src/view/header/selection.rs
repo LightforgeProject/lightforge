@@ -100,9 +100,8 @@ impl Lightforge {
         ])
     }
 
-    /// Load the popular list, unless a search is already in flight.
-    ///
-    /// A typed search's reply would be dropped anyway.
+    /// Load the popular list, unless a search is already in flight: its reply
+    /// no longer matches, so it asks again when it lands.
     pub(crate) fn popular_if_unasked(&mut self) -> Task<Message> {
         match self.searching {
             true => Task::none(),

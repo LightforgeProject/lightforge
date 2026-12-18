@@ -11,10 +11,13 @@ impl Lightforge {
     /// Ask for the open Game Settings popup's backups.
     pub(crate) fn list_backups(&self) -> Task<Message> {
         match &self.game_settings {
-            Some(settings) => Task::perform(
-                tasks::list_backups(self.layout.clone(), settings.code.clone()),
-                Message::BackupsListed,
-            ),
+            Some(settings) => {
+                let code = settings.code.clone();
+                Task::perform(
+                    tasks::list_backups(self.layout.clone(), code.clone()),
+                    move |result| Message::BackupsListed(code.clone(), result),
+                )
+            }
             None => Task::none(),
         }
     }

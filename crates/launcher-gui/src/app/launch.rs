@@ -182,10 +182,6 @@ impl Lightforge {
     /// using the prefix or writing the game files. A download counts: Agent
     /// rewrites `product.db` from memory, over the record the install leaves.
     pub(crate) fn client_may_return(&self) -> bool {
-        let removing_textures = self
-            .game_settings
-            .as_ref()
-            .is_some_and(|settings| matches!(settings.textures, TexturesStep::Removing));
         self.config.battle_net_in_background
             && !self.client_up
             && self.client_phase == ClientPhase::Settled
@@ -194,7 +190,6 @@ impl Lightforge {
             && self.client_update.is_none()
             && !self.in_play()
             && self.store_writer().is_none()
-            && !removing_textures
     }
 
     /// The setting was switched off: a client nobody is using goes with it.
@@ -559,6 +554,8 @@ impl Lightforge {
             Some("removing the cancelled download")
         } else if self.moving.is_some() {
             Some("moving a game")
+        } else if self.removing_textures.is_some() {
+            Some("deleting the textures")
         } else {
             None
         }

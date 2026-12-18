@@ -204,7 +204,7 @@ pub async fn uninstall(
         .await
         .map_err(|e| Problem::of(&e))?;
     if let Some(process) = busy.first() {
-        return Err(format!("close {} first — the game files are in use", process.name).into());
+        return Err(format!("close {} first, the game files are in use", process.name).into());
     }
 
     let install = layout.wow_install(&code);
@@ -277,7 +277,7 @@ pub async fn optional_remove(
         .await
         .map_err(|e| Problem::of(&e))?;
     if let Some(process) = busy.first() {
-        return Err(format!("close {} first — the game files are in use", process.name).into());
+        return Err(format!("close {} first, the game files are in use", process.name).into());
     }
     let install = layout.wow_install(&code);
     tokio::task::spawn_blocking(move || {
@@ -334,7 +334,7 @@ pub async fn free_unused(
         .await
         .map_err(|e| chain(&e))?;
     if let Some(process) = busy.first() {
-        return Err(format!("close {} first — the game files are in use", process.name));
+        return Err(format!("close {} first, the game files are in use", process.name));
     }
 
     let prune = reclaim::plan_unused(&http, &install).await.map_err(|e| chain(&e))?;

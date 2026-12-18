@@ -1043,6 +1043,20 @@ fn closing_waits_for_a_repair_to_finish() {
 }
 
 #[test]
+fn closing_waits_for_a_prefix_move_then_closes() {
+    let (mut app, _scratch) = test_app();
+    app.dirs = None;
+    app.queue.clear();
+    app.prefix_moving = true;
+
+    let _ = app.update(Message::CloseRequested(iced::window::Id::unique()));
+    assert!(app.closing.is_some());
+
+    let _ = app.update(Message::PrefixPlaced(Err("copy failed".to_owned())));
+    assert!(app.closing.is_none());
+}
+
+#[test]
 fn cancelling_an_update_never_deletes_anything() {
     let (mut app, _scratch) = test_app();
     app.dirs = None;
@@ -2626,6 +2640,29 @@ fn a_store_without_the_textures_shows_no_texture_row() {
 }
 
 #[test]
+fn a_texture_plan_for_another_game_is_dropped() {
+    let (mut app, _scratch) = test_app();
+    let _ = app.update(Message::OpenGameSettings);
+    let _ = app.update(Message::DeleteTextures);
+    let other = ProductCode::ClassicEra;
+    assert_ne!(other, app.selected.code);
+
+    let _ = app.update(Message::OptionalPlanned(other, Err("listing failed".to_owned())));
+
+    let settings = app.game_settings.as_ref().expect("still open");
+    assert!(matches!(settings.textures, TexturesStep::Planning));
+    assert!(settings.note.is_none());
+}
+
+#[test]
+fn deleting_textures_holds_the_store_after_the_popup_closes() {
+    let (mut app, _scratch) = test_app();
+    app.removing_textures = Some(app.selected.code.clone());
+    let _ = app.update(Message::CloseGameSettings);
+    assert_eq!(app.store_writer(), Some("deleting the textures"));
+}
+
+#[test]
 fn another_client_joins_the_build_serving_the_prefix() {
     let (mut app, _scratch) = test_app();
     let code = app.selected.code.clone();
@@ -2691,4 +2728,33 @@ fn the_update_on_play_switch_is_saved_for_the_cli() {
 
     assert!(Config::load_or_default(&dirs.config_file()).unwrap().update_on_play);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn search_reply(query: &str) -> Box<addonwork::SearchOutcome> {
+    Box::new(addonwork::SearchOutcome { query: query.to_owned(), problems: vec!["late".to_owned()], ..Default::default() })
+}
+
+#[test]
+fn a_search_reply_for_an_older_query_runs_the_newer_one() {
+    let (mut app, _scratch) = test_app();
+    app.addon_tab = AddonTab::Browse;
+    app.search_input = "bigwigs".to_owned();
+    app.searching = true;
+
+    let _ = app.update(Message::SearchDone(app.selected.code.clone(), search_reply("big")));
+
+    assert!(app.search.problems.is_empty(), "the old reply is not shown");
+    assert!(app.searching, "the typed query was asked");
+}
+
+#[test]
+fn a_search_reply_for_another_game_is_not_shown() {
+    let (mut app, _scratch) = test_app();
+    app.addon_tab = AddonTab::Browse;
+    let other = ProductCode::ClassicEra;
+    assert_ne!(other, app.selected.code);
+
+    let _ = app.update(Message::SearchDone(other, search_reply("")));
+
+    assert!(app.search.problems.is_empty());
 }

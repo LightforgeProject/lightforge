@@ -167,13 +167,14 @@ pub fn store(data_dir: &Path, hash: &str, bytes: &[u8]) -> Result<PathBuf, Confi
 
 /// Parse 32 hex characters into 16 bytes.
 pub fn parse_hash(hex: &str) -> Result<[u8; 16], ConfigError> {
-    if hex.len() != 32 {
+    // Checked by byte first: a multi-byte character would split the slices
+    // below, and `from_str_radix` alone takes a leading `+`.
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(ConfigError::BadHash(hex.to_owned()));
     }
     let mut out = [0u8; 16];
     for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-            .map_err(|_| ConfigError::BadHash(hex.to_owned()))?;
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).expect("checked as hex digits above");
     }
     Ok(out)
 }
@@ -339,6 +340,13 @@ vfs-575-size = 91269105 57905793
         let hash = "9712ae9c84cc54111e9e3ddf9a6b8019";
         assert_eq!(hex(&parse_hash(hash).unwrap()), hash);
         assert!(parse_hash("tooshort").is_err());
+    }
+
+    #[test]
+    fn a_hash_of_32_bytes_that_are_not_hex_digits_is_refused() {
+        // 30 ASCII bytes and one two-byte character: 32 bytes, 31 characters.
+        assert!(parse_hash("9712ae9c84cc54111e9e3ddf9a6b80é").is_err());
+        assert!(parse_hash("+f12ae9c84cc54111e9e3ddf9a6b8019").is_err());
     }
 
     #[test]

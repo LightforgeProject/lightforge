@@ -193,7 +193,8 @@ pub(super) fn place<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
     }
     body = body.extend(
         app.hint(
-            "Adding a drive creates a Lightforge folder on it. Nothing is moved, and removing              a drive again deletes nothing.",
+            "Adding a drive creates a Lightforge folder on it. Nothing is moved, and removing \
+             a drive again deletes nothing.",
         )
         .map(Element::from),
     );
@@ -357,7 +358,7 @@ pub(super) fn install<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a
     ));
     if !wizard.battle_net {
         body = body.push(muted(
-            "Important! Only World of Warcraft games will work for now. You can install \
+            "Without it, only World of Warcraft games will work for now. You can install \
              Battle.net at any time later in the Settings menu."
                 .to_owned(),
             theme::CAPTION,

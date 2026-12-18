@@ -436,11 +436,14 @@ pub fn write(install_root: &Path, installs: &[ProductInstall]) -> Result<PathBuf
 /// product's record already there.
 ///
 /// Products share one install root, and Locate must still find the siblings.
-/// A file that does not decode is replaced.
+/// A file that does not decode is replaced; one that cannot be read is an
+/// error, since writing over it would drop them.
 pub fn upsert(install_root: &Path, installs: &[ProductInstall]) -> Result<PathBuf, ProductDbError> {
     let path = install_root.join(".product.db");
-    let Ok(existing) = std::fs::read(&path) else {
-        return write(install_root, installs);
+    let existing = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return write(install_root, installs),
+        Err(source) => return Err(ProductDbError::Io { path, source }),
     };
     match splice(&existing, installs) {
         Some(merged) => {

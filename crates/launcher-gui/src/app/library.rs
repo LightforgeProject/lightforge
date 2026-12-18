@@ -167,6 +167,7 @@ impl Lightforge {
     ///
     /// A drive back at `/run/media/user/games1` is found by its marker.
     pub(crate) fn refresh_drives(&mut self) {
+        let settled = self.config.settle_claims();
         let mut moved = false;
         for library in &mut self.config.libraries {
             if library.state() != library::State::Missing {
@@ -178,8 +179,10 @@ impl Lightforge {
                 moved = true;
             }
         }
-        if moved {
+        if moved || settled {
             self.save_config();
+        }
+        if moved {
             self.follow_games();
         }
         self.partitions = library::partitions(&self.config.libraries);

@@ -282,6 +282,61 @@ mod downloading {
         assert!(options.interval_for(0) > 0);
     }
 
+    /// A CDN serving each body at the path that ends in its key.
+    fn serving(files: Vec<(String, Vec<u8>)>) -> String {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = [0u8; 4096];
+                let read = stream.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]).into_owned();
+                let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+                let body = files.iter().find(|(key, _)| path.ends_with(key.as_str())).map_or(&[][..], |(_, body)| body);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        origin
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_still_indexes_what_was_stored_before_it() {
+        use crate::tact::cdn::{Client, Endpoint};
+        use crate::tact::plan::Loose;
+
+        let small = blte(b"stored first");
+        let large = blte(&(0..4096u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect::<Vec<_>>());
+        let (small_key, large_key) = (ekey_of(&small), ekey_of(&large));
+        let origin = serving(vec![(hex(&small_key), small.clone()), (hex(&large_key), large.clone())]);
+        let client = Client::new(vec![Endpoint { origin, path: "tpr/wow".into() }]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // Room for the first file only: the second is refused as too large.
+        let mut writer = StoreWriter::create(dir.path())
+            .unwrap()
+            .with_max_archive_size(crate::tact::idx::CASC_ENTRY_HEADER as u64 + small.len() as u64);
+        let plan = Plan {
+            loose: vec![
+                Loose { ekey: small_key, ckey: None, size: small.len() as u32 },
+                Loose { ekey: large_key, ckey: None, size: large.len() as u32 },
+            ],
+            ..Plan::default()
+        };
+
+        let http = Http::new().unwrap();
+        let run = Downloader::new(Options { concurrency: 1, ..Options::default() })
+            .run(Source { http: &http, client: &client }, &plan, &mut writer, &Cancel::new(), |_| {})
+            .await;
+        drop(writer);
+
+        assert!(run.is_err());
+        let store = crate::tact::storage::Storage::open(dir.path()).unwrap();
+        assert!(store.contains(&small_key));
+    }
+
     #[test]
     fn a_cancel_token_is_shared_between_clones() {
         let cancel = Cancel::new();

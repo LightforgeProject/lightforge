@@ -299,6 +299,11 @@ pub(crate) async fn setup(ctx: Ctx, status: bool, proton: Option<String>) -> Res
     })
     .await?;
 
+    // Setup claimed the first library on disk; the config learns it here.
+    let mut config = config;
+    if config.settle_claims() {
+        config.save(&dirs.config_file())?;
+    }
     println!("\nready           {}", final_status.is_ready());
     Ok(())
 }

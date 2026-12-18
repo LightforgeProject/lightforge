@@ -146,15 +146,26 @@ pub fn execute(
                 removed.paths.push(db_path);
             }
             Some(info) => {
-                let records: Vec<_> = plan
-                    .remaining
-                    .iter()
-                    .filter_map(|code| {
-                        let flavor = crate::paths::flavor_dir_name(install, code);
-                        productdb::ProductInstall::from_build_info(info, code, &flavor, windows_path).ok()
-                    })
-                    .collect();
-                productdb::write(install, &records)?;
+                let existing = std::fs::read(&db_path).map_err(io(&db_path))?;
+                match productdb::without(&existing, code.as_str()) {
+                    // Byte for byte: Battle.net's own fields on the siblings' records stay.
+                    Some(trimmed) if trimmed != existing => {
+                        crate::fsutil::write_atomic(&db_path, &trimmed).map_err(io(&db_path))?;
+                    }
+                    Some(_) => {}
+                    // Unreadable: rebuilt from what `.build.info` still describes.
+                    None => {
+                        let records: Vec<_> = plan
+                            .remaining
+                            .iter()
+                            .filter_map(|code| {
+                                let flavor = crate::paths::flavor_dir_name(install, code);
+                                productdb::ProductInstall::from_build_info(info, code, &flavor, windows_path).ok()
+                            })
+                            .collect();
+                        productdb::write(install, &records)?;
+                    }
+                }
             }
         }
     }
@@ -293,6 +304,24 @@ mod tests {
         let info = BuildInfo::load(dir.join(".build.info")).unwrap();
         assert!(info.row(&ProductCode::ClassicEra).is_none());
         assert!(info.row(&ProductCode::Retail).is_some());
+    }
+
+    #[test]
+    fn removing_one_product_leaves_the_siblings_product_db_record_as_it_was() {
+        let dir = install_with("productdb", &[("wow", "_retail_"), ("wow_classic_era", "_classic_era_")]);
+        let info = BuildInfo::load(dir.join(".build.info")).unwrap();
+        let record = |code: &ProductCode, flavor: &str| {
+            productdb::ProductInstall::from_build_info(&info, code, flavor, crate::paths::WINDOWS_WOW_PATH).unwrap()
+        };
+        let retail = record(&ProductCode::Retail, "_retail_");
+        let era = record(&ProductCode::ClassicEra, "_classic_era_");
+        std::fs::write(dir.join(".product.db"), productdb::encode(&[retail.clone(), era])).unwrap();
+
+        let plan = plan(&dir, &ProductCode::ClassicEra).unwrap();
+        execute(&dir, &ProductCode::ClassicEra, &plan, crate::paths::WINDOWS_WOW_PATH).unwrap();
+
+        assert_eq!(std::fs::read(dir.join(".product.db")).unwrap(), productdb::encode(&[retail]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

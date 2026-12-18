@@ -308,13 +308,13 @@ pub(crate) enum Message {
     /// Work out what deleting the texture pack would free, then ask.
     DeleteTextures,
     /// What deleting an optional download's files would free.
-    OptionalPlanned(Result<Box<lightforge_core::tact::reclaim::Reclaim>, String>),
+    OptionalPlanned(ProductCode, Result<Box<lightforge_core::tact::reclaim::Reclaim>, String>),
     /// Leave the files an option fetched where they are.
     KeepOptional,
     /// Delete the files the question was asked about.
     RemoveOptional,
     /// The deletion finished, with the bytes it freed.
-    OptionalRemoved(Result<u64, Problem>),
+    OptionalRemoved(ProductCode, Result<u64, Problem>),
     /// The cog beside the primary button.
     ToggleGear,
     /// The cog's "Show in Explorer": the game's folder in the file manager.
@@ -547,7 +547,7 @@ pub(crate) enum Message {
     /// Something pressed in Game Settings that belongs to the page behind
     /// it: the popup closes, then the message runs as if sent from there.
     FromGameSettings(Box<Message>),
-    BackupsListed(Result<Vec<lightforge_core::backup::Backup>, String>),
+    BackupsListed(ProductCode, Result<Vec<lightforge_core::backup::Backup>, String>),
     BackupNow,
     AskRestore(PathBuf),
     /// Delete was pressed on a backup; it waits for its confirmation.
@@ -557,7 +557,7 @@ pub(crate) enum Message {
     /// Restore the asked-about backup: every account, or the one named.
     ConfirmRestore(Option<String>),
     ConfirmDeleteBackup,
-    BackupFinished(Result<String, String>),
+    BackupFinished(ProductCode, Result<String, String>),
     /// Open the detail view for one addon: provider, id, name, and the build
     /// whose changelog to show (the newest when `None`).
     ShowAddonDetail(String, String, String, Option<String>),
@@ -583,7 +583,7 @@ pub(crate) enum Message {
     /// Search Browse for an addon by name: a missing dependency.
     FindAddon(String),
     RunSearch,
-    SearchDone(Box<addonwork::SearchOutcome>),
+    SearchDone(ProductCode, Box<addonwork::SearchOutcome>),
     InstallAddon(String, String),
     CheckAddonUpdates,
     AddonUpdatesChecked(ProductCode, Result<Vec<lightforge_core::addons::manage::UpdateStatus>, String>),

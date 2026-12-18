@@ -117,10 +117,22 @@ impl Lightforge {
                 Task::done(Message::RunSetup)
             }
 
-            // Setup would build a new prefix behind one that is on its way.
-            Message::RunSetup if self.prefix_moving => Task::none(),
+            // A second press while it runs asks for the same thing.
+            Message::RunSetup if self.setup_running => Task::none(),
 
             Message::RunSetup => {
+                // Setup would build a new prefix behind one on its way, and
+                // the Battle.net it installs writes the `product.db` a
+                // download writes too.
+                let held = match () {
+                    _ if self.prefix_moving => Some("the prefix move"),
+                    _ if self.locked() => Some("the game"),
+                    _ => self.store_writer(),
+                };
+                if let Some(what) = held {
+                    self.error = Some(format!("wait for {what} to finish first").into());
+                    return Ok(Task::none());
+                }
                 let (tx, rx) = tokio::sync::watch::channel(provision::Progress::default());
                 self.setup_rx = Some(rx);
                 self.setup_sample = provision::Progress::default();
@@ -184,6 +196,10 @@ impl Lightforge {
                 self.setup_rx = None;
                 match result {
                     Ok(status) => {
+                        // Setup claimed the first library on disk; the config learns it here.
+                        if self.config.settle_claims() {
+                            self.save_config();
+                        }
                         let ready = status.is_ready();
                         self.setup = Some(*status);
                         if ready && self.wizard.is_none() {

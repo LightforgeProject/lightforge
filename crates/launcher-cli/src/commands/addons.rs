@@ -312,13 +312,7 @@ pub(crate) async fn addon_import(ctx: Ctx, token: String, code: ProductCode, cat
 
     let http = Http::new()?;
     if dry_run {
-        let resolved = manage::resolve_everywhere(
-            &http,
-            catalog.as_ref(),
-            &requests,
-            &options.flavor,
-        )
-        .await?;
+        let resolved = manage::resolve_everywhere(&http, catalog.as_ref(), &requests, &options.flavor).await;
         for (_, entry) in &resolved {
             let detail = entry.unavailable_reason().unwrap_or_else(|| {
                 format!(

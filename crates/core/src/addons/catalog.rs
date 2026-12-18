@@ -113,7 +113,7 @@ impl Resolved {
             Status::Ok if self.download_url.is_some() => None,
             Status::Ok => Some("the catalog returned no download URL".to_owned()),
             Status::OptOut => Some(
-                "the author has disabled third-party downloads — install it from the project page"
+                "the author has disabled third-party downloads; install it from the project page"
                     .to_owned(),
             ),
             // A provider says why; it knows more than that nothing came back.

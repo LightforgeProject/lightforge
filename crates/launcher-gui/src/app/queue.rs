@@ -152,6 +152,23 @@ impl Lightforge {
         Task::future(tasks::notify(format!("{} {what}", self.label_of(code)), detail)).discard()
     }
 
+    /// What a window close waits for: the store writers, and work on the
+    /// prefix itself, which a half-done move or installer would leave broken.
+    pub(crate) fn close_waits_for(&self) -> Option<&'static str> {
+        self.store_writer()
+            .or(self.prefix_moving.then_some("moving the Wine prefix"))
+            .or(self.setup_running.then_some("setup"))
+    }
+
+    /// Close the window a close request left waiting, once nothing it waits
+    /// for is left. Run after every message.
+    pub(crate) fn close_when_free(&mut self) -> Task<Message> {
+        match self.close_waits_for() {
+            None => self.closing.take().map_or_else(Task::none, iced::window::close),
+            Some(_) => Task::none(),
+        }
+    }
+
     /// Whether addon work may start: not while the user's own runs, nor
     /// while the unattended pass is writing the same folder and ledger.
     pub(crate) fn addons_locked(&self) -> bool {
@@ -231,9 +248,9 @@ impl Lightforge {
         started
     }
 
-    /// Do whatever was waiting for the store to be free: close the window,
-    /// remove a cancelled download's files, or start the first queued
-    /// transfer, in that order. Called whenever a writer finishes.
+    /// Do whatever was waiting for the store to be free: remove a cancelled
+    /// download's files, or start the first queued transfer, in that order.
+    /// Called whenever a writer finishes.
     ///
     /// One at a time: two downloads would split one connection and
     /// write into the same CASC store, making both slower and both ETAs
@@ -253,8 +270,9 @@ impl Lightforge {
         if self.store_writer().is_some() || self.deep_cancel.is_some() {
             return Task::none();
         }
-        if let Some(id) = self.closing.take() {
-            return iced::window::close(id);
+        // `close_when_free` closes the window; nothing new starts before it.
+        if self.closing.is_some() {
+            return Task::none();
         }
         if !self.delete_after_cancel.is_empty() {
             let code = self.delete_after_cancel.remove(0);

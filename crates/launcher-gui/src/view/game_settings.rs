@@ -192,16 +192,14 @@ impl Lightforge {
 
         // Only where an earlier opt-in left the pack on disk.
         if let Some(bytes) = settings.textures_found {
-            let working = matches!(
-                settings.textures,
-                TexturesStep::Planning | TexturesStep::Removing
-            );
+            let removing = self.removing_textures.as_ref() == Some(&settings.code);
+            let working = removing || matches!(settings.textures, TexturesStep::Planning);
             let about = match &settings.textures {
-                TexturesStep::Planning => "Working out what can be deleted…".to_owned(),
-                TexturesStep::Removing => {
+                _ if removing => {
                     "Deleting the textures. This rewrites game archives and takes a minute."
                         .to_owned()
                 }
+                TexturesStep::Planning => "Working out what can be deleted…".to_owned(),
                 _ => format!(
                     "{} on disk from an earlier download. Lightforge no longer \
                      downloads or updates them.",

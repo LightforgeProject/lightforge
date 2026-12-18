@@ -257,7 +257,14 @@ pub async fn repair_battle_net(
     }
 
     let agent_dir = layout.agent_dir();
-    let games = std::fs::read(agent_dir.join("product.db")).map(|bytes| game_records(&bytes)).unwrap_or_default();
+    let registry = agent_dir.join("product.db");
+    let games = match std::fs::read(&registry) {
+        Ok(bytes) => game_records(&bytes),
+        // An Agent that never ran knows no games.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        // Going on would reinstall without them: every game would need a Locate.
+        Err(e) => return Err(io(&registry)(e)),
+    };
     let program_data = layout.drive_c().join("ProgramData");
     let program = [
         layout.battle_net_dir(),

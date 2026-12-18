@@ -191,6 +191,7 @@ impl Lightforge {
             diagnostics: Diagnostics::default(),
             delete_after_cancel: Vec::new(),
             discarding: None,
+            removing_textures: None,
             launching: None,
             playing: Vec::new(),
             stop_dialog: None,

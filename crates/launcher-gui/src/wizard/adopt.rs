@@ -60,8 +60,10 @@ pub(super) fn adopt_taken(app: &mut Lightforge) {
     }
 
     if let Some(wizard) = app.wizard.as_mut() {
-        wizard.adopted = notes;
-        wizard.pending = pending;
+        // Added to, not replaced: Back then Next comes here again with
+        // nothing ticked, and the links still have to be made at the end.
+        wizard.adopted.append(&mut notes);
+        wizard.pending.append(&mut pending);
         // Ticked rows have been acted on; leaving them ticked would adopt them
         // again if the user stepped back and forward.
         for row in &mut wizard.rows {
