@@ -234,15 +234,14 @@ impl Lightforge {
 
     /// The environment-variable editor of one scope, with what is wrong in it.
     pub(crate) fn environment_group(&self, scope: Scope) -> Element<'_, Message> {
-        let content = match scope {
-            Scope::Product => &self.env_editor,
-            Scope::BattleNet => &self.bnet_env_editor,
+        let (content, unused) = match scope {
+            Scope::Product => (&self.env_editor, &self.env_unused),
+            Scope::BattleNet => (&self.bnet_env_editor, &self.bnet_env_unused),
         };
         let key = match scope {
             Scope::Product => "environment",
             Scope::BattleNet => "bnet environment",
         };
-        let (_, bad) = lightforge_core::tweaks::parse_env(&content.text());
 
         let mut body = column![
             muted("Extra environment variables for the launch, one KEY=value per line.".to_owned(), theme::LABEL),
@@ -259,10 +258,9 @@ impl Lightforge {
         ]
         .spacing(theme::SM);
 
-        if !bad.is_empty() {
-            let lines: Vec<String> = bad.iter().map(ToString::to_string).collect();
+        if !unused.is_empty() {
             body = body.push(
-                text(format!("Not used: {}", lines.join(", ")))
+                text(format!("Not used: {}", unused.join(", ")))
                     .size(theme::LABEL)
                     .color(theme::ERROR),
             );

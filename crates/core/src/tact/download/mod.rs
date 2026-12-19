@@ -77,7 +77,7 @@ pub struct Options {
     /// Requests in flight at once.
     pub concurrency: usize,
     /// Cap on how fast bytes may be pulled, shared across the run.
-    pub limit: Option<RateLimit>,
+    pub limit: RateLimit,
     /// Upper bound on the bytes stored between checkpoints; the interval is
     /// [`Options::interval_for`].
     pub checkpoint_bytes: u64,
@@ -85,7 +85,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { concurrency: 8, limit: None, checkpoint_bytes: 4 << 30 }
+        Self { concurrency: 8, limit: RateLimit::new(0), checkpoint_bytes: 4 << 30 }
     }
 }
 

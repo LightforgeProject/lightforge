@@ -321,7 +321,7 @@ impl Lightforge {
             let (tx, _rx) = tokio::sync::watch::channel(addonwork::Progress::default());
             return Task::perform(
                 addonwork::auto_update(
-                    self.http.clone(),
+                    self.addon_remote(),
                     self.layout.clone(),
                     code.clone(),
                     self.config.addon_channel,

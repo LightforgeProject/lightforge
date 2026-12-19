@@ -78,7 +78,7 @@ pub async fn execute(
     let source = Source { http, client: &client };
     let downloader = Downloader::new(DownloadOptions {
         concurrency: options.concurrency,
-        limit: download::RateLimit::new(options.limit_bytes_per_second),
+        limit: options.limit.clone(),
         checkpoint_bytes: options.checkpoint_bytes,
     });
 
@@ -254,7 +254,7 @@ pub async fn run(
         options.locale,
         options.optional_tags,
         dest.display(),
-        options.limit_bytes_per_second,
+        options.limit.bytes_per_second(),
     );
     let started = std::time::Instant::now();
     let mut heartbeat = Heartbeat::new();

@@ -62,9 +62,7 @@ impl Downloader {
                     return Fetched::Skipped;
                 }
                 // Paid before the request goes out.
-                if let Some(limit) = &limit {
-                    limit.acquire(item.bytes()).await;
-                }
+                limit.acquire(item.bytes()).await;
                 match &item {
                     Work::Run(run) => {
                         let ekeys = || run.pieces.iter().map(|p| p.ekey).collect();

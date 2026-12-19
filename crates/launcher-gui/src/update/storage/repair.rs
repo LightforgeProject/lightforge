@@ -100,7 +100,7 @@ impl Lightforge {
                 self.scanning = true;
                 self.owed_repair = None;
                 self.scan_sample = Default::default();
-                self.status = "checking every stored byte — the game can stay open".to_owned();
+                self.status = "checking every stored byte; PLAY is back when it finishes".to_owned();
 
                 let cancel = Cancel::new();
                 self.deep_cancel = Some(cancel.clone());

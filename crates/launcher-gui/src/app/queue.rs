@@ -28,7 +28,7 @@ impl Lightforge {
             // nothing else, so the window opens themed instead of snapping
             // to art once the revalidation below comes back.
             Task::perform(
-                tasks::cached_theme(self.pipeline.clone(), self.product_codes(), code.clone()),
+                tasks::cached_theme(self.pipeline.clone(), self.product_codes(), code.clone(), self.icons.clone()),
                 {
                     let code = code.clone();
                     move |t| Message::CachedTheme(code.clone(), Box::new(t))
@@ -41,6 +41,7 @@ impl Lightforge {
                     self.manifest.clone(),
                     self.product_codes(),
                     code.clone(),
+                    self.icons.clone(),
                 ),
                 {
                     let code = code.clone();
@@ -306,6 +307,7 @@ impl Lightforge {
                 code.clone(),
                 self.build_region(&code),
                 self.queue[next].pre_download,
+                self.download_limit.clone(),
                 cancel,
                 tx,
             ),

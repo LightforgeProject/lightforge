@@ -19,12 +19,14 @@ pub struct TransferState {
 /// Download `code` into its install directory, publishing progress to `tx`.
 ///
 /// A paused transfer is not an error; the next run resumes from the store.
+#[allow(clippy::too_many_arguments)]
 pub async fn download(
     config: Config,
     layout: Layout,
     code: ProductCode,
     region: Region,
     pre_download: bool,
+    limit: lightforge_core::tact::download::RateLimit,
     cancel: Cancel,
     tx: tokio::sync::watch::Sender<TransferState>,
 ) -> Result<Summary, Problem> {
@@ -73,6 +75,7 @@ pub async fn download(
                     // Tighter than the CLI's 4 GiB: nobody watches a launcher.
                     checkpoint_bytes: 512 * 1024 * 1024,
                     stage: pre_download,
+                    limit,
                     ..InstallOptions::for_managed(&layout, &config, &code, region)
                 };
 

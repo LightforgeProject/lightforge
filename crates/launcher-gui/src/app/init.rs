@@ -34,7 +34,7 @@ impl Lightforge {
             config.products.len(),
             layout.libraries().all().len(),
         );
-        let bnet_icon = layout.battle_net_icon().and_then(|path| art::try_mark(&path));
+        let bnet_icon = layout.battle_net_icon().and_then(tasks::Mark::try_decode);
         // Opened at the chosen size before the screen is known; `fit_window`
         // shrinks it once it is, if it has to.
         let ui_scale = match fit::owned() || config.steamos_use == Some(SteamOsUse::Console) {
@@ -69,6 +69,7 @@ impl Lightforge {
             .map(|dirs| Pipeline::new(config.asset_origin(), Store::new(dirs.asset_cache_dir())));
 
         let limit_input = config.download_limit_mbps.map(|v| v.to_string()).unwrap_or_default();
+        let download_limit = lightforge_core::tact::download::RateLimit::new(config.download_limit_bytes());
         Self {
             layout,
             dirs,
@@ -160,6 +161,7 @@ impl Lightforge {
             setup_running: false,
             setup_after_proton: false,
             limit_input,
+            download_limit,
             bnet_limit_input: String::new(),
             proton_notice: None,
             tested_proton_asked: false,
@@ -209,11 +211,15 @@ impl Lightforge {
             unused: HashMap::new(),
             library_empty: false,
             drive_states: HashMap::new(),
+            drive_free: HashMap::new(),
             tools: HostTools::detect(),
             env_editor: iced::widget::text_editor::Content::new(),
             bnet_env_editor: iced::widget::text_editor::Content::new(),
-            env_edits: 0,
-            env_unsaved: false,
+            env_unused: Vec::new(),
+            bnet_env_unused: Vec::new(),
+            typed_edits: 0,
+            config_unsaved: false,
+            bnet_limit_unsaved: false,
             addons: addonwork::Listing::default(),
             token_input: String::new(),
             addon_filter: String::new(),

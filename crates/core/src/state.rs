@@ -104,7 +104,7 @@ impl Progress {
 
 /// What one product looks like on this machine, read without any network.
 ///
-/// Cheap: the store is only counted, by index.
+/// Not cheap: counting the store parses every `.idx`, so off the UI thread.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Local {
     /// `Build Key` from `.build.info`, absent if the file or row is missing.
@@ -125,12 +125,7 @@ impl Local {
     /// Inspect `code`'s install under `layout`.
     pub fn inspect(layout: &Layout, code: &ProductCode) -> Self {
         let info = crate::buildinfo::BuildInfo::load(layout.build_info(code)).ok();
-        let cell = |column: &str| {
-            info.as_ref()
-                .and_then(|i| i.get(code, column).ok())
-                .map(str::to_owned)
-                .filter(|v| !v.is_empty())
-        };
+        let cell = |column: &str| build_info_cell(info.as_ref(), code, column);
 
         let exe = layout.wow_exe(code);
         let store_files = crate::tact::storage::Storage::open(layout.wow_install(code))
@@ -147,6 +142,12 @@ impl Local {
         }
     }
 
+    /// The installed `Version`, read from `.build.info` alone.
+    pub fn version_of(layout: &Layout, code: &ProductCode) -> Option<String> {
+        let info = crate::buildinfo::BuildInfo::load(layout.build_info(code)).ok();
+        build_info_cell(info.as_ref(), code, crate::buildinfo::COL_VERSION)
+    }
+
     /// Whether this is a finished install, not a partial one.
     ///
     /// A build key, the binary and a non-empty store: any one alone is what
@@ -154,6 +155,10 @@ impl Local {
     pub fn is_installed(&self) -> bool {
         self.build_key.is_some() && self.executable.is_some() && self.store_files > 0
     }
+}
+
+fn build_info_cell(info: Option<&crate::buildinfo::BuildInfo>, code: &ProductCode, column: &str) -> Option<String> {
+    info.and_then(|i| i.get(code, column).ok()).map(str::to_owned).filter(|v| !v.is_empty())
 }
 
 /// A transfer this process is running for the product.

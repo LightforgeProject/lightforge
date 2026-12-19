@@ -245,7 +245,7 @@ impl Lightforge {
     pub(crate) fn battle_net_button(&self) -> Element<'_, Message> {
         let mut face = row![].spacing(theme::SM).align_y(Alignment::Center);
         if let Some(icon) = &self.bnet_icon {
-            let mark = image(icon.clone())
+            let mark = image(icon.handle.clone())
                 .content_fit(ContentFit::Contain)
                 .width(Length::Fixed(BNET_GLYPH))
                 .height(Length::Fixed(BNET_GLYPH));

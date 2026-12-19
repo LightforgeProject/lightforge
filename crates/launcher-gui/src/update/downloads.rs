@@ -312,7 +312,7 @@ impl Lightforge {
                 // What is on disk for this product decides what may be deleted.
                 let installed = match code == self.selected.code {
                     true => self.local.version.clone(),
-                    false => state::Local::inspect(&self.layout, &code).version,
+                    false => state::Local::version_of(&self.layout, &code),
                 };
                 self.cancel_dialog = Some(CancelDialog { code, label, installed });
                 Task::none()
@@ -398,8 +398,8 @@ impl Lightforge {
                     Ok(0) | Err(_) => None,
                     Ok(mbps) => Some(mbps),
                 };
-                self.save_config();
-                Task::none()
+                self.download_limit.set(self.config.download_limit_bytes());
+                self.save_once_typing_pauses()
             }
 
             Message::BattleNetLimitRead(mbps) => {
@@ -409,15 +409,8 @@ impl Lightforge {
 
             Message::BattleNetLimitChanged(value) => {
                 self.bnet_limit_input = value.chars().filter(char::is_ascii_digit).collect();
-                let mbps = self.bnet_limit_input.trim().parse::<u64>().ok().filter(|v| *v > 0);
-                Task::perform(
-                    tasks::set_battle_net_limit(
-                        self.layout.clone(),
-                        self.config.prefix_user.clone(),
-                        mbps,
-                    ),
-                    Message::BattleNetLimitWritten,
-                )
+                self.bnet_limit_unsaved = true;
+                self.after_typing_pauses()
             }
 
             Message::BattleNetLimitWritten(result) => {

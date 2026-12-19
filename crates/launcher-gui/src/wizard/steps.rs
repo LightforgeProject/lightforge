@@ -125,8 +125,8 @@ pub(super) fn place<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
 
     let mut drives = column![muted("Drives for games".to_owned(), theme::LABEL)].spacing(theme::SM);
     for library in &app.config.libraries {
-        let free = match library.disk() {
-            Some(disk) => format!("{} free", size_of(disk.free)),
+        let free = match app.drive_free.get(&library.id) {
+            Some(free) => format!("{} free", size_of(*free)),
             None => "not mounted".to_owned(),
         };
         let mut facts = column![text(library.label.clone()).size(theme::BODY)].spacing(theme::XS);

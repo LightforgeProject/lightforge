@@ -294,9 +294,11 @@ impl OsRelease {
     }
 }
 
-/// What to tell this machine's owner to run.
+/// What to tell this machine's owner to run. Read once: the system does not
+/// change under a running launcher, and Settings asks on every frame.
 pub fn remedy() -> Remedy {
-    remedy_for(&OsRelease::read())
+    static REMEDY: std::sync::OnceLock<Remedy> = std::sync::OnceLock::new();
+    REMEDY.get_or_init(|| remedy_for(&OsRelease::read())).clone()
 }
 
 /// The table: only the common families; the rest get [`ADVICE`] and no command.

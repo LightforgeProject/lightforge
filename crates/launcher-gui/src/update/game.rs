@@ -2,9 +2,6 @@
 
 use crate::*;
 
-/// How long a typed edit waits after the last keystroke before saving.
-const ENV_SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(750);
-
 impl Lightforge {
     pub(crate) fn update_game(&mut self, message: Message) -> Result<Task<Message>, Message> {
         self.update_game_version(message)
@@ -28,7 +25,7 @@ impl Lightforge {
                 });
                 Task::perform(
                     addonwork::versions(
-                        self.http.clone(),
+                        self.addon_remote(),
                         self.selected.code.clone(),
                         provider,
                         id,
@@ -221,9 +218,9 @@ impl Lightforge {
             }
 
             Message::EnvEdit(scope, action) => {
-                let editor = match scope {
-                    Scope::Product => &mut self.env_editor,
-                    Scope::BattleNet => &mut self.bnet_env_editor,
+                let (editor, unused) = match scope {
+                    Scope::Product => (&mut self.env_editor, &mut self.env_unused),
+                    Scope::BattleNet => (&mut self.bnet_env_editor, &mut self.bnet_env_unused),
                 };
                 let edited = action.is_edit();
                 editor.perform(action);
@@ -231,7 +228,8 @@ impl Lightforge {
                     return Ok(Task::none());
                 }
                 // The lines that parse apply as typed; bad ones show under it.
-                let (env, _) = lightforge_core::tweaks::parse_env(&editor.text());
+                let (env, bad) = lightforge_core::tweaks::parse_env(&editor.text());
+                *unused = bad.iter().map(ToString::to_string).collect();
                 self.change_tweaks(scope, |tweaks| tweaks.env = env);
                 self.save_once_typing_pauses()
             }
@@ -243,12 +241,6 @@ impl Lightforge {
                 self.save_once_typing_pauses()
             }
 
-            Message::EnvSettled(edit) => {
-                if edit == self.env_edits && self.env_unsaved {
-                    self.save_config();
-                }
-                Task::none()
-            }
             Message::ClearGameCache => {
                 let Some(settings) = self.game_settings.as_ref() else {
                     return Ok(Task::none());
@@ -273,15 +265,6 @@ impl Lightforge {
             }
             other => return Err(other),
         })
-    }
-
-    /// Save a typed edit, of the environment or the launch options, once typing
-    /// pauses: a save is a full rewrite with two fsyncs, on this thread.
-    fn save_once_typing_pauses(&mut self) -> Task<Message> {
-        self.env_edits += 1;
-        self.env_unsaved = true;
-        let edit = self.env_edits;
-        Task::perform(async { tokio::time::sleep(ENV_SAVE_AFTER).await }, move |()| Message::EnvSettled(edit))
     }
 
     /// High-resolution textures an earlier opt-in left on disk: finding and deleting them.

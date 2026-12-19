@@ -249,6 +249,8 @@ pub(crate) enum Message {
     ReportContact(String),
     /// What the report is about, which also decides what a bug carries.
     ReportCategory(report::Category),
+    /// What the picked category attaches, read off disk.
+    ReportAttached(report::Category, String),
     ReportSend,
     /// Whether it actually left the machine.
     ReportSent(bool),
@@ -264,9 +266,8 @@ pub(crate) enum Message {
     Tweak(Scope, Tweak, bool),
     /// The environment-variable editor was typed in.
     EnvEdit(Scope, iced::widget::text_editor::Action),
-    /// Typing in the env editor or the launch options paused; the number says
-    /// after which edit.
-    EnvSettled(u64),
+    /// Typing in a setting paused; the number says after which edit.
+    TypingPaused(u64),
     /// The launch options in Game Settings were typed in.
     LaunchOptionsTyped(String),
     /// Typing in the folder to move the Wine prefix to.

@@ -3,6 +3,14 @@
 use crate::*;
 
 impl Lightforge {
+    /// The addon providers as the config in memory names them.
+    pub(crate) fn addon_remote(&self) -> addonwork::Remote {
+        addonwork::Remote {
+            http: self.http.clone(),
+            catalog: lightforge_core::addons::catalog::Catalog::new(self.config.catalog_origin()),
+        }
+    }
+
     pub(crate) fn update_addons(&mut self, message: Message) -> Result<Task<Message>, Message> {
         self.update_addon_choices(message)
             .or_else(|m| self.update_addon_sharing(m))
@@ -117,7 +125,7 @@ impl Lightforge {
                 self.addon_auto_note = Some("looking up what is installed…".to_owned());
                 Task::perform(
                     addonwork::adopt(
-                        self.http.clone(),
+                        self.addon_remote(),
                         self.layout.clone(),
                         self.selected.code.clone(),
                         self.config.addon_channel,
@@ -171,7 +179,7 @@ impl Lightforge {
 
                 Task::perform(
                     addonwork::import(
-                        self.http.clone(),
+                        self.addon_remote(),
                         self.layout.clone(),
                         self.selected.code.clone(),
                         token,
@@ -220,7 +228,7 @@ impl Lightforge {
                     },
                 });
                 Task::perform(
-                    addonwork::detail(self.http.clone(), self.selected.code.clone(), provider, id, build),
+                    addonwork::detail(self.addon_remote(), self.selected.code.clone(), provider, id, build),
                     |result| Message::AddonDetailLoaded(Box::new(result)),
                 )
             }
@@ -262,7 +270,7 @@ impl Lightforge {
 
                 Task::perform(
                     addonwork::install_version(
-                        self.http.clone(),
+                        self.addon_remote(),
                         self.layout.clone(),
                         self.selected.code.clone(),
                         provider,
@@ -287,7 +295,7 @@ impl Lightforge {
 
                 Task::perform(
                     addonwork::install_one(
-                        self.http.clone(),
+                        self.addon_remote(),
                         self.layout.clone(),
                         self.selected.code.clone(),
                         provider,
@@ -313,7 +321,7 @@ impl Lightforge {
 
                 Task::perform(
                     addonwork::reinstall_one(
-                        self.http.clone(),
+                        self.addon_remote(),
                         self.layout.clone(),
                         self.selected.code.clone(),
                         provider,
@@ -395,7 +403,7 @@ impl Lightforge {
 
                 Task::perform(
                     addonwork::update(
-                        self.http.clone(),
+                        self.addon_remote(),
                         self.layout.clone(),
                         self.selected.code.clone(),
                         self.config.addon_channel,
@@ -431,7 +439,7 @@ impl Lightforge {
                 let code = self.selected.code.clone();
                 Task::perform(
                     addonwork::check_updates(
-                        self.http.clone(),
+                        self.addon_remote(),
                         self.layout.clone(),
                         code.clone(),
                         self.config.addon_channel,
@@ -564,7 +572,7 @@ impl Lightforge {
                 let code = self.selected.code.clone();
                 self.searching = true;
                 Task::perform(
-                    addonwork::search(self.http.clone(), code.clone(), query),
+                    addonwork::search(self.addon_remote(), code.clone(), query),
                     move |outcome| Message::SearchDone(code.clone(), Box::new(outcome)),
                 )
             }

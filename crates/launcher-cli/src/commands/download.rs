@@ -26,7 +26,7 @@ pub(crate) async fn download(ctx: Ctx, dest: Option<PathBuf>, code: ProductCode,
         false => InstallOptions {
             region,
             locale: config.locale_for(&code).to_owned(),
-            limit_bytes_per_second: config.download_limit_bytes(),
+            limit: lightforge_core::tact::download::RateLimit::new(config.download_limit_bytes()),
             ..InstallOptions::default()
         },
     };

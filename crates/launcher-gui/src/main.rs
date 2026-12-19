@@ -284,9 +284,9 @@ struct Lightforge {
     /// Whether the explanatory prose under the controls is drawn; off unless
     /// [`HINTS_CHORD`] turns it on.
     hints: bool,
-    /// Battle.net's own mark ([`Layout::battle_net_icon`]), decoded once: a
-    /// handle built in `view` is a new texture every frame.
-    bnet_icon: Option<image::Handle>,
+    /// Battle.net's own mark ([`Layout::battle_net_icon`]), decoded once per
+    /// file: a handle built in `view` is a new texture every frame.
+    bnet_icon: Option<tasks::Mark>,
     /// Whether the Battle.net client is up in the prefix, checked every few
     /// seconds: under Wine its tray icon is often nowhere to be seen.
     client_up: bool,
@@ -402,6 +402,9 @@ struct Lightforge {
     setup_after_proton: bool,
     /// Editable copy of the download cap, in MB/s. Empty means unlimited.
     limit_input: String,
+    /// The cap every download is paced by, changed in place as it is typed so
+    /// a running download follows.
+    download_limit: lightforge_core::tact::download::RateLimit,
     /// Editable copy of Battle.net's *own* cap, in MB/s. Empty means none.
     bnet_limit_input: String,
     proton_notice: Option<String>,
@@ -494,17 +497,24 @@ struct Lightforge {
     library_empty: bool,
     /// Each library's state, by id: cached, since `action()` runs every frame.
     drive_states: HashMap<String, library::State>,
+    /// Free bytes on each mounted library, by id, read with `drive_states`.
+    drive_free: HashMap<String, u64>,
 
     /// Optional performance tools this machine has, detected at startup.
     tools: HostTools,
     /// The environment-variable editors: Game Settings' and Battle.net's.
     env_editor: iced::widget::text_editor::Content,
     bnet_env_editor: iced::widget::text_editor::Content,
-    /// Counts typed edits, of the environment or the launch options, so only
-    /// the save scheduled by the last one runs.
-    env_edits: u64,
+    /// The lines of each editor that do not parse, shown under it.
+    env_unused: Vec<String>,
+    bnet_env_unused: Vec<String>,
+    /// Counts typed edits to settings, so only the save scheduled by the last
+    /// one runs.
+    typed_edits: u64,
     /// A typed edit is in the config but not yet on disk.
-    env_unsaved: bool,
+    config_unsaved: bool,
+    /// A typed Battle.net download limit not yet in Battle.net's config.
+    bnet_limit_unsaved: bool,
     /// Editable copies of the selected product's numeric tweaks, and the two
     /// fields of the environment escape hatch.
 

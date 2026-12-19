@@ -378,16 +378,40 @@ mod downloading {
 mod rate_limit {
     use super::*;
 
-    #[test]
-    fn no_limit_is_no_limiter_at_all() {
-        assert!(RateLimit::new(0).is_none());
+    #[tokio::test(start_paused = true)]
+    async fn no_limit_never_waits() {
+        let limit = RateLimit::new(0);
+        let started = tokio::time::Instant::now();
+        for _ in 0..10 {
+            limit.acquire(1_000_000_000).await;
+        }
+        assert_eq!(started.elapsed(), std::time::Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_limit_set_on_a_clone_reaches_a_waiting_request() {
+        // Ten seconds overdrawn, so the next request owes nine more.
+        let limit = RateLimit::new(1_000);
+        limit.acquire(10_000).await;
+        let waiting = tokio::spawn({
+            let limit = limit.clone();
+            async move {
+                let started = tokio::time::Instant::now();
+                limit.acquire(1).await;
+                started.elapsed()
+            }
+        });
+        tokio::task::yield_now().await;
+        limit.set(0);
+        let waited = waiting.await.unwrap();
+        assert!(waited.as_secs_f64() <= 1.0, "waited {waited:?}");
     }
 
     #[tokio::test(start_paused = true)]
     async fn the_average_converges_on_the_limit() {
         // 1 MB/s, so ten 1 MB requests must take about ten seconds, minus
         // the first, which the full bucket pays for outright.
-        let limit = RateLimit::new(1_000_000).unwrap();
+        let limit = RateLimit::new(1_000_000);
         let started = tokio::time::Instant::now();
         for _ in 0..10 {
             limit.acquire(1_000_000).await;
@@ -399,7 +423,7 @@ mod rate_limit {
 
     #[tokio::test(start_paused = true)]
     async fn a_burst_is_bounded_by_one_second_of_the_limit() {
-        let limit = RateLimit::new(1_000_000).unwrap();
+        let limit = RateLimit::new(1_000_000);
 
         // The bucket starts full, so exactly one second's worth is free.
         let free = tokio::time::Instant::now();
@@ -416,7 +440,7 @@ mod rate_limit {
     /// download deadlocks.
     #[tokio::test(start_paused = true)]
     async fn a_request_larger_than_the_bucket_still_goes_through() {
-        let limit = RateLimit::new(1_000_000).unwrap();
+        let limit = RateLimit::new(1_000_000);
         limit.acquire(8 * 1024 * 1024).await;
         // And the overdraft is repaid before the next one starts.
         let started = tokio::time::Instant::now();

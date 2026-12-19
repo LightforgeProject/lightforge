@@ -433,7 +433,7 @@ impl Lightforge {
             let more = check.hint.as_ref().map(|hint| muted(hint.clone(), theme::CAPTION));
             setting(
                 check.name.clone(),
-                lightforge_core::debug::scrub(&check.detail),
+                check.detail.clone(),
                 more,
                 text(check.status.label()).size(theme::LABEL).font(theme::MONO).color(color),
             )

@@ -1607,12 +1607,36 @@ fn env_edits_are_saved_once_typing_pauses_not_per_keystroke() {
     assert_eq!(app.config.battle_net_tweaks.env.get("DXVK_HUD").map(String::as_str), Some("1"), "in effect at once");
     assert!(!dirs.config_file().exists(), "nothing written while typing");
 
-    let _ = app.update(Message::EnvSettled(1));
+    let _ = app.update(Message::TypingPaused(1));
     assert!(!dirs.config_file().exists(), "a pause after an older keystroke saves nothing");
 
-    let _ = app.update(Message::EnvSettled(app.env_edits));
+    let _ = app.update(Message::TypingPaused(app.typed_edits));
     let saved = Config::load_or_default(&dirs.config_file()).unwrap();
     assert_eq!(saved.battle_net_tweaks.env.get("DXVK_HUD").map(String::as_str), Some("1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_typed_speed_limit_paces_at_once_and_is_saved_once_typing_pauses() {
+    let dir = std::env::temp_dir().join(format!("lightforge-limitsave-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dirs = AppDirs::with_dirs(dir.join("config"), dir.join("cache"), dir.join("data"));
+    std::fs::create_dir_all(dirs.config_dir()).unwrap();
+
+    let (mut app, _scratch) = test_app();
+    app.dirs = Some(dirs.clone());
+    app.config_error = None;
+
+    for value in ["1", "12"] {
+        let _ = app.update(Message::DownloadLimitChanged(value.to_owned()));
+    }
+    assert_eq!(app.download_limit.bytes_per_second(), app.config.download_limit_bytes(), "a running download follows");
+    assert!(app.download_limit.bytes_per_second() > 0);
+    assert!(!dirs.config_file().exists(), "nothing written while typing");
+
+    let _ = app.update(Message::TypingPaused(app.typed_edits));
+    let saved = Config::load_or_default(&dirs.config_file()).unwrap();
+    assert_eq!(saved.download_limit_mbps, Some(12));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1658,7 +1682,7 @@ fn launch_options_are_the_shown_games_and_saved_once_typing_pauses() {
     }
     assert!(!dirs.config_file().exists(), "nothing written while typing");
 
-    let _ = app.update(Message::EnvSettled(app.env_edits));
+    let _ = app.update(Message::TypingPaused(app.typed_edits));
     let saved = Config::load_or_default(&dirs.config_file()).unwrap();
     assert_eq!(saved.product(&shown).unwrap().profile.launch_options, "~/.local/bin/wow.sh %command%");
     assert!(
@@ -2337,7 +2361,7 @@ fn a_settings_report_keeps_env_flags_and_hides_the_rest() {
     ]
     .into();
 
-    let sent = app.report_attachment(report::Category::Settings);
+    let sent = app.settings_attachment();
 
     assert!(sent.contains("DXVK_HUD = \"fps\""), "{sent}");
     assert!(sent.contains("API_TOKEN = \"(hidden)\""), "{sent}");

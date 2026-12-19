@@ -4,6 +4,7 @@
 //! network work that publishes into a `watch` channel the dashboard samples on
 //! its timer, the same way downloads and provisioning do.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use lightforge_core::error::chain;
@@ -14,7 +15,6 @@ use lightforge_core::addons::history::{self, History, Trigger};
 use lightforge_core::addons::manage::{self, Event, Options, Report};
 use lightforge_core::addons::richtext;
 use lightforge_core::addons::{self, Channel, Collection, Installed, Ledger, Record};
-use lightforge_core::config::Config;
 use lightforge_core::net::Http;
 use lightforge_core::paths::{AppDirs, Layout};
 use lightforge_core::product::ProductCode;
@@ -32,8 +32,11 @@ pub struct Row {
     pub child_of: Option<String>,
     /// The game client would call it out of date; see `addons::Client`.
     pub out_of_date: bool,
-    /// Required addons that are not installed, by folder name.
+    /// Required addons that are not installed, by folder name; on a
+    /// package's first folder, its other folders' too.
     pub missing: Vec<String>,
+    /// The package's other folders, listed under this row.
+    pub children: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -162,7 +165,7 @@ pub fn rows_from(installed: &[Installed], ledger: &Ledger) -> Vec<Row> {
     }
 
     let missing = addons::missing_dependencies(installed);
-    installed
+    let mut rows: Vec<Row> = installed
         .iter()
         .map(|addon: &Installed| {
             let known = owner.get(addon.folder.as_str());
@@ -189,9 +192,29 @@ pub fn rows_from(installed: &[Installed], ledger: &Ledger) -> Vec<Row> {
                     .map(|(_, head)| *head)
                     .filter(|head| !head.is_empty())
                     .map(str::to_owned),
+                children: 0,
             }
         })
-        .collect()
+        .collect();
+
+    // Gathered here once, not by every row on every frame.
+    let mut packages: HashMap<String, (usize, Vec<String>)> = HashMap::new();
+    for row in &rows {
+        if let Some(head) = &row.child_of {
+            let (children, needs) = packages.entry(head.clone()).or_default();
+            *children += 1;
+            needs.extend(row.missing.iter().cloned());
+        }
+    }
+    for row in &mut rows {
+        if let Some((children, needs)) = packages.remove(&row.folder) {
+            row.children = children;
+            row.missing.extend(needs);
+        }
+        row.missing.sort();
+        row.missing.dedup();
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -204,6 +227,23 @@ mod tests {
         let rows = rows_from(&[core, installed("Details", "1.0")], &Ledger::default());
         assert_eq!(rows[0].missing, ["BigWigs"]);
         assert!(rows[1].missing.is_empty());
+    }
+
+    #[test]
+    fn a_package_row_carries_its_other_folders_and_their_needs() {
+        let head = installed("BigWigs", "v427.8");
+        let core = Installed { dependencies: vec!["LibDBIcon".to_owned()], ..installed("BigWigs_Core", "v427.8") };
+        let mut ledger = Ledger::default();
+        ledger.record(Record {
+            provider: "curse".into(),
+            id: "2382".into(),
+            name: "BigWigs".into(),
+            folders: vec!["BigWigs".into(), "BigWigs_Core".into()],
+            ..Default::default()
+        });
+
+        let rows = rows_from(&[head, core], &ledger);
+        assert_eq!((rows[0].children, rows[0].missing.as_slice()), (1, ["LibDBIcon".to_owned()].as_slice()));
     }
 
     fn installed(folder: &str, version: &str) -> Installed {
@@ -469,15 +509,17 @@ fn options(
     })
 }
 
-fn catalog() -> Option<Catalog> {
-    let dirs = AppDirs::discover().ok()?;
-    let config = Config::load_or_default(&dirs.config_file()).ok()?;
-    Some(Catalog::new(config.catalog_origin()))
+/// What reaches the addon providers: the client, and the catalogue the
+/// config in memory names, so no call reads `config.toml` again.
+#[derive(Debug, Clone)]
+pub struct Remote {
+    pub http: Option<Http>,
+    pub catalog: Catalog,
 }
 
 /// Install everything a pasted token names.
 pub async fn import(
-    http: Option<Http>,
+    remote: Remote,
     layout: Layout,
     code: ProductCode,
     token: String,
@@ -491,12 +533,12 @@ pub async fn import(
     }
     // The newest of each on its channel, never the token's own files: an
     // import pinned to them never updated, with nothing on screen saying why.
-    run(http, layout, code, requests, Mode::default(), channel, tx).await
+    run(remote, layout, code, requests, Mode::default(), channel, tx).await
 }
 
 /// Update everything the ledger tracks.
 pub async fn update(
-    http: Option<Http>,
+    remote: Remote,
     layout: Layout,
     code: ProductCode,
     channel: Channel,
@@ -509,7 +551,7 @@ pub async fn update(
     if requests.is_empty() {
         return Ok(Report::default());
     }
-    run(http, layout, code, requests, Mode::default(), channel, tx).await
+    run(remote, layout, code, requests, Mode::default(), channel, tx).await
 }
 
 /// The ledger as far as it still describes what is on disk.
@@ -528,7 +570,7 @@ fn installed_ledger(dirs: &AppDirs, layout: &Layout, code: &ProductCode) -> Resu
 ///
 /// `None` when there is nothing to do.
 pub async fn auto_update(
-    http: Option<Http>,
+    remote: Remote,
     layout: Layout,
     code: ProductCode,
     channel: Channel,
@@ -556,7 +598,7 @@ pub async fn auto_update(
         return Ok(AutoPass::Skipped);
     }
     let mode = Mode { trigger: Trigger::Automatic, ..Mode::default() };
-    run(http, layout, code, requests, mode, channel, tx).await.map(|report| AutoPass::Ran(Box::new(report)))
+    run(remote, layout, code, requests, mode, channel, tx).await.map(|report| AutoPass::Ran(Box::new(report)))
 }
 
 /// How an unattended pass ended.
@@ -582,7 +624,7 @@ struct Mode {
 }
 
 async fn run(
-    http: Option<Http>,
+    remote: Remote,
     layout: Layout,
     code: ProductCode,
     requests: Vec<Request>,
@@ -595,8 +637,7 @@ async fn run(
         ..options(&layout, &code, mode.pinned, channel)
             .ok_or("no data directory available")?
     };
-    let catalog = catalog();
-    let http = http.ok_or(crate::tasks::NO_HTTP)?;
+    let http = remote.http.ok_or(crate::tasks::NO_HTTP)?;
 
     let total = requests.len();
     let mut progress = Progress { total, ..Progress::default() };
@@ -632,7 +673,7 @@ async fn run(
         let _ = tx.send(progress.clone());
     };
 
-    let result = manage::install_all(&http, catalog.as_ref(), &requests, &options, on_event).await;
+    let result = manage::install_all(&http, Some(&remote.catalog), &requests, &options, on_event).await;
     let entry = match &result {
         Ok(report) => history::Run::of(report, mode.trigger),
         Err(e) if mode.trigger == Trigger::Automatic => {
@@ -649,19 +690,19 @@ async fn run(
 /// Search every provider that can answer.
 ///
 /// An empty query asks for the most-downloaded addons instead.
-pub async fn search(http: Option<Http>, code: ProductCode, query: String) -> SearchOutcome {
+pub async fn search(remote: Remote, code: ProductCode, query: String) -> SearchOutcome {
     use lightforge_core::addons::browse;
 
     // Still answered with its query, or the reply would look stale and be asked again.
-    let (Ok(dirs), Some(http)) = (AppDirs::discover(), http) else {
+    let (Ok(dirs), Some(http)) = (AppDirs::discover(), remote.http) else {
         return SearchOutcome { query, ..SearchOutcome::default() };
     };
 
     let flavor = addons::flavor_of(&code);
     let results = match query.is_empty() {
-        true => browse::popular(&http, catalog().as_ref(), dirs.cache_dir(), flavor, 30).await,
+        true => browse::popular(&http, Some(&remote.catalog), dirs.cache_dir(), flavor, 30).await,
         false => {
-            browse::search(&http, catalog().as_ref(), dirs.cache_dir(), &query, flavor, 30).await
+            browse::search(&http, Some(&remote.catalog), dirs.cache_dir(), &query, flavor, 30).await
         }
     };
 
@@ -683,7 +724,7 @@ pub struct SearchOutcome {
 
 /// Install one addon by provider and id.
 pub async fn install_one(
-    http: Option<Http>,
+    remote: Remote,
     layout: Layout,
     code: ProductCode,
     provider: String,
@@ -692,7 +733,7 @@ pub async fn install_one(
     tx: tokio::sync::watch::Sender<Progress>,
 ) -> Result<Report, Problem> {
     run(
-        http,
+        remote,
         layout,
         code,
         // `install_all` fills the channel in from the ledger or the default.
@@ -706,15 +747,15 @@ pub async fn install_one(
 
 /// Recognise hand-installed addons and take them into the ledger.
 pub async fn adopt(
-    http: Option<Http>,
+    remote: Remote,
     layout: Layout,
     code: ProductCode,
     channel: Channel,
 ) -> Result<Vec<manage::Adopted>, String> {
     let options =
         options(&layout, &code, false, channel).ok_or("no data directory available")?;
-    let http = http.ok_or(crate::tasks::NO_HTTP)?;
-    manage::adopt(&http, catalog().as_ref(), &options)
+    let http = remote.http.ok_or(crate::tasks::NO_HTTP)?;
+    manage::adopt(&http, Some(&remote.catalog), &options)
         .await
         .map_err(|e| chain(&e))
 }
@@ -723,7 +764,7 @@ pub async fn adopt(
 ///
 /// Only CurseForge publishes a file list; others give an empty one.
 pub async fn versions(
-    http: Option<Http>,
+    remote: Remote,
     code: ProductCode,
     provider: String,
     id: String,
@@ -731,9 +772,8 @@ pub async fn versions(
     if addons::Provider::parse(&provider) != addons::Provider::Curse {
         return Ok(Vec::new());
     }
-    let (Some(http), Some(catalog)) = (http, catalog()) else {
-        return Err("no addon catalog is configured".to_owned());
-    };
+    let Remote { http, catalog } = remote;
+    let http = http.ok_or(crate::tasks::NO_HTTP)?;
     catalog
         .files(&http, &id, addons::flavor_of(&code), VERSION_CHOICES)
         .await
@@ -759,7 +799,7 @@ pub struct Detail {
 /// CurseForge only: the other providers publish no description endpoint, and
 /// the detail view falls back to the summary the search already returned.
 pub async fn detail(
-    http: Option<Http>,
+    remote: Remote,
     code: ProductCode,
     provider: String,
     id: String,
@@ -768,9 +808,8 @@ pub async fn detail(
     if addons::Provider::parse(&provider) != addons::Provider::Curse {
         return Err("only CurseForge addons have a detail page".to_owned());
     }
-    let (Some(http), Some(catalog)) = (http, catalog()) else {
-        return Err("no addon catalog is configured".to_owned());
-    };
+    let Remote { http, catalog } = remote;
+    let http = http.ok_or(crate::tasks::NO_HTTP)?;
 
     // The project is the only part that must succeed, it carries the name,
     // the author and the link out. The rest is enrichment.
@@ -809,7 +848,7 @@ const VERSION_CHOICES: usize = 20;
 ///
 /// Pinned, or the next pass undoes the downgrade.
 pub async fn install_version(
-    http: Option<Http>,
+    remote: Remote,
     layout: Layout,
     code: ProductCode,
     provider: String,
@@ -818,7 +857,7 @@ pub async fn install_version(
     tx: tokio::sync::watch::Sender<Progress>,
 ) -> Result<Report, Problem> {
     run(
-        http,
+        remote,
         layout,
         code,
         vec![Request { provider, id, version_id: Some(file_id), channel: None }],
@@ -835,7 +874,7 @@ pub async fn install_version(
 ///
 /// A pinned addon gets its pinned version back, read from the ledger.
 pub async fn reinstall_one(
-    http: Option<Http>,
+    remote: Remote,
     layout: Layout,
     code: ProductCode,
     provider: String,
@@ -849,7 +888,7 @@ pub async fn reinstall_one(
     let pinned_file = ledger.find(&provider, &id).and_then(|record| record.pinned.clone());
 
     run(
-        http,
+        remote,
         layout,
         code,
         vec![Request {
@@ -894,15 +933,15 @@ pub fn export(layout: &Layout, code: &ProductCode) -> Result<String, String> {
 
 /// Ask what has updates, without installing anything.
 pub async fn check_updates(
-    http: Option<Http>,
+    remote: Remote,
     layout: Layout,
     code: ProductCode,
     channel: Channel,
 ) -> Result<Vec<manage::UpdateStatus>, String> {
     let options =
         options(&layout, &code, false, channel).ok_or("no data directory available")?;
-    let http = http.ok_or(crate::tasks::NO_HTTP)?;
-    manage::check_updates(&http, catalog().as_ref(), &options)
+    let http = remote.http.ok_or(crate::tasks::NO_HTTP)?;
+    manage::check_updates(&http, Some(&remote.catalog), &options)
         .await
         .map_err(|e| chain(&e))
 }

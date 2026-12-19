@@ -179,23 +179,8 @@ impl Lightforge {
     /// One installed addon: its name and state, the three dated columns,
     /// and what can be done to it.
     fn mine_row<'a>(&'a self, addon: &'a addonwork::Row) -> Element<'a, Message> {
-        let extra = self
-            .addons
-            .rows
-            .iter()
-            .filter(|r| r.child_of.as_deref() == Some(addon.folder.as_str()))
-            .count();
+        let extra = addon.children;
         let status = self.update_status(addon);
-        // Its own folders' needs too: they are listed under it, not apart.
-        let mut missing: Vec<&String> = self
-            .addons
-            .rows
-            .iter()
-            .filter(|r| r.folder == addon.folder || r.child_of.as_deref() == Some(addon.folder.as_str()))
-            .flat_map(|r| &r.missing)
-            .collect();
-        missing.sort();
-        missing.dedup();
 
         let mut words = column![
             self.addon_heading(addon, status),
@@ -210,7 +195,7 @@ impl Lightforge {
         ]
         .spacing(theme::XS)
         .width(Length::Fill);
-        for dep in missing {
+        for dep in &addon.missing {
             words = words.push(
                 row![
                     text(format!("needs {dep}, which is not installed")).size(theme::CAPTION).color(theme::WARN),

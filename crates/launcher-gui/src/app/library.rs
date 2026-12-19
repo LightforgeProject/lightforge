@@ -2,6 +2,9 @@
 
 use crate::*;
 
+/// How long a typed edit waits after the last keystroke before saving.
+const SAVE_AFTER_TYPING: std::time::Duration = std::time::Duration::from_millis(750);
+
 impl Lightforge {
     /// The name of this product's drive, when it is one that has gone away.
     pub(crate) fn offline_drive(&self, code: &ProductCode) -> Option<String> {
@@ -12,14 +15,21 @@ impl Lightforge {
         }
     }
 
-    /// Re-read every library's marker, and whether anything is installed yet.
-    /// One small file per drive, plus two directory reads.
+    /// Re-read every library's marker and free space, and whether anything is
+    /// installed yet. One small file and a `statvfs` per drive, plus two
+    /// directory reads.
     pub(crate) fn check_drives(&mut self) {
         self.drive_states = self
             .config
             .libraries
             .iter()
             .map(|library| (library.id.clone(), library.state()))
+            .collect();
+        self.drive_free = self
+            .config
+            .libraries
+            .iter()
+            .filter_map(|library| Some((library.id.clone(), library.disk()?.free)))
             .collect();
         self.library_empty = storage::library_is_empty(&self.layout);
         // Seeded here: Setup shows it before anything is measured.
@@ -70,6 +80,9 @@ impl Lightforge {
         let env = lightforge_core::tweaks::env_text;
         self.env_editor = Content::with_text(&env(&self.tweaks().env));
         self.bnet_env_editor = Content::with_text(&env(&self.config.battle_net_tweaks.env));
+        // Written from parsed settings, so every line parses.
+        self.env_unused.clear();
+        self.bnet_env_unused.clear();
     }
 
     /// Re-read what is provisioned, off the UI thread.
@@ -333,7 +346,7 @@ impl Lightforge {
         };
         match self.config.save(&dirs.config_file()) {
             Ok(()) => {
-                self.env_unsaved = false;
+                self.config_unsaved = false;
                 true
             }
             Err(e) => {
@@ -341,5 +354,32 @@ impl Lightforge {
                 false
             }
         }
+    }
+
+    /// Save a typed setting once typing pauses: a save is a full rewrite with
+    /// two fsyncs, on this thread.
+    pub(crate) fn save_once_typing_pauses(&mut self) -> Task<Message> {
+        self.config_unsaved = true;
+        self.after_typing_pauses()
+    }
+
+    pub(crate) fn after_typing_pauses(&mut self) -> Task<Message> {
+        self.typed_edits += 1;
+        let edit = self.typed_edits;
+        Task::perform(async { tokio::time::sleep(SAVE_AFTER_TYPING).await }, move |()| Message::TypingPaused(edit))
+    }
+
+    /// Megabits per second; none when the field is empty or zero.
+    pub(crate) fn typed_battle_net_limit(&self) -> Option<u64> {
+        self.bnet_limit_input.trim().parse::<u64>().ok().filter(|v| *v > 0)
+    }
+
+    /// The Battle.net download limit as typed, written into its config.
+    pub(crate) fn write_battle_net_limit(&mut self) -> Task<Message> {
+        self.bnet_limit_unsaved = false;
+        Task::perform(
+            tasks::set_battle_net_limit(self.layout.clone(), self.config.prefix_user.clone(), self.typed_battle_net_limit()),
+            Message::BattleNetLimitWritten,
+        )
     }
 }

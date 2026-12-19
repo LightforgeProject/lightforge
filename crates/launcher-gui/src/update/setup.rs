@@ -21,13 +21,22 @@ impl Lightforge {
 
             Message::SetupStatus(status) => {
                 let status = status.map(|boxed| *boxed);
+                // A build's size does not change, and each is about 400 MB to
+                // walk: only new ones are measured.
                 let measure = match &status {
-                    Some(status) => Task::perform(
-                        provision::measure(
-                            status.installed.iter().map(|b| b.path.clone()).collect(),
-                        ),
-                        Message::ProtonSizes,
-                    ),
+                    Some(status) => {
+                        self.proton_sizes.retain(|path, _| status.installed.iter().any(|b| &b.path == path));
+                        let unmeasured: Vec<PathBuf> = status
+                            .installed
+                            .iter()
+                            .map(|b| b.path.clone())
+                            .filter(|path| !self.proton_sizes.contains_key(path))
+                            .collect();
+                        match unmeasured.is_empty() {
+                            true => Task::none(),
+                            false => Task::perform(provision::measure(unmeasured), Message::ProtonSizes),
+                        }
+                    }
                     None => Task::none(),
                 };
                 // Said, not jumped to: opening on Settings every start
@@ -48,8 +57,10 @@ impl Lightforge {
                     _ => {}
                 }
                 // Setup is what installs Battle.net's mark.
-                self.bnet_icon =
-                    self.layout.battle_net_icon().and_then(|path| art::try_mark(&path));
+                let icon = self.layout.battle_net_icon();
+                if icon.as_ref() != self.bnet_icon.as_ref().map(|mark| &mark.path) {
+                    self.bnet_icon = icon.and_then(tasks::Mark::try_decode);
+                }
                 // Not under the first run or another install, and once a
                 // session: offline it would fail again on every re-read.
                 let fetch = match &status {
@@ -432,7 +443,7 @@ impl Lightforge {
             }
 
             Message::ProtonSizes(sizes) => {
-                self.proton_sizes = sizes.into_iter().collect();
+                self.proton_sizes.extend(sizes);
                 Task::none()
             }
             other => return Err(other),
