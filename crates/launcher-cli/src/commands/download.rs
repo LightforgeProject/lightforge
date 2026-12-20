@@ -436,7 +436,7 @@ pub(crate) async fn plan(dest: PathBuf, code: ProductCode, region: Region, local
     let store = Storage::open(&dest).ok();
     if !prepared.probe.opened() {
         println!(
-            "\nstore           WOULD NOT OPEN at {} — every key counts as absent",
+            "\nstore           WOULD NOT OPEN at {}: every key counts as absent",
             dest.display()
         );
     }
@@ -509,18 +509,16 @@ pub(crate) async fn plan(dest: PathBuf, code: ProductCode, region: Region, local
             row.covered.files,
         );
     }
-    match by_tag.unconstrained_kinds.as_slice() {
-        [] => println!("  every tag category the manifest defines is constrained"),
-        kinds => println!(
-            "  UNCONSTRAINED categories: {kinds:?} — every value of these is selected"
-        ),
+    match by_tag.gated_kinds.as_slice() {
+        [] => println!("  every tag category the manifest defines is named"),
+        kinds => println!("  GATED categories: {kinds:?}: their files are left out unless opted in"),
     }
 
     println!("\nprobe cross-check");
     match report.false_missing {
         0 => println!("  the store agrees: every planned file really is absent"),
         n => {
-            println!("  {n} planned files ARE in the store — the probe is wrong");
+            println!("  {n} planned files ARE in the store: the probe is wrong");
             for ekey in &report.examples {
                 println!("    {}", lightforge_core::text::hex(ekey));
             }

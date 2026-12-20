@@ -81,7 +81,7 @@ impl ProtonRunner {
     /// Otherwise DXVK writes into the prefix and the drivers into `~/.cache`,
     /// shared with every program; here Storage can size and clear them per
     /// product. Creating the directories may fail; that only costs the cache.
-    pub fn with_shader_cache(mut self, dir: impl Into<PathBuf>) -> Self {
+    pub(crate) fn with_shader_cache(mut self, dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
         for driver in [NVIDIA_CACHE, MESA_CACHE] {
             let _ = std::fs::create_dir_all(dir.join(driver));
@@ -91,7 +91,7 @@ impl ProtonRunner {
     }
 
     /// Add a path Proton should keep visible to the prefix.
-    pub fn with_compat_mount(mut self, path: impl Into<PathBuf>) -> Self {
+    pub(crate) fn with_compat_mount(mut self, path: impl Into<PathBuf>) -> Self {
         self.compat_mounts.push(path.into());
         self
     }
@@ -111,7 +111,7 @@ impl ProtonRunner {
     }
 
     /// Whether commands run inside a container.
-    pub fn has_container(&self) -> bool {
+    pub(crate) fn has_container(&self) -> bool {
         self.container.is_some()
     }
 
@@ -119,7 +119,7 @@ impl ProtonRunner {
     /// `waitforexitandrun`, which waits for the prefix's wineserver to exit:
     /// right for the call that becomes the client, a hang (measured, until
     /// the client closed) for one that hands a running client its arguments.
-    pub fn joining_session(mut self) -> Self {
+    pub(crate) fn joining_session(mut self) -> Self {
         self.joins_session = true;
         self
     }
@@ -156,7 +156,8 @@ impl ProtonRunner {
                 let mut cmd = Command::new(container);
                 cmd.arg(format!("--verb={verb}")).arg("--").arg(&self.entry_point);
                 cmd.env("STEAM_COMPAT_TOOL_PATHS", self.build());
-                mounts.extend(Path::new(program).parent().map(Path::to_path_buf));
+                // A bare name (`wineboot`) has an empty parent, not a folder.
+                mounts.extend(Path::new(program).parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf));
                 cmd
             }
         };
@@ -273,7 +274,7 @@ impl ProtonRunner {
 
     /// Create the prefix, or refresh an existing one's DLLs after a Proton
     /// change (`wineboot -u` does both). Returns whether it was created.
-    pub fn wineboot_update(&self) -> Result<bool, PrefixError> {
+    fn wineboot_update(&self) -> Result<bool, PrefixError> {
         let created = !is_initialized(&self.prefix());
         self.run("wineboot", ["-u"])?;
 
@@ -616,7 +617,7 @@ pub enum PrefixError {
     #[error("the old prefix still has processes running, so a new one cannot be built: {}", .0.join(", "))]
     Busy(Vec<String>),
 
-    #[error("{0} is a real directory with files in it, not a symlink — move or remove it first")]
+    #[error("{0} is a real directory with files in it, not a symlink: move or remove it first")]
     LinkOccupied(PathBuf),
 
     #[error("i/o error at {path}")]

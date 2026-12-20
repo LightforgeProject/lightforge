@@ -27,9 +27,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build
-        run: cargo build --workspace --locked --all-targets
-
       - name: Test
         run: cargo test --workspace --locked
 
@@ -72,7 +69,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Check
-        run: cargo check --workspace --locked
+        run: cargo check --workspace --locked --all-targets
+
+  fuzz:
+    name: Fuzz harness compiles
+    runs-on: ubuntu-24.04
+    # The harness in core/src/fuzzing.rs only exists under this cfg, so
+    # nothing else here notices when a parser's signature leaves it behind.
+    env:
+      RUSTFLAGS: --cfg fuzzing -D warnings
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check
+        run: cargo check -p lightforge-core --locked
 
   cli-doc:
     name: docs/CLI.md matches the binary

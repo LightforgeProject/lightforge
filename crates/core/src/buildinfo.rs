@@ -32,7 +32,7 @@ pub const COL_VERSION: &str = "Version";
 /// The header line of a real retail `.build.info`, used for fresh installs.
 ///
 /// Verbatim from `/mnt/games/battle-net/World of Warcraft`, 12.1.0.69814.
-pub const DEFAULT_SCHEMA: &str = concat!(
+const DEFAULT_SCHEMA: &str = concat!(
     "Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Install Key!HEX:16|",
     "IM Size!DEC:4|CDN Path!STRING:0|CDN Hosts!STRING:0|CDN Servers!STRING:0|Tags!STRING:0|",
     "Armadillo!STRING:0|Last Activated!STRING:0|Version!STRING:0|KeyRing!HEX:16|Product!STRING:0\n"
@@ -124,7 +124,7 @@ impl BuildInfo {
     }
 
     /// Drop a product's row, keeping the rest. Returns whether one was there.
-    pub fn remove_product(&mut self, code: &ProductCode) -> bool {
+    pub(crate) fn remove_product(&mut self, code: &ProductCode) -> bool {
         let Ok(product_col) = self.column(COL_PRODUCT) else {
             return false;
         };
@@ -220,7 +220,7 @@ impl BuildInfo {
 
     /// A product's row as `(column, value)` pairs, to carry it into another
     /// `.build.info` with [`BuildInfo::set_product`].
-    pub fn named_row(&self, code: &ProductCode) -> Option<Vec<(String, String)>> {
+    pub(crate) fn named_row(&self, code: &ProductCode) -> Option<Vec<(String, String)>> {
         let row = self.row(code)?;
         let names = self.headers.iter().map(|h| h.split('!').next().unwrap_or(h).to_owned());
         Some(names.zip(row.cells.iter().cloned()).collect())
@@ -261,7 +261,7 @@ impl BuildInfo {
     }
 
     /// Serialize back to the on-disk format, preserving column order.
-    pub fn to_file_contents(&self) -> String {
+    fn to_file_contents(&self) -> String {
         let mut out = String::new();
         out.push_str(&self.headers.join("|"));
         out.push('\n');

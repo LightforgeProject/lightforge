@@ -1,11 +1,12 @@
 # The Lightforge CLI
 
-Everything the launcher does, without the launcher — and a fair amount it
+Everything the launcher does, without the launcher, and a fair amount it
 doesn't do at all, because this is also the tool the GUI was debugged with.
 
-**`lightforge --help` lists every command**, and `lightforge <command> --help`
-explains one of them in full. That is the authority; this page is the same
-text, laid out so you can read it in one go.
+**`lightforge --help` lists the everyday commands**, and
+`lightforge <command> --help` explains one of them in full. That is the
+authority; this page is the same text, laid out so you can read it in one go.
+Maintenance and debugging commands are left out of `--help`, and of this page.
 
 ```console
 $ lightforge --help
@@ -18,10 +19,10 @@ One option applies everywhere:
 ```
 
 Most commands take `--product <CODE>` (`wow`, `wow_classic_era`,
-`wow_classic`, …) and default to `wow`. Anything taking a path defaults to the
-install your config points at, so you rarely have to pass one.
+`wow_classic`, …) and default to `wow`. Most commands that take a path default
+to the install your config points at, so you rarely have to pass one.
 
-> Generated from the binary — run `make cli-doc` after changing a command.
+> Generated from the binary: run `make cli-doc` after changing a command.
 
 - [Everyday](#everyday)
 - [Setup, Proton and the prefix](#setup-proton-and-the-prefix)

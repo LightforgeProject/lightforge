@@ -152,10 +152,8 @@ fn parse_page(page: &[u8], out: &mut Vec<Encoded>) -> Result<(), EncodingError> 
 /// The fixed header, big-endian throughout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Header {
-    version: u8,
     ckey_page_size: usize,
     ckey_page_count: usize,
-    ekey_page_count: usize,
     espec_block_size: usize,
 }
 
@@ -174,11 +172,9 @@ impl Header {
         }
 
         Ok(Self {
-            version: d[2],
             ckey_page_size: usize::from(be16(d, 5)) * 1024,
             ckey_page_count: be32(d, 9) as usize,
-            ekey_page_count: be32(d, 13) as usize,
-            // One unknown byte sits at 17, between the page counts and this.
+            // The ekey page count is at 13, then one unknown byte at 17.
             espec_block_size: be32(d, 18) as usize,
         })
     }

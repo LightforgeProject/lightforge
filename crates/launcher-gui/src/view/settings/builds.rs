@@ -265,7 +265,7 @@ impl Lightforge {
             .spacing(theme::SM)
             .extend(self.hint(
                 "A game with no pin of its own follows the default. Battle.net and Agent \
-                 are a different workload from the game, so they pin separately — a game \
+                 are a different workload from the game, so they pin separately: a game \
                  Battle.net starts for you follows the game's own pin where it has one, \
                  and Battle.net's where it does not.",
             ).map(Element::from))
@@ -294,7 +294,7 @@ impl Lightforge {
                         "World of Warcraft's in-game shop and support pages only render \
                          under {}. Newer builds start the game's embedded browser and lose \
                          its GPU process, which is the grey box instead of a page. \
-                         Everything else about the game is unaffected — install it under \
+                         Everything else about the game is unaffected: install it under \
                          Builds below, then pin it here.",
                         proton::SHOP_BUILD,
                     ))

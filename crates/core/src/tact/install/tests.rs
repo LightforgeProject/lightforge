@@ -13,7 +13,7 @@ fn the_tag_column_is_written_the_way_agent_writes_it() {
     };
     // Forever's row after Agent rewrote it, 2026-11-04.
     assert_eq!(
-        options.tag_column(),
+        options.tag_column_for(&options.locale),
         "Windows x86_64 EU? acct-AUT? geoip-AT? enUS speech?:Windows x86_64 EU? acct-AUT? geoip-AT? enUS text?"
     );
 }
@@ -21,7 +21,7 @@ fn the_tag_column_is_written_the_way_agent_writes_it() {
 #[test]
 fn an_arm_machine_asks_for_the_arm_client() {
     let options = Options { region: Region::Eu, cpu: Cpu::Arm64, locale: "enUS".into(), ..Options::default() };
-    assert_eq!(options.tag_column(), "Windows arm64 EU? enUS speech?:Windows arm64 EU? enUS text?");
+    assert_eq!(options.tag_column_for(&options.locale), "Windows arm64 EU? enUS speech?:Windows arm64 EU? enUS text?");
 }
 
 fn locale_tag(name: &str) -> Tag {

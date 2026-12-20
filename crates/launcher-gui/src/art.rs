@@ -314,7 +314,7 @@ mod tests {
 
         assert!(
             decoded.width() < 3840,
-            "decoded at full size ({}x{}) — the DCT scale was not applied",
+            "decoded at full size ({}x{}): the DCT scale was not applied",
             decoded.width(),
             decoded.height(),
         );

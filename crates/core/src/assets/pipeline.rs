@@ -21,14 +21,6 @@ impl Pipeline {
         Self { origin, store }
     }
 
-    pub fn origin(&self) -> &Origin {
-        &self.origin
-    }
-
-    pub fn store(&self) -> &Store {
-        &self.store
-    }
-
     /// Drop cached art this manifest no longer names, returning how many
     /// files went. Only with a fresh manifest.
     pub fn prune_cache(&self, manifest: &Manifest) -> usize {

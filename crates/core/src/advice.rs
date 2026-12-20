@@ -229,13 +229,11 @@ fn transparent<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a (dyn Error + 
     use crate::addons::catalog::CatalogError;
     use crate::addons::manage::ManageError;
     use crate::battlenet::BattleNetError;
-    use crate::error::CoreError;
     use crate::preflight::PreflightError;
     use crate::proton::ProtonError;
     use crate::setup::SetupError;
     use tact::compact::CompactError;
     use tact::download::DownloadError;
-    use tact::indices::IndexError;
     use tact::install::InstallError;
     use tact::reclaim::ReclaimError;
     use tact::storage::StorageError;
@@ -245,7 +243,6 @@ fn transparent<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a (dyn Error + 
     use tact::writer::WriteError;
 
     see_through! {
-        CoreError => [CoreError::Net, CoreError::Proton, CoreError::Prefix, CoreError::BattleNet, CoreError::Preflight],
         SetupError => [SetupError::Net, SetupError::Proton, SetupError::Prefix, SetupError::Runtime, SetupError::BattleNet],
         ProtonError => [ProtonError::Net],
         BattleNetError => [BattleNetError::Prefix, BattleNetError::Net],
@@ -255,7 +252,6 @@ fn transparent<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a (dyn Error + 
             InstallError::Download, InstallError::Writer, InstallError::Storage,
         ],
         DownloadError => [DownloadError::Write, DownloadError::Cdn],
-        IndexError => [IndexError::Cdn],
         VersionError => [VersionError::Net],
         WriteError => [WriteError::Idx],
         StorageError => [StorageError::Idx],
@@ -339,8 +335,8 @@ mod tests {
     use super::*;
     use crate::tact;
 
-    fn io_error(kind: ErrorKind) -> crate::error::CoreError {
-        crate::error::CoreError::Io { path: "/games".into(), source: std::io::Error::from(kind) }
+    fn io_error(kind: ErrorKind) -> std::io::Error {
+        std::io::Error::from(kind)
     }
 
     #[test]

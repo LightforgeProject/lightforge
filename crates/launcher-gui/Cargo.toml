@@ -31,7 +31,7 @@ sentry.workspace = true
 # screenshot it just uploaded now lives.
 serde.workspace = true
 tracing.workspace = true
-tokio = { workspace = true, features = ["rt", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "signal", "sync", "time"] }
 
 # ---------------------------------------------------------------------------
 # Distribution packages.
@@ -56,8 +56,8 @@ license-file = ["../../LICENSE", "0"]
 section = "games"
 priority = "optional"
 extended-description = """\
-Lightforge talks to Blizzard's content servers directly — the same TACT/CASC \
-pipeline the real client uses — so it installs, patches, verifies and \
+Lightforge talks to Blizzard's content servers directly, through the same TACT/CASC \
+pipeline the real client uses, so it installs, patches, verifies and \
 launches every flavour of World of Warcraft on its own, without Battle.net \
 in the way. Battle.net is still managed for you if you want it: one Wine \
 prefix, a verified Proton-GE build and the client, set up in three steps. \

@@ -170,8 +170,8 @@ pub(crate) fn describe(event: &Event) -> String {
         Event::Repaired { dir } => {
             format!("{} would not take a file; added owner write", dir.display())
         }
-        Event::Encoding { entries } => format!("encoding — {entries} entries"),
-        Event::Manifests { download, .. } => format!("manifests — {download} entries"),
+        Event::Encoding { entries } => format!("encoding: {entries} entries"),
+        Event::Manifests { download, .. } => format!("manifests: {download} entries"),
         // The whole product's size, not the job's, an update would flash
         // "90 GiB" before planning says 10. `Planned` states what is fetched.
         Event::Wanted { files, .. } => format!("checking {files} files against the store"),
@@ -181,7 +181,7 @@ pub(crate) fn describe(event: &Event) -> String {
         },
         Event::Indices(step) => format!("archive indices {}/{}", step.done, step.total),
         Event::IndicesDone { cached, downloaded, .. } => {
-            format!("indices ready — {cached} cached, {downloaded} fetched")
+            format!("indices ready: {cached} cached, {downloaded} fetched")
         }
         Event::Loose { files } => format!("{files} loose files"),
         Event::Located { located, wanted } => format!("located {located}/{wanted}"),
@@ -191,7 +191,7 @@ pub(crate) fn describe(event: &Event) -> String {
         Event::Progress(_) => String::new(),
         Event::InstallFile { path, .. } => format!("extracting {}", path.display()),
         Event::Extracted { files, unchanged, .. } => format!("extracted {files} install files, {unchanged} already in place"),
-        Event::BuildInfo { version, .. } => format!("finished — {version}"),
+        Event::BuildInfo { version, .. } => format!("finished: {version}"),
         Event::Staged { version } => format!("pre-downloaded {version}"),
         Event::ProductDb { .. } => "writing .product.db".to_owned(),
         Event::Registered { .. } => "registered with Battle.net".to_owned(),
@@ -263,7 +263,7 @@ pub async fn discard_download(
         .await
         .map_err(|e| chain(&e))?;
     if let Some(process) = busy.first() {
-        return Err(format!("close {} first — the game files are in use", process.name));
+        return Err(format!("close {} first: the game files are in use", process.name));
     }
 
     let install = layout.wow_install(&code);

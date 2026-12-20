@@ -55,7 +55,7 @@ fn reporter(tx: tokio::sync::watch::Sender<Progress>) -> impl FnMut(Event) {
                 progress.step = Some(step);
                 progress.done = 0;
                 progress.total = None;
-                progress.log.push(format!("{} — {}", step.label(), step.detail()));
+                progress.log.push(format!("{}: {}", step.label(), step.detail()));
             }
             Event::Progress { done, total } => {
                 progress.done = done;
@@ -66,8 +66,8 @@ fn reporter(tx: tokio::sync::watch::Sender<Progress>) -> impl FnMut(Event) {
                 progress.done = 0;
                 progress.total = None;
                 progress.log.push(match skipped {
-                    true => format!("{} — already done ({note})", step.label()),
-                    false => format!("{} — {note}", step.label()),
+                    true => format!("{}: already done ({note})", step.label()),
+                    false => format!("{}: {note}", step.label()),
                 });
             }
         }

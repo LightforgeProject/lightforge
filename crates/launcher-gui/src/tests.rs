@@ -60,20 +60,28 @@ fn a_curseforge_file_name_shows_as_its_version() {
 
 #[test]
 fn the_handoff_button_only_promises_what_is_known() {
-    let act = |family: bool, installed: bool| match (family, installed) {
-        (false, _) => HandoffAct::OpenClient,
-        (true, true) => HandoffAct::Play,
-        (true, false) => HandoffAct::Install,
-    };
+    let (mut app, _scratch) = test_app();
+    let hearthstone = ProductCode::Custom("hs_beta".into());
+    app.selected = Choice { code: hearthstone.clone(), label: "Hearthstone".to_owned() };
+    assert_eq!(app.handoff_act(), HandoffAct::Install);
 
-    assert_eq!(act(true, true), HandoffAct::Play);
-    assert_eq!(act(true, false), HandoffAct::Install);
+    app.installed_versions.insert("hs_beta".to_owned(), "33.2.0".to_owned());
+    assert_eq!(app.handoff_act(), HandoffAct::Play);
+
+    app.latest_build = Some((hearthstone, "33.4.0".to_owned()));
+    assert_eq!(app.handoff_act(), HandoffAct::Update, "Agent records an older build than the CDN's");
+
     // No family means no tile can be named, installed or not: the client
     // resolves an unknown one to Warcraft III, so neither Play nor
     // Install would be true.
-    assert_eq!(act(false, true), HandoffAct::OpenClient);
-    assert_eq!(act(false, false), HandoffAct::OpenClient);
+    app.selected = Choice { code: ProductCode::Custom("zz_unknown".into()), label: "Unknown".to_owned() };
+    assert_eq!(app.handoff_act(), HandoffAct::OpenClient);
+    app.installed_versions.insert("zz_unknown".to_owned(), "1.0".to_owned());
+    assert_eq!(app.handoff_act(), HandoffAct::OpenClient);
+}
 
+#[test]
+fn a_handoff_act_draws_and_does_what_it_says() {
     // Label, colour and message agree, which is the reason for the type.
     assert_eq!(HandoffAct::Play.label(), "Play via Battle.net");
     assert_eq!(HandoffAct::Install.label(), "Install via Battle.net");
@@ -122,7 +130,7 @@ fn the_hints_need_all_three_modifiers() {
     assert!(!chord("g", all), "another letter is not the chord");
 }
 
-/// A band wide enough for four 54pt tiles and their gaps.
+/// A band wide enough for `tiles` tiles 54pt wide and their gaps.
 fn room_for(tiles: usize) -> f32 {
     54.0 * tiles as f32 + theme::SM * tiles.saturating_sub(1) as f32
 }
@@ -164,13 +172,22 @@ fn a_band_with_almost_no_room_still_shows_the_selected_game() {
 }
 
 #[test]
-fn a_wide_name_tile_costs_more_of_the_band_than_an_icon() {
-    // Not a layout assertion, just that the estimate scales with the
-    // name, since that is what keeps a long label from being cut off.
+fn a_tile_too_wide_for_the_room_left_hides_it_and_those_after_it() {
     let widths = [54.0, 200.0, 54.0];
     let (shown, hidden) = divide_strip(&widths, 0, room_for(4));
     assert_eq!(shown, vec![0], "the wide tile does not fit beside the first");
     assert_eq!(hidden, vec![1, 2]);
+}
+
+#[test]
+fn a_tile_without_art_is_as_wide_as_its_name() {
+    let (mut app, _scratch) = test_app();
+    let line = ProductLine::ClassicEra;
+    let named = app.tile_width(&line);
+    app.icons.insert(ProductCode::ClassicEra, tasks::Mark { path: "era.png".into(), handle: gear_icon() });
+    let icon = app.tile_width(&line);
+    assert_eq!(icon, theme::tile() + theme::SM * 2.0);
+    assert!(named > icon, "\"{}\" needs more than an icon's width", app.name_of(&line));
 }
 
 fn planned(remaining: u64, stored: u64) -> TransferState {
@@ -639,7 +656,7 @@ fn removing_a_game_takes_its_ptr_and_beta_with_it() {
     );
     // Only the save complains, and only because this harness has no
     // config directory, the removal itself was not refused.
-    assert_ne!(app.error.as_ref().map(|e| e.message.as_str()), Some("that is the only game left — add another first"));
+    assert_ne!(app.error.as_ref().map(|e| e.message.as_str()), Some("that is the only game left: add another first"));
 }
 
 /// The header cannot be emptied, and a line is now the unit, so the last
@@ -666,7 +683,7 @@ fn the_last_line_cannot_be_removed_even_with_its_branches_tracked() {
     let _ = app.update(Message::RemoveProduct(ProductCode::ClassicEra));
 
     assert_eq!(app.choices.len(), 2, "the only line was removed");
-    assert_eq!(app.error.as_ref().map(|e| e.message.as_str()), Some("that is the only game left — add another first"));
+    assert_eq!(app.error.as_ref().map(|e| e.message.as_str()), Some("that is the only game left: add another first"));
 }
 
 /// A game opened from Add a game is shown, not tracked, and survives the
@@ -1223,21 +1240,21 @@ fn byte_readouts_survive_an_unknown_total() {
     assert!(bytes_of(0, 1024 * 1024 * 1024).ends_with("of 1.00 GiB"));
 }
 
-fn update_notice_app() -> Lightforge {
-    let (mut app, _scratch) = test_app();
+fn update_notice_app() -> (Lightforge, tempfile::TempDir) {
+    let (mut app, scratch) = test_app();
     app.dirs = None;
     app.update_notice = Some(lightforge_core::update::Available {
         current: "1.0.0-beta.6".to_owned(),
         latest: "1.0.0-beta.7".to_owned(),
         url: lightforge_core::update::RELEASES_PAGE.to_owned(),
     });
-    app
+    (app, scratch)
 }
 
 #[test]
-fn the_update_card_draws_for_every_route_and_stage() {
+fn the_update_card_builds_for_every_route_and_stage_without_panicking() {
     use lightforge_core::upgrade::Origin;
-    let mut app = update_notice_app();
+    let (mut app, _scratch) = update_notice_app();
     let available = app.update_notice.clone().unwrap();
     let origins = [
         Origin::Installer { bin_dir: "/home/u/.local/bin".into() },
@@ -1357,7 +1374,7 @@ fn the_check_button_says_what_it_found() {
 
 #[test]
 fn the_update_notice_stays_while_files_are_being_replaced() {
-    let mut app = update_notice_app();
+    let (mut app, _scratch) = update_notice_app();
     app.upgrade = Some(Upgrade { stage: UpgradeStage::Fetching, rx: None, sample: (0, None) });
     let _ = app.update(Message::DismissUpdate);
     assert!(app.update_notice.is_some(), "closed halfway through an update");
@@ -1374,7 +1391,7 @@ fn a_package_manager_replacing_the_binary_ends_the_wait() {
     let exe = dir.join("lightforge-gui");
     std::fs::write(&exe, "old").unwrap();
 
-    let mut app = update_notice_app();
+    let (mut app, _scratch) = update_notice_app();
     app.exe = Some(exe.clone());
     let stamp = tasks::upgrade::stamp(&exe);
     app.upgrade = Some(Upgrade {
@@ -2781,4 +2798,26 @@ fn a_search_reply_for_another_game_is_not_shown() {
     let _ = app.update(Message::SearchDone(other, search_reply("")));
 
     assert!(app.search.problems.is_empty());
+}
+
+#[test]
+fn an_older_refresh_landing_last_is_dropped() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    let answer = |version: &str| {
+        Box::new(tasks::Refreshed {
+            local: lightforge_core::state::Local { version: Some(version.to_owned()), ..Default::default() },
+            remote: None,
+            bgdl: None,
+            offline: None,
+        })
+    };
+    let _ = app.reload(code.clone());
+    let older = app.refreshes;
+    let _ = app.reload(code.clone());
+    let newer = app.refreshes;
+
+    let _ = app.update(Message::Refreshed(code.clone(), newer, answer("1.15.9.70000")));
+    let _ = app.update(Message::Refreshed(code, older, answer("1.15.8.60000")));
+    assert_eq!(app.local.version.as_deref(), Some("1.15.9.70000"));
 }

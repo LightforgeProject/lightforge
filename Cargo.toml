@@ -25,7 +25,7 @@ lightforge-core = { path = "crates/core" }
 
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-directories = "5"
+directories = "6"
 flate2 = "1"
 # Proton-CachyOS ships .tar.xz. Builds the reference liblzma from vendored
 # source, so no system library is needed at run time.
@@ -46,20 +46,20 @@ gilrs = "0.11"
 # `image-without-codecs` rather than `image`: the latter turns on every codec
 # of iced's own image 0.25, an AVIF encoder and OpenEXR among them, and was
 # 1.9 MB of the stripped release. iced never decodes for us, so it needs none
-# of them; it keeps 0.25 itself, codec-free, for its own types.
+# of them.
 iced = { version = "0.14", features = ["tokio", "image-without-codecs", "advanced", "canvas", "sysinfo"] }
-# The GUI's one decoder: every picture goes through `art.rs` into an RGBA
-# handle. Not the 0.25 iced carries, because only 0.24's JPEG decoder can
-# decode at a DCT scale. JPEG and PNG are all the asset manifest and
-# Battle.net's marks serve; `ico` (which brings `bmp`) and `webp`
-# are for the report's screenshot picker, which offers them. None of the
-# four pulls in a crate of its own.
+# The GUI's decoder, the same 0.25 iced carries: every picture goes through
+# `art.rs` into an RGBA handle. JPEG and PNG are all the asset manifest and
+# Battle.net's marks serve; `ico` (which brings `bmp`) and `webp` are for the
+# report's screenshot picker, which offers them.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "ico", "webp"] }
+# Large JPEGs: image's decoder cannot scale, this one decodes at a DCT scale.
 jpeg-decoder = { version = "0.3", default-features = false }
 libc = "0.2"
 md5 = "0.8"
 open = "5"
-# The file picker: the XDG desktop portal, spoken directly. `async-std` rather
+# The XDG desktop portal's file picker, spoken directly; its zbus also asks
+# logind for the sleep lock during a download (`tasks/desktop.rs`). `async-std` rather
 # than the default `tokio` feature only to leave zbus exactly as iced already
 # builds it, so this adds no second D-Bus stack.
 ashpd = { version = "0.12", default-features = false, features = ["async-std"] }
@@ -91,8 +91,8 @@ tokio = { version = "1", default-features = false }
 # regex engine for a filter that `Targets` and one environment variable cover.
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry", "tracing-log"] }
-# Closing the window Battle.net raises during a hand-off (`battlenet::window`).
-# Already in the lock through winit. No features: the pure-Rust connection,
+# Closing the window Battle.net raises during a hand-off (`battlenet::window`),
+# and asking X11 for a compositor before the splash (`fit.rs`). Already in the lock through winit. No features: the pure-Rust connection,
 # so nothing links libxcb.
 x11rb = { version = "0.13", default-features = false }
 # Release ordering for the update check. Already in the lock as a build
@@ -103,7 +103,7 @@ semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-toml = "0.9"
+toml = "1"
 # Addon packages are plain deflate zips; nothing else is needed, and the
 # default feature set drags in bzip2/zstd/aes for formats WoW never uses.
 zip = { version = "2", default-features = false, features = ["deflate"] }

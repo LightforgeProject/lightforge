@@ -1,8 +1,9 @@
 # Packaging
 
 Everything a release needs that is not the binaries themselves: the desktop
-entry, the icons, the AppStream metadata, and the three packages built from
-them.
+entry, the icons, the AppStream metadata, and the packages built from them: a
+tarball, an AppImage, a `.deb` and an `.rpm` from `make packages`, plus the
+COPR spec, the two PKGBUILDs and the Nix package, which build elsewhere.
 
 ```text
 packaging/
@@ -14,6 +15,7 @@ packaging/
 │   ├── lightforge-installer.desktop      the double-click installer
 │   └── install.sh                        what it runs, fetched from main
 ├── rpm/lightforge.spec                   the Fedora COPR package, from source
+├── nix/package.nix                       the Nix package, built by `flake.nix`
 └── aur/
     ├── lightforge/PKGBUILD               builds from the tagged source
     └── lightforge-bin/PKGBUILD           installs the released binaries

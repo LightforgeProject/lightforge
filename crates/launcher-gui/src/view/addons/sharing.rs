@@ -60,7 +60,7 @@ impl Lightforge {
                         text("Export").size(theme::HEADING),
                         muted(
                             match managed {
-                                0 => "Nothing to export yet — only addons Lightforge \
+                                0 => "Nothing to export yet: only addons Lightforge \
                                       installed can be named in a token."
                                     .to_owned(),
                                 1 => "A token naming the 1 addon Lightforge manages here, \

@@ -91,3 +91,31 @@ path = "fuzz_targets/steam_shortcuts.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "buildinfo"
+path = "fuzz_targets/buildinfo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bpsv"
+path = "fuzz_targets/bpsv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tact_config"
+path = "fuzz_targets/tact_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "entry_header"
+path = "fuzz_targets/entry_header.rs"
+test = false
+doc = false
+bench = false

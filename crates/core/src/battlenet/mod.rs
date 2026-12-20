@@ -29,7 +29,8 @@ pub use installer::{fetch_installer, InstallOutcome, Installer, INSTALLER_FILE, 
 pub use launch::{game_uid, game_uri, launch, launch_wrapped, resolve_game_uid, Launch};
 pub use overrides::{record_overrides, restore_overrides};
 pub use readiness::{signs_in_by_itself, wait_until_ready, LaunchStage, LaunchWatch, Readiness, SessionLog, UpdateState};
-pub use registry::{apply_registry, registry_tweaks, RegValue};
+pub(crate) use registry::{apply_registry, registry_tweaks};
+pub use registry::RegValue;
 pub use tweaks::{
     account_tweaks, apply_tweaks, auto_update_tweak, closes_to_tray, configure, configure_accounts, default_tweaks, download_limit,
     known_product_codes, product_tweaks, set_download_limit, window_state_tweaks, Tweak,
@@ -101,13 +102,13 @@ pub fn provision(
 
 #[derive(Debug, thiserror::Error)]
 pub enum BattleNetError {
-    #[error("no Battle.net installer at {0} — fetch it first")]
+    #[error("no Battle.net installer at {0}: fetch it first")]
     InstallerMissing(PathBuf),
 
-    #[error("the prefix at {0} has not been created yet — run prefix setup first")]
+    #[error("the prefix at {0} has not been created yet: run prefix setup first")]
     PrefixNotReady(PathBuf),
 
-    #[error("no Battle.net install at {0} — run setup first")]
+    #[error("no Battle.net install at {0}: run setup first")]
     NotInstalled(PathBuf),
 
     #[error("Battle.net did not finish installing into {dir} within {}s", after.as_secs())]

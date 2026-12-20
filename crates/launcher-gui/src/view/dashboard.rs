@@ -300,7 +300,7 @@ impl Lightforge {
             (Some(e), _) => problem(e),
             // The missing drive outranks the version line.
             (None, ActionState::Offline { drive }) => text(format!(
-                "{drive} is not mounted — the game is still on it, untouched"
+                "{drive} is not mounted: the game is still on it, untouched"
             ))
             .size(theme::LABEL)
             .color(theme::ERROR)
@@ -463,7 +463,7 @@ impl Lightforge {
         let stoppable = session.is_some_and(|s| !s.stopping);
         let color = if session.is_some() { theme::ERROR } else { color };
         let primary = button(
-            container(text(label).size(theme::HEADING).color(iced::Color::WHITE))
+            container(text(label).size(theme::HEADING).color(theme::on(color)))
                 .center_x(Length::Fill),
         )
         .style(theme::filled_left(color))

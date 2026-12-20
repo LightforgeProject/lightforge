@@ -3,9 +3,8 @@
 use crate::*;
 
 impl Lightforge {
-    /// The state the first frame draws: the config, the layout it resolves
-    /// to, and everything built from those. Nothing is started here.
-    /// The app's state from `dirs`: the user's own, or a test's scratch.
+    /// The state the first frame draws, from `dirs`: the user's own, or a
+    /// test's scratch. Nothing is started here.
     pub(crate) fn load_state(dirs: Option<AppDirs>) -> Self {
         // Missing: a first run. Unloadable: stop, not save defaults over it.
         let loaded = dirs.as_ref().map(|d| Config::load_or_default(&d.config_file()));
@@ -21,7 +20,9 @@ impl Lightforge {
             _ => Config::with_default_products(),
         };
         // Seeded for an older config, not saved (`Config::ensure_libraries`).
-        let _ = config.ensure_libraries();
+        if let Err(e) = config.ensure_libraries() {
+            tracing::warn!("could not seed the storage libraries: {}", chain(&e));
+        }
         let config = config;
         // Honours `blizzard_root`, the same way the CLI does.
         let layout = config.layout().unwrap_or_else(|e| {
@@ -218,6 +219,7 @@ impl Lightforge {
             env_unused: Vec::new(),
             bnet_env_unused: Vec::new(),
             typed_edits: 0,
+            refreshes: 0,
             config_unsaved: false,
             bnet_limit_unsaved: false,
             addons: addonwork::Listing::default(),

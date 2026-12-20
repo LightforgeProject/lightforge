@@ -311,6 +311,8 @@ struct Lightforge {
     update_pending: Option<ProductCode>,
     /// The version service's build for the selected Battle.net game.
     latest_build: Option<(ProductCode, String)>,
+    /// Counts [`Lightforge::reload`]s, so a reply from an older one is dropped.
+    refreshes: u64,
     /// The update being followed.
     client_update: Option<ClientUpdate>,
     /// Battle.net is being closed.
@@ -515,8 +517,6 @@ struct Lightforge {
     config_unsaved: bool,
     /// A typed Battle.net download limit not yet in Battle.net's config.
     bnet_limit_unsaved: bool,
-    /// Editable copies of the selected product's numeric tweaks, and the two
-    /// fields of the environment escape hatch.
 
     addons: addonwork::Listing,
     token_input: String,

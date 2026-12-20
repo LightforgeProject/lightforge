@@ -109,7 +109,7 @@ impl Lightforge {
                 match result {
                     Ok(freed) => {
                         if code == self.selected.code {
-                            self.status = format!("moved to {} — freed {} on {}", moving.to.label, size_of(freed), moving.from.label);
+                            self.status = format!("moved to {}: freed {} on {}", moving.to.label, size_of(freed), moving.from.label);
                         }
                     }
                     // The game is already playable from its new library.

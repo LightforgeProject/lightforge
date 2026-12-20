@@ -141,7 +141,7 @@ fn adopt_one(app: &mut Lightforge, install: &WowInstall) -> Result<Vec<Note>, St
     notes.insert(
         0,
         Note::done(format!(
-            "{} — kept where it is, on {label}",
+            "{}, kept where it is, on {label}",
             install
                 .products
                 .iter()
@@ -213,7 +213,7 @@ pub(super) fn link_hand_offs(app: &mut Lightforge, pending: &[(HandOff, PathBuf)
     app.status = match (linked.is_empty(), missed.is_empty()) {
         (true, true) => return,
         (false, true) => format!("Battle.net now knows about {}", linked.join(", ")),
-        (true, false) => format!("{} — ask Battle.net to locate these", missed.join(", ")),
+        (true, false) => format!("{}: ask Battle.net to locate these", missed.join(", ")),
         (false, false) => format!(
             "Battle.net now knows about {}; ask it to locate {}",
             linked.join(", "),

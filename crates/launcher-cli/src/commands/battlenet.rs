@@ -52,7 +52,7 @@ pub(crate) fn battlenet_setup(ctx: Ctx, proton: Option<String>, locale: String, 
         if let Some(entry) = &container {
             println!("32-bit libraries Battle.net needs are missing, running the installer in {}", entry.display());
         }
-        println!("running setup — this takes a few minutes");
+        println!("running setup: this takes a few minutes");
     }
 
     let report = battlenet::provision(
@@ -238,8 +238,8 @@ fn print_tweaks(tweaks: &[lightforge_core::battlenet::Tweak]) {
 }
 
 /// The build a Battle.net verb should use: `--proton` if given, else the pin
-/// from `config.toml`, else the newest installed. A named product's own pin
-/// first, else Battle.net's.
+/// from `config.toml`, else the tested default (`proton::TESTED`). A named
+/// product's own pin first, else Battle.net's.
 fn battle_net_pin<'a>(explicit: Option<&'a str>, config: &'a Config, code: Option<&ProductCode>) -> Option<&'a str> {
     explicit.or_else(|| match code {
         Some(code) => config.handoff_proton(code),

@@ -19,7 +19,7 @@ impl Lightforge {
 
         for release in releases {
             let heading = match release.version == version {
-                true => format!("{} — this version", release.version),
+                true => format!("{} (this version)", release.version),
                 false => release.version.clone(),
             };
             body = body.push(

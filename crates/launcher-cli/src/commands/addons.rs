@@ -105,7 +105,7 @@ pub(crate) async fn addon_fingerprints(ctx: Ctx, code: ProductCode, path: Option
         );
     }
     match checked {
-        0 => println!("\nnothing to check against — no catalog, or no CurseForge addons"),
+        0 => println!("\nnothing to check against: no catalog, or no CurseForge addons"),
         n => println!("\n{agreed}/{n} folders hash to what the catalog publishes"),
     }
     Ok(())
@@ -494,7 +494,7 @@ pub(crate) fn addon_remove(ctx: Ctx, id: String, provider: String, code: Product
 
     let removed = manage::remove(&options, &provider, &id)?;
     match removed.is_empty() {
-        true => println!("nothing to delete — the folders were already gone"),
+        true => println!("nothing to delete: the folders were already gone"),
         false => println!("removed         {}", removed.join(", ")),
     }
     Ok(())
@@ -514,7 +514,7 @@ pub(crate) fn addon_token(token: String) -> Result<()> {
 
     for (provider, entries) in collection.by_provider() {
         println!(
-            "{} — {} addon(s){}",
+            "{}: {} addon(s){}",
             provider.as_str(),
             entries.len(),
             if provider.is_supported() { "" } else { "  [not resolvable]" }

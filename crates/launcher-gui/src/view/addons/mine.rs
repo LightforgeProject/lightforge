@@ -199,7 +199,10 @@ impl Lightforge {
             words = words.push(
                 row![
                     text(format!("needs {dep}, which is not installed")).size(theme::CAPTION).color(theme::WARN),
-                    secondary("Find", Message::FindAddon(dep.clone())).enabled(true),
+                    // Keyed by row too: two addons needing one library get a
+                    // Find each, and the ring has to reach both.
+                    secondary("Find", Message::FindAddon(dep.clone()))
+                        .keyed(format!("find {dep} for {}", addon.folder), true),
                 ]
                 .spacing(theme::SM)
                 .align_y(Alignment::Center),

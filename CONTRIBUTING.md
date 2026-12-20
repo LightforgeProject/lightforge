@@ -49,7 +49,7 @@ command, also run `make cli-doc` so `docs/CLI.md` matches the binary.
 
 Every parser of bytes from Blizzard's CDN, a CASC store, Battle.net's
 `product.db` or Steam has a target in `fuzz/`. They need a nightly toolchain
-and `cargo-fuzz`, and do not run in CI:
+and `cargo-fuzz`; CI only checks that they compile:
 
 ```bash
 rustup toolchain install nightly --profile minimal

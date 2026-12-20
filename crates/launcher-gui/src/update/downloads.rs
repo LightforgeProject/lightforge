@@ -257,7 +257,7 @@ impl Lightforge {
                         };
                         tracing::warn!("{} stopped without finishing{why}", code.as_str());
                         let told = self.notify_unseen(&code, "stopped downloading", done.reasons.join("; "));
-                        note(self, format!("stopped{why} — run again to retry"));
+                        note(self, format!("stopped{why}: run again to retry"));
                         Task::batch([self.pump(), self.reload_if_showing(&code), told])
                     }
                     Err(e) => {
@@ -334,7 +334,7 @@ impl Lightforge {
                     Ok(freed) => {
                         if code == self.selected.code {
                             self.status =
-                                format!("cancelled {label} — freed {}", size_of(freed));
+                                format!("cancelled {label}: freed {}", size_of(freed));
                         }
                     }
                     // Cancelled, but the clean-up failed: say so.
@@ -372,7 +372,7 @@ impl Lightforge {
                 let delete = delete && !self.queue.iter().any(|d| d.code == code && d.pre_download);
                 self.drop_transfer(&code);
                 self.status = match delete {
-                    true => "cancelled — removing the files…".to_owned(),
+                    true => "cancelled: removing the files…".to_owned(),
                     false => "cancelled".to_owned(),
                 };
                 if !delete {

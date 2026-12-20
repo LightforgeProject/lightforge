@@ -94,7 +94,7 @@ impl UpstreamRelease {
     ///
     /// So x86_64 takes an explicit `-x86_64`, else any non-`-aarch64` tarball;
     /// the first `.tar.gz` is the ARM build.
-    pub fn tarball_for(&self, arch: &str) -> Option<&ReleaseAsset> {
+    pub(crate) fn tarball_for(&self, arch: &str) -> Option<&ReleaseAsset> {
         // CachyOS calls aarch64 `arm64`, and compresses with xz.
         let names: &[&str] = match arch {
             "aarch64" => &["aarch64", "arm64"],

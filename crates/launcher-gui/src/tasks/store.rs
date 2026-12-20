@@ -29,10 +29,10 @@ pub async fn scan_and_repair(
 
         make_way(&config, &layout);
         if let Some(game) = preflight::games_running(&layout).first() {
-            return Err(format!("close {} first — the store is in use", game.name));
+            return Err(format!("close {} first: the store is in use", game.name));
         }
         if preflight::client_running(&layout) {
-            return Err("close Battle.net first — the store is in use".to_owned());
+            return Err("close Battle.net first: the store is in use".to_owned());
         }
         if !preflight::scan(&layout).is_empty() {
             let runner = runner_for(&config, &layout, &code, Runs::Game)?;

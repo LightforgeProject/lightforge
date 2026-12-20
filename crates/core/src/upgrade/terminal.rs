@@ -148,7 +148,7 @@ fn script_text(work: &Path, version: &str, command: &str, done: &str) -> String 
 }
 
 /// `path` as one single-quoted shell word.
-fn quote(path: &Path) -> String {
+pub(super) fn quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
 

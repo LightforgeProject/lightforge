@@ -107,7 +107,7 @@ impl Endpoint {
 impl Endpoint {
     /// The URL an index lives at: the archive's URL plus `.index`, the file
     /// index included.
-    pub fn index_url(&self, hash: &str) -> Result<String, CdnError> {
+    fn index_url(&self, hash: &str) -> Result<String, CdnError> {
         Ok(format!("{}.index", self.url(Kind::Data, hash)?))
     }
 }

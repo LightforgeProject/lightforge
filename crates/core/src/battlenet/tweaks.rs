@@ -151,7 +151,7 @@ pub fn product_tweaks(codes: &[ProductCode]) -> Vec<Tweak> {
 /// Whether the client shows its corner notifications. Per account: the same
 /// key in `Battle.net.config` is ignored. It logs `Toasts are disabled in
 /// ClientSettings and will not be displayed` (measured 2026-11-04).
-pub fn toasts_tweak(on: bool) -> Tweak {
+fn toasts_tweak(on: bool) -> Tweak {
     Tweak::new(
         "User.Client.ToastsEnabled",
         json!(match on {
@@ -198,7 +198,7 @@ pub fn account_tweaks(background: bool, tray: bool) -> Vec<Tweak> {
             (false, _) => Tweak::new(
                 "User.Client.HideOnClose",
                 json!("false"),
-                "closing the window quits — no tray icon, no lingering background client",
+                "closing the window quits: no tray icon, no lingering background client",
             ),
         },
         Tweak::new(
@@ -316,8 +316,10 @@ pub fn configure_accounts(
 
     let mut changed = Vec::new();
     for path in account_configs(entries) {
-        merge_file(&path, tweaks, false)?;
-        changed.push(path);
+        // False when the file went between the listing and the read.
+        if merge_file(&path, tweaks, false)? {
+            changed.push(path);
+        }
     }
     changed.sort();
     Ok(changed)
@@ -356,19 +358,33 @@ pub(super) fn account_configs(entries: std::fs::ReadDir) -> Vec<PathBuf> {
         .collect()
 }
 
+/// How long [`read_json`] waits before reading a file that would not parse
+/// a second time.
+const REREAD_AFTER: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// One of these JSON files, `None` when there is none. One that will not
 /// parse (an empty file from a client cut off mid-write) is moved aside as
 /// `<name>.broken` and counts as absent: the client writes a fresh one, and a
 /// bad file must not stop every launch, PLAY included, at pre-flight.
 pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, BattleNetError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(io(path)(e)),
+    let read = || match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io(path)(e)),
     };
-    let error = match serde_json::from_str(&text) {
+    let Some(text) = read()? else { return Ok(None) };
+    if let Ok(parsed) = serde_json::from_str(&text) {
+        return Ok(Some(parsed));
+    }
+    // A running client rewrites these in place: what failed may be a write
+    // caught halfway. Only the same bytes failing twice are broken.
+    std::thread::sleep(REREAD_AFTER);
+    let Some(again) = read()? else { return Ok(None) };
+    // Still changing: the client's to finish, and not to be seeded over.
+    let error = match serde_json::from_str(&again) {
         Ok(parsed) => return Ok(Some(parsed)),
-        Err(e) => e,
+        Err(e) if again == text => e,
+        Err(e) => return Err(BattleNetError::MalformedConfig { path: path.to_path_buf(), source: e }),
     };
     let mut aside = path.as_os_str().to_owned();
     aside.push(".broken");

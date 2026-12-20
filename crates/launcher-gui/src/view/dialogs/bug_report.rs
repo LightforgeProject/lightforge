@@ -153,10 +153,10 @@ impl Lightforge {
         };
 
         if let Some((note, color)) = match dialog.stage {
-            ReportStage::Sent => Some(("Sent — thank you.".to_owned(), theme::OK)),
+            ReportStage::Sent => Some(("Sent. Thank you.".to_owned(), theme::OK)),
             ReportStage::Failed => Some((
                 "It could not be sent. Try again, or copy it and send it on Discord \
-                 instead — closing this loses it."
+                 instead: closing this loses it."
                     .to_owned(),
                 theme::ERROR,
             )),

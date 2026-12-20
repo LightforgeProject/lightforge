@@ -145,14 +145,15 @@ pub struct TagRow {
     pub missing: Tally,
 }
 
-/// Which tag categories the selection actually constrains. A category the
-/// expression never names shows nowhere in the plan's numbers, so it is
+/// What each tag contributes to the selection, and which categories gate it:
+/// a gated category's files show nowhere in the plan's numbers, so it is
 /// listed here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TagReport {
     pub rows: Vec<TagRow>,
-    /// Categories present in the manifest that the expression never names.
-    pub unconstrained_kinds: Vec<u16>,
+    /// Categories the expression never names: their tagged files are left
+    /// out unless opted in.
+    pub gated_kinds: Vec<u16>,
 }
 
 /// Attribute the selection, and the shortfall, to the tags that produced them.
@@ -202,16 +203,16 @@ pub fn by_tag(
         }
     }
 
-    let mut unconstrained_kinds: Vec<u16> = defined
+    let mut gated_kinds: Vec<u16> = defined
         .iter()
         .filter(|tag| gated.contains(&tag.name.as_str()))
         .map(|tag| tag.kind)
         .collect();
-    unconstrained_kinds.sort_unstable();
-    unconstrained_kinds.dedup();
+    gated_kinds.sort_unstable();
+    gated_kinds.dedup();
 
     rows.sort_by_key(|row| std::cmp::Reverse(row.missing.bytes));
-    TagReport { rows, unconstrained_kinds }
+    TagReport { rows, gated_kinds }
 }
 
 /// Which store bucket a key would live in.

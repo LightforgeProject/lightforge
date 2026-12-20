@@ -129,6 +129,9 @@ one you moved by hand:
 lightforge product-db
 ```
 
+It is a maintenance command, so `lightforge --help` does not list it;
+`lightforge product-db --help` explains its options.
+
 ### Lightforge says the store needs a repair
 
 There are two checks:

@@ -35,7 +35,7 @@ pub const MAX_ARCHIVE_ID: u16 = (1 << 10) - 1;
 /// Generation a bucket's first index is written at when the store has none.
 /// **Never zero**: real installs sit around 0x32-0x38, and the client never
 /// produces generation 0.
-pub const FIRST_GENERATION: u32 = 0x32;
+const FIRST_GENERATION: u32 = 0x32;
 
 /// Exclusive hold on a CASC store against other Lightforge processes (the
 /// CLI, a second GUI), released on drop. Two writers pick the same next
@@ -152,6 +152,7 @@ impl StoreWriter {
     }
 
     /// Cap archives lower than the format allows, for roll-over tests.
+    #[cfg(test)]
     pub fn with_max_archive_size(mut self, bytes: u64) -> Self {
         self.max_archive = bytes.min(MAX_ARCHIVE_SIZE);
         self

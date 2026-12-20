@@ -9,7 +9,9 @@ impl Lightforge {
     }
 
     /// Re-read the disk, the version service, and the theme for one product.
-    pub(crate) fn reload(&self, code: ProductCode) -> Task<Message> {
+    pub(crate) fn reload(&mut self, code: ProductCode) -> Task<Message> {
+        self.refreshes += 1;
+        let generation = self.refreshes;
         Task::batch([
             Task::perform(
                 tasks::refresh(
@@ -21,7 +23,7 @@ impl Lightforge {
                 ),
                 {
                     let code = code.clone();
-                    move |r| Message::Refreshed(code.clone(), Box::new(r))
+                    move |r| Message::Refreshed(code.clone(), generation, Box::new(r))
                 },
             ),
             // Fires first and usually lands first: it reads the cache and
@@ -86,7 +88,7 @@ impl Lightforge {
         };
         let caption = match p.damaged {
             0 => what,
-            n => format!("{what} — {n} damaged so far"),
+            n => format!("{what}: {n} damaged so far"),
         };
         left.push(progress_bar(0.0..=1.0, done).girth(6)).push(muted(caption, theme::CAPTION))
     }

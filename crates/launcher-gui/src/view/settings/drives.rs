@@ -26,7 +26,7 @@ impl Lightforge {
                 drives = drives.extend(self.hint("The default drive is where a game goes unless you pick another one, and \
                      the folder Battle.net proposes for its own titles. It is only that: \
                      Battle.net itself and the Wine prefix stay where they are until you \
-                     move them. Removing a drive takes it off this list and deletes nothing — \
+                     move them. Removing a drive takes it off this list and deletes nothing; \
                      add it again and Lightforge finds the games on it.").map(Element::from));
             }
         }
@@ -335,7 +335,7 @@ fn drive_space<'a>(
         // Already drawn on the card above: one bar per disk.
         Some(_) if same_disk_as.is_some() => vec![muted(
             format!(
-                "Same disk as {} — {} is Lightforge's here",
+                "Same disk as {}; {} is Lightforge's here",
                 same_disk_as.unwrap_or_default(),
                 size_of(library.total()),
             ),
@@ -352,7 +352,7 @@ fn drive_space<'a>(
                 progress_bar(0.0..=1.0, fraction).girth(6).into(),
                 muted(
                     format!(
-                        "{} free of {} — {} is Lightforge's",
+                        "{} free of {}, {} is Lightforge's",
                         size_of(disk.free),
                         size_of(disk.total),
                         size_of(library.total()),

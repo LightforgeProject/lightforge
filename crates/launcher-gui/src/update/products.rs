@@ -38,8 +38,10 @@ impl Lightforge {
                 self.select(choice)
             }
 
-            Message::Refreshed(code, refreshed) => {
-                if code != self.selected.code {
+            Message::Refreshed(code, generation, refreshed) => {
+                // Two refreshes can land out of order: only the last says
+                // what is on disk now.
+                if code != self.selected.code || generation != self.refreshes {
                     return Ok(Task::none());
                 }
                 // A drive can go away between two refreshes, and this is the
@@ -51,7 +53,7 @@ impl Lightforge {
                 self.status = match &refreshed.offline {
                     // Rule 2 of the resolver: offline never blocks a launch, so
                     // it is a note, not an error.
-                    Some(_) => "version service unreachable — offline".to_owned(),
+                    Some(_) => "version service unreachable: offline".to_owned(),
                     None => refreshed
                         .remote
                         .as_ref()
@@ -67,7 +69,7 @@ impl Lightforge {
                     code.as_str(),
                     match &themed.branding {
                         Some(_) => "hit",
-                        None => "MISS — nothing usable on disk",
+                        None => "MISS: nothing usable on disk",
                     },
                     themed.icons.len(),
                 ));
@@ -317,6 +319,10 @@ impl Lightforge {
             }
 
             Message::RemoveProduct(code) => {
+                if !self.leaves_a_game(&code) {
+                    self.error = Some("that is the only game left: add another first".into());
+                    return Ok(Task::none());
+                }
                 // A tile is a line: Remove takes its branches too.
                 let line = self.catalog.line_of(&code);
                 let going: Vec<ProductCode> = self
@@ -325,14 +331,6 @@ impl Lightforge {
                     .filter(|c| self.catalog.line_of(&c.code) == line)
                     .map(|c| c.code.clone())
                     .collect();
-
-                // The header cannot be empty: with nothing tracked there is no
-                // product to show and no way back to this panel.
-                if going.len() >= self.choices.len() {
-                    self.error =
-                        Some("that is the only game left — add another first".into());
-                    return Ok(Task::none());
-                }
 
                 for code in &going {
                     // An untracked product's transfer stops.

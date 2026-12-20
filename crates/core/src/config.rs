@@ -260,7 +260,7 @@ impl Config {
         }
     }
 
-    pub fn from_toml(s: &str) -> Result<Self, ConfigError> {
+    fn from_toml(s: &str) -> Result<Self, ConfigError> {
         let mut config: Self = toml::from_str(s).map_err(ConfigError::Deserialize)?;
         // Skipped: one bad hand-typed code must not cost every setting.
         config.products.retain(|p| {
@@ -317,16 +317,6 @@ impl Config {
             }
         }
         self.locale = locale.to_owned();
-    }
-
-    /// Add a product, rejecting a duplicate code.
-    #[cfg(test)]
-    pub fn add_product(&mut self, product: Product) -> Result<(), crate::product::ProductError> {
-        if self.product(&product.code).is_some() {
-            return Err(crate::product::ProductError::Duplicate(product.code));
-        }
-        self.products.push(product);
-        Ok(())
     }
 
     /// Record that the prefix is now at `compat_data`.
@@ -787,15 +777,6 @@ mod tests {
     }
 
     #[test]
-    fn overrides_do_not_leak_between_products() {
-        let mut config = Config::with_default_products();
-        config.product_mut(&ProductCode::Ptr).unwrap().profile.realmlist_override =
-            Some("set realmlist test.example".into());
-
-        assert!(config.product(&ProductCode::Retail).unwrap().profile.realmlist_override.is_none());
-    }
-
-    #[test]
     fn a_configured_root_wins_over_the_default() {
         let mut config = Config::default();
         assert!(config.blizzard_root.is_none());
@@ -1020,17 +1001,10 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_product_codes_are_rejected() {
-        let mut config = Config::with_default_products();
-        let dup = Product::new(ProductCode::Retail, "Another Retail");
-        assert!(matches!(config.add_product(dup), Err(crate::product::ProductError::Duplicate(_))));
-    }
-
-    #[test]
     fn custom_products_survive_a_round_trip() {
         let mut config = Config::default();
         let code = ProductCode::Custom("custom_wow".into());
-        config.add_product(Product::new(code.clone(), "Custom")).unwrap();
+        config.products.push(Product::new(code.clone(), "Custom"));
 
         let parsed = Config::from_toml(&config.to_toml().unwrap()).unwrap();
         assert_eq!(parsed.product(&code).unwrap().display_name, "Custom");

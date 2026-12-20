@@ -40,7 +40,8 @@ const CHECKSUM_SIZE: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Located {
     pub ekey: EKey,
-    /// Bytes to request. Covers the CASC entry header and the BLTE payload.
+    /// Bytes to request: the BLTE payload alone, as the CDN serves it. The
+    /// CASC entry header is only added when the file is stored.
     pub size: u32,
     /// Offset from the start of the archive.
     pub offset: u32,
@@ -265,7 +266,6 @@ fn walk(bytes: &[u8], mut row: impl FnMut(EKey, u64, u64) -> Result<(), ArchiveE
 /// The trailing 28 bytes, which describe every field width in the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Footer {
-    version: u8,
     block_size: usize,
     offset_bytes: usize,
     size_bytes: usize,
@@ -288,7 +288,6 @@ impl Footer {
         }
 
         let footer = Self {
-            version,
             block_size: usize::from(f[11]) * 1024,
             offset_bytes: usize::from(f[12]),
             size_bytes: usize::from(f[13]),
@@ -532,15 +531,23 @@ mod tests {
     }
 
     #[test]
-    fn a_real_footer_geometry_accounts_for_every_byte() {
-        // The numbers from a live index of archive 0017a402…: 7060 entries,
-        // 4 KB blocks, 24-byte entries. 42 blocks x 4096 + 42 x 24 + 28 is
+    fn an_index_the_size_of_a_real_one_parses_every_entry() {
+        // A live index of archive 0017a402…: 7060 entries in 4 KB blocks,
         // exactly the 173,068 bytes the CDN served.
-        let per_block = 4096 / 24;
-        let blocks = 7060usize.div_ceil(per_block);
-        assert_eq!(per_block, 170);
-        assert_eq!(blocks, 42);
-        assert_eq!(blocks * 4096 + blocks * (16 + 8) + FOOTER_SIZE, 173_068);
+        let entries: Vec<(EKey, u32, u32)> = (0..7060u32)
+            .map(|i| {
+                let mut ekey = [0u8; 16];
+                ekey[0] = 1;
+                ekey[12..].copy_from_slice(&i.to_be_bytes());
+                (ekey, 100, i * 100)
+            })
+            .collect();
+        let bytes = index(&entries, 4096);
+        assert_eq!(bytes.len(), 173_068);
+
+        let parsed = ArchiveIndex::parse(&bytes, "0017a402").unwrap();
+        assert_eq!(parsed.len(), 7060);
+        assert_eq!(parsed.lookup(&entries[7059].0).unwrap().offset, 705_900);
     }
 
     #[test]

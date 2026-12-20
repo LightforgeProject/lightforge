@@ -244,7 +244,7 @@ impl Lightforge {
         }
         if storage::holds_wow(&self.layout, &library) {
             return Err(format!(
-                "{} holds a World of Warcraft install — uninstall it first",
+                "{} holds a World of Warcraft install: uninstall it first",
                 library.label
             ));
         }

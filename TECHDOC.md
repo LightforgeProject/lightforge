@@ -67,8 +67,8 @@ A Cargo workspace with three crates, depending in one direction:
 
 | Crate | Lines | What it is |
 | --- | --- | --- |
-| `lightforge-core` | ~40,000 | All the domain logic. Knows nothing about any UI. |
-| `lightforge-gui` | ~27,000 | The iced application. |
+| `lightforge-core` | ~47,000 | All the domain logic. Knows nothing about any UI. |
+| `lightforge-gui` | ~32,000 | The iced application. |
 | `lightforge-cli` | ~4,000 | A thin `clap` front end over the same core. |
 
 Both front ends use `core`. `core` depends on neither, and never on iced or
@@ -83,9 +83,9 @@ async parts on tokio from `tasks/`, and blocking work on `spawn_blocking`, so
 the render thread never waits on either.
 
 **Errors**: each module has a `thiserror` enum for what can go wrong in it
-(`tact::download::DownloadError`, `library::LibraryError`, …), and
-`error::CoreError` collects them at the crate boundary. The CLI and GUI wrap
-those in `anyhow`. Error text ends up in a status line the user reads, so it's
+(`tact::download::DownloadError`, `library::LibraryError`, …), and the
+front ends take them as they are: the CLI wraps them in `anyhow`, the GUI
+turns them into the line it shows with `error::chain`. Error text ends up in a status line the user reads, so it's
 written as a sentence and not as a type name.
 
 **TLS is rustls**, not the system OpenSSL, so it behaves the same whatever
@@ -178,8 +178,8 @@ install's files are spread across ~1400 archives:
   wanted**.
 
 Neither works, so the plan sits in between: it locates every wanted key, sorts
-them by `(archive, offset)`, merges neighbours closer than `max_gap` into a
-**run** of at most `max_run`, then fetches each run with one range request and
+them by `(archive, offset)`, merges neighbours closer than `max_gap` (64 KiB)
+into a **run** of at most `max_run` (8 MiB), then fetches each run with one range request and
 splits it locally. It runs 32 requests at once by default. I measured that at
 2.4× the throughput of 8, because these transfers are limited by latency, not
 bandwidth.
@@ -243,7 +243,7 @@ target product's row is ever changed, because rewriting the whole file would
 overwrite the other products. Writes are atomic (temp file and rename),
 because Agent memory-maps this file and a half-written file would corrupt it.
 
-**`.product.db`** (`tact/productdb.rs`): Agent's protobuf-style registry of
+**`.product.db`** (`tact/productdb/`): Agent's protobuf-style registry of
 what is installed where. Without it, Battle.net shows error 2800 and won't
 adopt an install. Lightforge writes it from `.build.info`, so the two always
 agree, and merges a record into Agent's own registry so the client lists the
@@ -267,7 +267,7 @@ moving any files.
 - **`prefix.rs`** creates the prefix by running Proton itself (`wineboot`),
   then adds the POSIX symlink. Each library gets two drive letters, because the
   in-game browser needs the install to look like a normal Windows path.
-- **`proton.rs`** knows Proton-GE releases, checks GitHub with an ETag so a
+- **`proton/`** knows Proton-GE releases, checks GitHub with an ETag so a
   check is free when nothing changed, and verifies each download against the
   **sha512 published with it** before unpacking. Builds can be pinned per
   product, including for the games Battle.net starts.
@@ -277,7 +277,7 @@ moving any files.
   before the Battle.net step. Neither check can prove the 32-bit *graphics*
   stack is there, so the suggested fix names the distribution's 32-bit Wine
   package: its dependencies are what's actually needed.
-- **`preflight.rs`** makes sure everything is ready before Battle.net starts:
+- **`preflight/`** makes sure everything is ready before Battle.net starts:
   no stale Agent holding a lock, no leftover wineserver, and any download that
   writes to the CASC store paused first. Two writers in one store can really
   corrupt it.
@@ -310,7 +310,7 @@ nothing to do with the shop.
 
 ## Battle.net and the hand-off
 
-`battlenet.rs` installs the client into the prefix without user input and
+`battlenet/` installs the client into the prefix without user input and
 sets the registry and config defaults that keep it from getting in the way.
 
 For games outside the WoW family, Lightforge hands off to Battle.net, and the
@@ -406,7 +406,7 @@ The rest:
 
 ## Assets and the catalogue
 
-`assets.rs` gets a product's artwork through a hosted manifest, cached by URL
+`assets/` gets a product's artwork through a hosted manifest, cached by URL
 and revalidated with ETags, so the check at startup costs a `304`. The
 **product catalogue is in that manifest too**, not in the binary: a new PTR is
 one line in a published table plus a deploy, no release. Only a product's
@@ -459,7 +459,7 @@ the addon ledger.
 
 ## Tests
 
-`cargo test` runs 892 tests in a few seconds. The kinds:
+`cargo test` runs over 1,100 tests in a few seconds. The kinds:
 
 - **Unit tests** next to the code, testing behaviour, not implementation.
   Many are regression tests with a comment naming the bug.

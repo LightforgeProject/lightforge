@@ -294,7 +294,7 @@ pub(crate) fn parse_path(typed: &str) -> Result<PathBuf, String> {
     };
     match path.is_absolute() {
         true => Ok(path),
-        false => Err(format!("{typed} is not a full path — start it with / or ~/")),
+        false => Err(format!("{typed} is not a full path: start it with / or ~/")),
     }
 }
 

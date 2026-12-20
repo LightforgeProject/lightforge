@@ -83,13 +83,6 @@ pub struct Report {
     pub unavailable: Vec<Unavailable>,
 }
 
-impl Report {
-    /// True when every addon asked for is now present at the wanted version.
-    pub fn is_complete(&self) -> bool {
-        self.unavailable.is_empty()
-    }
-}
-
 /// An installed addon replaced by another build, by its `## Version` lines.
 /// `None` where a `.toc` names none.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -173,8 +166,8 @@ pub enum ManageError {
     #[error("the catalog reported this addon as available but gave no download URL")]
     NoDownload,
 
-    /// Only CurseForge's packages come with a hash; over plain http any could
-    /// be swapped on the way.
+    /// Not every provider publishes a hash, and over plain http a package
+    /// without one could be swapped on the way.
     #[error("{0} is not an https address")]
     InsecureDownload(String),
 

@@ -65,7 +65,7 @@ pub struct Piece {
     pub ckey: Option<CKey>,
     /// Offset of this file's bytes from the start of its run.
     pub at: u32,
-    /// Length of this file's bytes, CASC entry header included.
+    /// Length of this file's bytes, bare BLTE as the CDN serves them.
     pub size: u32,
 }
 

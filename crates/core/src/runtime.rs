@@ -41,18 +41,18 @@ const LOADER_CANDIDATES: &[&str] = &[
 /// Names what is required, not a package: `dnf install wine` on Fedora 44
 /// installs nothing 32-bit.
 pub const ADVICE: &str = "install the 32-bit (i686/i386) build of Wine that your distribution \
-ships — Lightforge does not use it, but it pulls in the whole 32-bit library stack Proton needs";
+ships; Lightforge does not use it, but it pulls in the whole 32-bit library stack Proton needs";
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {
     #[error(
         "this system has no 32-bit runtime, which Proton needs to install and run Battle.net \
-         (no 32-bit loader at any of {candidates}) — {ADVICE}"
+         (no 32-bit loader at any of {candidates}); {ADVICE}"
     )]
     NoLoader { candidates: String },
 
     #[error(
-        "Proton's 32-bit wine at {wine} could not start{}, so Battle.net cannot be installed — \
+        "Proton's 32-bit wine at {wine} could not start{}, so Battle.net cannot be installed: \
          {ADVICE}\n{stderr}",
         match code { Some(c) => format!(" (exit {c})"), None => String::new() }
     )]
@@ -70,7 +70,7 @@ pub enum RuntimeError {
                 ", and the Steam Linux Runtime that would bring its own is not installed \
                  (install it in Steam: steam://install/{appid})"
             ),
-            None => format!(" — {ADVICE}"),
+            None => format!("; {ADVICE}"),
         }
     )]
     Missing32Bit {
@@ -110,7 +110,7 @@ pub fn check_loader() -> Result<(), RuntimeError> {
 /// `dist` is Proton's `files`/`dist`. Runs `wine --version`, which touches no
 /// prefix; the loader's complaint names the missing library and is kept
 /// verbatim. A build without a 32-bit wine passes.
-pub fn check_wine(dist: &Path) -> Result<(), RuntimeError> {
+pub(crate) fn check_wine(dist: &Path) -> Result<(), RuntimeError> {
     let wine = dist.join("bin").join("wine");
     if !wine.is_file() {
         return Ok(());
@@ -302,7 +302,7 @@ pub fn remedy() -> Remedy {
 }
 
 /// The table: only the common families; the rest get [`ADVICE`] and no command.
-pub fn remedy_for(os: &OsRelease) -> Remedy {
+fn remedy_for(os: &OsRelease) -> Remedy {
     let distro = os.name();
 
     let (command, note) = if os.id == "nixos" {
@@ -324,7 +324,7 @@ pub fn remedy_for(os: &OsRelease) -> Remedy {
             None,
             Some(
                 "SteamOS ships these libraries already and its system \
-                 partition is read-only — if they are genuinely missing, \
+                 partition is read-only; if they are genuinely missing, \
                  `steamos-readonly disable` is the documented route, at your \
                  own risk"
                     .to_owned(),
@@ -384,7 +384,7 @@ pub fn remedy_for(os: &OsRelease) -> Remedy {
         (
             Some("sudo pacman -S lib32-gnutls lib32-freetype2 lib32-vulkan-icd-loader".to_owned()),
             Some(
-                "lib32 packages live in the multilib repository — if pacman \
+                "lib32 packages live in the multilib repository; if pacman \
                  cannot find them, uncomment the `[multilib]` section in \
                  /etc/pacman.conf first"
                     .to_owned(),
@@ -408,11 +408,11 @@ pub fn remedy_for(os: &OsRelease) -> Remedy {
 /// What to run for the NVIDIA driver's 32-bit libraries, which Battle.net
 /// needs and which the driver packages leave out. `driver` is the loaded
 /// module's version; Ubuntu names its packages by the major.
-pub fn nvidia_remedy(driver: &str) -> Remedy {
+pub(crate) fn nvidia_remedy(driver: &str) -> Remedy {
     nvidia_remedy_for(&OsRelease::read(), driver)
 }
 
-pub fn nvidia_remedy_for(os: &OsRelease, driver: &str) -> Remedy {
+fn nvidia_remedy_for(os: &OsRelease, driver: &str) -> Remedy {
     let major = driver.split('.').next().unwrap_or(driver);
     let apt = |package: &str| {
         format!("sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install {package}:i386")
@@ -668,7 +668,7 @@ mod remedy_tests {
 
 /// The runtime a Proton build asks Steam to run it in, from its
 /// `toolmanifest.vdf`: `4183110` (Steam Linux Runtime 4.0) for GE-Proton 11.
-pub fn required_runtime(proton_root: &Path) -> Option<u32> {
+fn required_runtime(proton_root: &Path) -> Option<u32> {
     let text = std::fs::read_to_string(proton_root.join("toolmanifest.vdf")).ok()?;
     vdf_value(&text, "require_tool_appid")?.parse().ok()
 }
@@ -676,7 +676,7 @@ pub fn required_runtime(proton_root: &Path) -> Option<u32> {
 /// The runtime's entry point, if Steam has `appid` installed in any of
 /// `libraries`. Found through the app manifest's `installdir`, not a
 /// folder name, which differs between runtimes.
-pub fn find_steam_runtime(libraries: &[PathBuf], appid: u32) -> Option<PathBuf> {
+fn find_steam_runtime(libraries: &[PathBuf], appid: u32) -> Option<PathBuf> {
     libraries.iter().find_map(|library| {
         let steamapps = library.join("steamapps");
         let manifest =
@@ -691,20 +691,20 @@ pub fn find_steam_runtime(libraries: &[PathBuf], appid: u32) -> Option<PathBuf> 
 /// request (SteamOS has none), freetype and fontconfig for every line of
 /// text (GlitchTip #48: a login window with no words, on an atomic Fedora
 /// with only the 64-bit ones).
-pub const BATTLE_NET_LIBS: [&str; 3] = ["libgnutls.so.30", "libfreetype.so.6", "libfontconfig.so.1"];
+const BATTLE_NET_LIBS: [&str; 3] = ["libgnutls.so.30", "libfreetype.so.6", "libfontconfig.so.1"];
 
 /// Which of [`BATTLE_NET_LIBS`] the dynamic loader has no 32-bit build of.
 ///
 /// `None` when its cache cannot be read: no `ldconfig` (NixOS), or one that
 /// fails. Not knowing is not a reason to change how Battle.net runs.
-pub fn missing_32bit_libraries() -> Option<Vec<&'static str>> {
+pub(crate) fn missing_32bit_libraries() -> Option<Vec<&'static str>> {
     let cache = ldconfig_cache()?;
     Some(BATTLE_NET_LIBS.into_iter().filter(|lib| !has_32bit(&cache, lib)).collect())
 }
 
 /// Whether the dynamic loader's cache has a 32-bit `lib`; `None` when that
 /// cache cannot be read.
-pub fn has_32bit_lib(lib: &str) -> Option<bool> {
+pub(crate) fn has_32bit_lib(lib: &str) -> Option<bool> {
     ldconfig_cache().map(|cache| has_32bit(&cache, lib))
 }
 

@@ -83,24 +83,21 @@ impl BuildConfig {
     }
 }
 
-/// The archives and archive group a CDN config lists.
+/// The archives and file index a CDN config lists.
+///
+/// Left out: `archive-group`, which the CDN answers 403 (Agent builds it
+/// locally), and `archives-index-size`, which is **not aligned with
+/// `archives`**: pairing by position matched 2-4% on three real configs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CdnConfig {
     pub archives: Vec<String>,
-    /// The `archives-index-size` list, **not aligned with `archives`**:
-    /// pairing by position matched 2-4% on three real configs. Indices are
-    /// checked by their geometry instead.
-    pub archives_index_size: Vec<u64>,
-    /// Present in the config but **not fetchable** (403). Agent builds it
-    /// locally from the per-archive indices.
-    pub archive_group: Option<String>,
     pub file_index: Option<String>,
     pub file_index_size: Option<u64>,
 }
 
 impl CdnConfig {
     /// Each archive index to fetch. The size is always `None`, see
-    /// [`CdnConfig::archives_index_size`].
+    /// [`CdnConfig`]: indices are checked by their geometry instead.
     pub fn archive_indices(&self) -> Vec<(&str, Option<u64>)> {
         self.archives.iter().map(|a| (a.as_str(), None)).collect()
     }
@@ -115,18 +112,9 @@ impl CdnConfig {
                 .map(|v| v.split_whitespace().map(str::to_owned).collect())
                 .unwrap_or_default()
         };
-        let sizes = |key: &str| -> Vec<u64> {
-            config
-                .values
-                .get(key)
-                .map(|v| v.split_whitespace().filter_map(|n| n.parse().ok()).collect())
-                .unwrap_or_default()
-        };
 
         Ok(Self {
             archives: list("archives"),
-            archives_index_size: sizes("archives-index-size"),
-            archive_group: config.values.get("archive-group").cloned(),
             file_index: config.values.get("file-index").cloned(),
             file_index_size: config
                 .values
@@ -354,6 +342,5 @@ vfs-575-size = 91269105 57905793
         let text = "# CDN Configuration\n\narchives = 0017a402f556fbece46c38dc431a2c9b 0095ab2008815140eadb0adfb4b033e5\narchive-group = df4cb2674525671a03db7e5bd7b83f2c\n";
         let cdn = CdnConfig::parse(text).unwrap();
         assert_eq!(cdn.archives.len(), 2);
-        assert_eq!(cdn.archive_group.as_deref(), Some("df4cb2674525671a03db7e5bd7b83f2c"));
     }
 }

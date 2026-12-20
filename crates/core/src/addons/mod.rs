@@ -26,9 +26,8 @@ pub mod providers;
 pub mod richtext;
 
 pub use catalog::{Catalog, Origin, Resolved, Status};
-pub use richtext::Document as RichText;
 pub use install::{Ledger, Record};
-pub use manage::{Options as ManageOptions, Report, Unavailable};
+pub use manage::{Report, Unavailable};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -422,10 +421,8 @@ pub struct Installed {
     /// `## Title`, colour codes stripped.
     pub title: Option<String>,
     pub version: Option<String>,
-    pub author: Option<String>,
     /// Provider ids the author published under.
     pub ids: BTreeMap<Provider, String>,
-    pub interfaces: Vec<u32>,
     /// Addons this one needs loaded first, by folder name.
     pub dependencies: Vec<String>,
     /// The client would call it out of date: no `.toc` for its flavour, or
@@ -474,8 +471,6 @@ pub fn scan(addons_dir: &Path, client: &Client) -> Result<Vec<Installed>, AddonE
         found.push(Installed {
             title: toc.get("Title").map(strip_color_codes),
             version: toc.get("Version").map(str::to_owned),
-            author: toc.get("Author").map(str::to_owned),
-            interfaces,
             dependencies: toc.dependencies(),
             out_of_date,
             ids,
@@ -837,7 +832,7 @@ mod tests {
         let scan_as = |code, version| scan(dir.path(), &Client::of(&code, Some(version))).unwrap().remove(0);
 
         let era = scan_as(ProductCode::ClassicEra, "1.15.9.70576");
-        assert_eq!((era.interfaces.as_slice(), era.out_of_date), (&[11_509][..], false));
+        assert!(!era.out_of_date);
         assert!(!scan_as(ProductCode::Retail, "12.1.5.70575").out_of_date);
         // Mists reads the bare file, which names only retail.
         assert!(scan_as(ProductCode::Classic, "5.5.4.70631").out_of_date);
@@ -880,9 +875,7 @@ mod tests {
             path: PathBuf::from("/tmp/BigWigs"),
             title: Some("BigWigs".into()),
             version: Some("v424.8".into()),
-            author: None,
             ids: BTreeMap::from([(Provider::Curse, "2382".to_owned())]),
-            interfaces: vec![120100],
             dependencies: Vec::new(),
             out_of_date: false,
         }];
@@ -905,9 +898,7 @@ mod tests {
             path: PathBuf::from("/tmp/!BugGrabber"),
             title: Some("BugGrabber".into()),
             version: Some("v12.1.0".into()),
-            author: None,
             ids: BTreeMap::new(),
-            interfaces: Vec::new(),
             dependencies: Vec::new(),
             out_of_date: false,
         }];
@@ -936,9 +927,7 @@ mod tests {
             path: PathBuf::new(),
             title: None,
             version: None,
-            author: None,
             ids: BTreeMap::from([(Provider::Wago, "2382".to_owned())]),
-            interfaces: Vec::new(),
             dependencies: Vec::new(),
             out_of_date: false,
         };

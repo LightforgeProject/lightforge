@@ -13,7 +13,9 @@ on:
     paths:
       - flake.nix
       - packaging/nix/**
+      - Cargo.toml
       - Cargo.lock
+      - vendor/**
       - .github/workflows/nix.yml
   workflow_dispatch:
 

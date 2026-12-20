@@ -26,7 +26,7 @@ impl Lightforge {
             .extend(self.hint(
                 "WoWInterface, Tukui and GitHub (type owner/repo). CurseForge needs a \
                  catalog in Settings. A pasted CurseForge, GitHub, WoWInterface or Tukui \
-                 page is looked up at that provider — it installs the same way as a \
+                 page is looked up at that provider; it installs the same way as a \
                  search hit, so a dead link says so rather than failing oddly.",
             ).map(Element::from))
             .spacing(theme::SM),

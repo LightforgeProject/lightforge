@@ -20,7 +20,7 @@ use crate::net::Http;
 
 /// How long a cached catalogue is considered fresh: listings move slowly, and
 /// the payload is megabytes.
-pub const CATALOGUE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+const CATALOGUE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 
 const WOWI_FILELIST: &str = "https://api.mmoui.com/v4/game/WOW/filelist.json";
 const TUKUI_ADDONS: &str = "https://api.tukui.org/v1/addons";

@@ -277,7 +277,7 @@ pub enum StorageError {
     #[error("{0} is not a CASC store")]
     NotACascStore(PathBuf),
 
-    #[error("no .idx files under {0} — the install is incomplete")]
+    #[error("no .idx files under {0}: the install is incomplete")]
     NoIndices(PathBuf),
 
     #[error("no entry for encoding key {}", hex(.0))]

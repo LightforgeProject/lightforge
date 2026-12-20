@@ -262,25 +262,14 @@ fn every_folder_of_a_package_matches_but_it_is_still_one_addon() {
 
 #[test]
 fn adoption_only_claims_folders_that_are_free_and_present() {
-    // The decision adoption makes, without the network: given what the
-    // catalog recognised, which folders may a new record claim?
     let claimed: std::collections::BTreeSet<String> =
         ["BigWigs".to_owned(), "BigWigs_Core".to_owned()].into_iter().collect();
     let on_disk: std::collections::BTreeSet<&str> =
         ["BigWigs", "BigWigs_Core", "Details", "Details_Streamer"].into_iter().collect();
 
     let claim = |matched: &str, package: &[&str]| -> Vec<String> {
-        let mut folders: Vec<String> = package
-            .iter()
-            .filter(|f| on_disk.contains(*f) && !claimed.contains(**f))
-            .map(|f| (*f).to_owned())
-            .collect();
-        if !folders.iter().any(|f| f == matched) {
-            folders.push(matched.to_owned());
-        }
-        folders.sort();
-        folders.dedup();
-        folders
+        let package: Vec<String> = package.iter().map(|f| (*f).to_owned()).collect();
+        claimable(&package, vec![matched.to_owned()], &on_disk, &claimed)
     };
 
     // The whole package, because a match on one folder identifies all of
@@ -295,6 +284,7 @@ fn adoption_only_claims_folders_that_are_free_and_present() {
     // And nothing is taken from a record that already owns it, which is
     // what stops adoption competing with the entry that installed it.
     assert_eq!(claim("Details", &["Details", "BigWigs_Core"]), ["Details"]);
+    assert!(claim("BigWigs", &["BigWigs"]).is_empty(), "not even the folder that matched");
 }
 
 #[test]
@@ -523,23 +513,6 @@ fn an_unknown_remote_version_is_not_an_update() {
     // unknown must not render as "update available".
     assert!(!status(Some("100"), None).has_update());
     assert!(!status(None, Some("101")).has_update());
-}
-
-#[test]
-fn a_report_is_complete_only_when_nothing_was_left_out() {
-    let mut report = Report {
-        installed: vec!["BigWigs".into()],
-        ..Report::default()
-    };
-    assert!(report.is_complete());
-
-    report.unavailable.push(Unavailable {
-        name: "EXCore".into(),
-        reason: "opted out".into(),
-        website_url: Some("https://curseforge.com/x".into()),
-        github: None,
-    });
-    assert!(!report.is_complete());
 }
 
 /// A package zip per URL path, from a local server, as the catalog's `download_url`s point at.

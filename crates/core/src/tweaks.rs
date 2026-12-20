@@ -87,8 +87,6 @@ impl Tweaks {
     }
 }
 
-/// Which optional tools this machine actually has.
-///
 /// Whether a game gets DXVK-NVAPI. Proton decides unless told: GE-Proton 11
 /// turns it on for every game (its `proton` script sets `DXVK_ENABLE_NVAPI`
 /// unless `disablenvapi`), Valve's Proton only for the games it lists.
@@ -131,7 +129,8 @@ fn nvapi_setting<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Nvapi, D:
     })
 }
 
-/// Detected, so the panel can say what is missing.
+/// Which optional tools this machine has, so the panel can say what is
+/// missing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostTools {
     /// CachyOS' performance-governor wrapper.

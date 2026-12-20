@@ -351,7 +351,7 @@ pub(super) fn pin_after_install(
 
 /// Check a package against a published MD5, when there is one.
 ///
-/// Only WoWInterface publishes one. A mismatch fails before anything is written.
+/// CurseForge and WoWInterface publish one. A mismatch fails before anything is written.
 pub(super) fn verify_md5(
     mut package: impl Read,
     path: &std::path::Path,

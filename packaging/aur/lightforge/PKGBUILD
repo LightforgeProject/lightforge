@@ -6,7 +6,7 @@ pkgname=lightforge
 pkgver=1.0.0beta.15
 pkgrel=1
 # The upstream tag. AUR versions may not contain a hyphen, so `1.0.0-beta.5`
-# becomes `1.0.0beta.5` here — which `vercmp` orders *before* `1.0.0`, so the
+# becomes `1.0.0beta.5` here, which `vercmp` orders *before* `1.0.0`, so the
 # eventual stable release upgrades cleanly and needs no `epoch`.
 _tag=v1.0.0-beta.15
 pkgdesc='Install, update and play World of Warcraft on Linux, and a home for all your other Battle.net games'
@@ -14,7 +14,7 @@ arch=('x86_64')
 url='https://github.com/LightforgeProject/lightforge'
 license=('GPL-3.0-or-later')
 # The launcher opens Vulkan, Wayland and X11 at run time rather than linking
-# them, so there is nothing to depend on but libc and libudev (gamepads) — and
+# them, so there is nothing to depend on but libc and libudev (gamepads), and
 # it falls back to software rendering by itself when there is no GPU it can use.
 depends=('glibc' 'gcc-libs' 'fontconfig' 'ttf-font' 'systemd-libs' 'python')
 makedepends=('cargo')
@@ -27,9 +27,10 @@ optdepends=(
 )
 conflicts=('lightforge-bin')
 # `makepkg` adds `-flto=auto` to CFLAGS by default, and `ring` compiles C and
-# assembly of its own: the objects come out as LLVM bitcode and the link fails
-# with a screen of `undefined symbol: ring_core_0_17_14__*`. Cargo does its own
-# LTO anyway — `lto = "thin"` in the workspace's release profile.
+# assembly of its own: GCC writes those objects as LTO bytecode with no machine
+# code, and the link fails with a screen of `undefined symbol:
+# ring_core_0_17_14__*`. Cargo does its own LTO anyway: `lto = "thin"` in the
+# workspace's release profile.
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/$_tag.tar.gz")
 # Of GitHub's generated source archive for the tag, which is not

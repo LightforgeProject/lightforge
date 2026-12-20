@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind};
 
 use super::games::{games_running, games_running_with_paths, Seen};
 use super::gate::Timing;
@@ -246,6 +246,11 @@ pub(super) fn signal_all(
 
     for &target in targets {
         let pid = Pid::from_u32(target);
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+        );
         let Some(proc) = system.process(pid) else {
             continue;
         };

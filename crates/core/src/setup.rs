@@ -491,17 +491,6 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> SetupError + '_ {
     move |source| SetupError::Io { path: path.to_path_buf(), source }
 }
 
-
-/// Convenience for a caller that only wants to know whether to show setup.
-pub fn is_ready(layout: &Layout, dirs: &AppDirs, config: &Config) -> bool {
-    Status::inspect(layout, dirs, config).is_ready()
-}
-
-/// The directory a first run would install Proton into, for display.
-pub fn proton_dir(dirs: &AppDirs) -> PathBuf {
-    dirs.proton_dir()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

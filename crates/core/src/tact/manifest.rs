@@ -129,7 +129,7 @@ impl TagSet {
 
     /// Names in this set that `tags` does not define, so selection ignores
     /// them. Surfaced: a typo looks exactly like a geoip fact.
-    pub fn unknown_names<'a>(&'a self, tags: &[Tag]) -> Vec<&'a str> {
+    pub(crate) fn unknown_names<'a>(&'a self, tags: &[Tag]) -> Vec<&'a str> {
         let mut unknown: Vec<&str> = self
             .groups
             .iter()
@@ -431,7 +431,7 @@ impl DownloadManifest {
 
     /// The entries present only because `name` was opted in to, with the rest
     /// of `base` held fixed: what switching the option off leaves unneeded.
-    pub fn only_with(&self, base: &TagSet, name: &str) -> Vec<DownloadEntry> {
+    pub(crate) fn only_with(&self, base: &TagSet, name: &str) -> Vec<DownloadEntry> {
         let with = base
             .clone()
             .with_optional(base.optional().iter().cloned().chain([name.to_owned()]));
@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(manifest.selected_size(&tags), 600);
         assert!(
             manifest.optional_names(&tags).is_empty(),
-            "a category that covers everything is not on offer either — there is \
+            "a category that covers everything is not on offer either: there is \
              nothing to offer, and listing it invites opting in to the install itself"
         );
     }

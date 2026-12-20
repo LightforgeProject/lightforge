@@ -27,7 +27,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 # `time` is for the download rate limiter's sleeps; relying on another
 # crate to enable it would break the moment that dependency changed.
-tokio = { workspace = true, features = ["fs", "io-util", "rt", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "rt", "sync", "time"] }
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

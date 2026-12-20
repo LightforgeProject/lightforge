@@ -55,10 +55,10 @@ const DATA_SECTION_ALIGN: usize = 16;
 /// Byte size a fresh index file is padded to, 28 × 64 KiB as on retail. A
 /// floor, not a cap: the client rewrites small stores' indices at 196,608 or
 /// 262,144. All are whole 64 KiB units; see [`Index::to_bytes`].
-pub const DEFAULT_FILE_SIZE: usize = 1_835_008;
+const DEFAULT_FILE_SIZE: usize = 1_835_008;
 
 /// Index files are allocated in whole 64 KiB units, Agent's and the client's alike.
-pub const SIZE_GRANULARITY: usize = 65_536;
+const SIZE_GRANULARITY: usize = 65_536;
 
 /// Free space left after the entries, for the client's own use.
 ///
@@ -74,7 +74,7 @@ pub const SIZE_GRANULARITY: usize = 65_536;
 ///
 /// and refuses the store. Agent's files leave 61-91 KiB free; one 64 KiB unit
 /// of reserve reproduces its sizing for 17 of 18 files.
-pub const KMT_RESERVE: usize = 65_536;
+const KMT_RESERVE: usize = 65_536;
 
 /// A sanity bound, far above anything observed (retail's buckets are ~2 MB).
 pub const MAX_FILE_SIZE: usize = 64 * 1024 * 1024;
@@ -262,6 +262,7 @@ impl Index {
         }
     }
 
+    #[cfg(test)]
     pub fn remove(&mut self, key: &[u8; KEY_SIZE]) -> Option<Entry> {
         let i = self.entries.binary_search_by(|e| e.key.cmp(key)).ok()?;
         Some(self.entries.remove(i))
@@ -538,10 +539,10 @@ pub enum IdxError {
     #[error(".idx is truncated: need at least {need} bytes, got {got}")]
     Truncated { need: usize, got: usize },
 
-    #[error(".idx header hash is {found:08x}, expected {expected:08x} — the file is corrupt")]
+    #[error(".idx header hash is {found:08x}, expected {expected:08x}: the file is corrupt")]
     HeaderHash { expected: u32, found: u32 },
 
-    #[error(".idx data hash is {found:08x}, expected {expected:08x} — the file is corrupt")]
+    #[error(".idx data hash is {found:08x}, expected {expected:08x}: the file is corrupt")]
     DataHash { expected: u32, found: u32 },
 
     #[error(".idx version {0} is not supported (only {VERSION} is)")]

@@ -208,7 +208,7 @@ pub(super) fn found<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
         body = body.push(text("Looking through the Wine prefixes on this machine…").size(theme::BODY));
         body = body.extend(
             app.hint(
-                "Only where a Battle.net prefix is normally kept — Lutris, Bottles, Heroic, \
+                "Only where a Battle.net prefix is normally kept: Lutris, Bottles, Heroic, \
                  Faugus, Steam and ~/.wine. Nothing leaves this machine.",
             )
             .map(Element::from),
@@ -236,7 +236,7 @@ pub(super) fn found<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
         let (name, detail) = match &row.kind {
             RowKind::Wow(install) => (
                 format!(
-                    "World of Warcraft — {}",
+                    "World of Warcraft: {}",
                     install
                         .products
                         .iter()
@@ -275,7 +275,7 @@ pub(super) fn found<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
         if matches!(row.kind, RowKind::Game(_)) {
             facts = facts.extend(
                 app.hint(
-                    "Battle.net's to update, not Lightforge's — ours is pointed at it where it \
+                    "Battle.net's to update, not Lightforge's; ours is pointed at it where it \
                      is.",
                 )
                 .map(Element::from),
@@ -397,7 +397,7 @@ pub(super) fn games<'a>(app: &'a Lightforge) -> Element<'a, Message> {
         let key = format!("game {}", entry.code.as_str());
         let action: Element<Message> = match tracked(&entry.code) {
             true => secondary("Remove", Message::RemoveProduct(entry.code.clone()))
-                .keyed(key, app.choices.len() > 1),
+                .keyed(key, app.leaves_a_game(&entry.code)),
             false => secondary("Add", Message::AddProduct(entry.code.clone())).keyed(key, true),
         };
         container(

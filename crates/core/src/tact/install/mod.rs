@@ -131,13 +131,8 @@ impl Default for Options {
 }
 
 impl Options {
-    /// The tag expression a `.build.info` carries for this machine.
-    pub fn tag_column(&self) -> String {
-        self.tag_column_for(&self.locale)
-    }
-
-    /// [`Options::tag_column`] for a locale other than the one asked for,
-    /// see [`shipped_locale`].
+    /// The tag expression a `.build.info` carries for this machine in
+    /// `locale`: the one asked for, or another, see [`shipped_locale`].
     ///
     /// In Agent's form: `.build.info` must read as it writes it, or Agent marks
     /// the install unfinished and Battle.net will not start it. The `?`s select

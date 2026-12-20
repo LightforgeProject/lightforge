@@ -252,9 +252,7 @@ mod tests {
             path: PathBuf::from(folder),
             title: Some(folder.to_owned()),
             version: Some(version.to_owned()),
-            author: None,
             ids: Default::default(),
-            interfaces: Vec::new(),
             dependencies: Vec::new(),
             out_of_date: false,
         }

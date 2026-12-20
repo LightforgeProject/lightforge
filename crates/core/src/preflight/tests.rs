@@ -7,13 +7,6 @@ use super::*;
 use crate::paths::Layout;
 use std::ffi::OsString;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lightforge-preflight-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 fn environ(vars: &[&str]) -> Vec<OsString> {
     vars.iter().map(OsString::from).collect()
 }
@@ -28,14 +21,14 @@ const AGENT: &str = r"C:\ProgramData\Battle.net\Agent\Agent.9775\Agent.exe";
 
 #[test]
 fn a_pass_beside_the_client_leaves_it_running_and_touches_nothing() {
-    let layout = Layout::with_root("/games/Blizzard");
+    let layout = Layout::with_root("/games/keep-the-client");
     let mut client = stand_in(&layout, BNET);
     std::thread::sleep(Duration::from_millis(300));
     assert!(client_running(&layout), "the stand-in is recognised as the client");
 
     let report = Preflight::new("steamuser")
         .keeping_client(true)
-        .run_beside(None, &mut NoDownloads, Vec::new())
+        .run(&runner(&layout), &layout, None, &mut NoDownloads)
         .unwrap();
     assert!(report.processes.is_empty() && report.configs.is_empty());
     assert!(report.agent_cache_removed.is_none() && report.staging_removed.is_none());
@@ -355,8 +348,8 @@ fn scanning_a_prefix_nothing_runs_in_finds_nothing() {
 
 #[test]
 fn cleanup_reports_what_it_reclaimed_and_is_idempotent() {
-    let root = scratch("cleanup");
-    let layout = Layout::with_root(&root);
+    let root = tempfile::tempdir().unwrap();
+    let layout = Layout::with_root(root.path());
 
     let cache = layout.agent_cache_dir();
     std::fs::create_dir_all(cache.join("data")).unwrap();
@@ -373,8 +366,8 @@ fn clearing_the_cache_never_touches_agents_product_registry() {
     // A real user lost their install registration every launch: clearing
     // all of Agent's directory deleted `product.db`, and the client asked to
     // locate the game each time.
-    let root = scratch("agent-registry");
-    let layout = Layout::with_root(&root);
+    let root = tempfile::tempdir().unwrap();
+    let layout = Layout::with_root(root.path());
 
     let agent = layout.agent_dir();
     std::fs::create_dir_all(layout.agent_cache_dir()).unwrap();

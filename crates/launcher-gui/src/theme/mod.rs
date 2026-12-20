@@ -255,8 +255,8 @@ pub fn base() -> Theme {
             text: TEXT,
             primary: ACCENT,
             success: OK,
-            // 0.14 added a warning slot. Ours is the update colour: an update
-            // waiting is the only thing in Lightforge that warns.
+            // 0.14 added a warning slot, for the built-in widgets that read
+            // it. The update colour; Lightforge's own warnings use `WARN`.
             warning: UPDATE,
             danger: ERROR,
         },
@@ -276,7 +276,7 @@ const fn mix(a: Color, b: Color, amount: f32) -> Color {
 }
 
 /// Black or white text, whichever the background can carry.
-fn on(background: Color) -> Color {
+pub fn on(background: Color) -> Color {
     let luma = 0.299 * background.r + 0.587 * background.g + 0.114 * background.b;
     match luma > 0.6 {
         true => rgb(0x0B, 0x0D, 0x10),

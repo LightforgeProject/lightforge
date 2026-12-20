@@ -60,7 +60,7 @@ impl Lightforge {
                         // the files straight back.
                         self.queue.retain(|d| d.code != code);
                         if code == self.selected.code {
-                            self.status = format!("uninstalled {label} — freed {}", size_of(freed));
+                            self.status = format!("uninstalled {label}: freed {}", size_of(freed));
                         }
                         Task::batch([
                             Task::perform(

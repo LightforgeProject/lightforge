@@ -69,13 +69,13 @@ impl Layout {
     }
 
     /// One library, at `games` or else `root/games`. See [`Layout::with_libraries`].
-    pub fn with_games(self, games: Option<PathBuf>) -> Self {
+    pub(crate) fn with_games(self, games: Option<PathBuf>) -> Self {
         let games = games.unwrap_or_else(|| self.root.join("games"));
         self.with_libraries(Libraries::new(vec![Library::main_at(games, "home")]))
     }
 
     /// The prefix at `compat_data` rather than under the root.
-    pub fn with_compat_data(mut self, compat_data: Option<PathBuf>) -> Self {
+    pub(crate) fn with_compat_data(mut self, compat_data: Option<PathBuf>) -> Self {
         self.moved_compat_data = compat_data;
         self
     }
@@ -87,7 +87,7 @@ impl Layout {
     }
 
     /// Where `code` lives in its WoW install, overriding the derived folder.
-    pub fn with_flavor(mut self, code: ProductCode, flavor: Flavor) -> Self {
+    pub(crate) fn with_flavor(mut self, code: ProductCode, flavor: Flavor) -> Self {
         self.flavors.insert(code, flavor);
         self
     }
@@ -167,14 +167,14 @@ impl Layout {
     /// The in-game shop's browser only starts its GPU child on a drive of its
     /// own; through `C:` or `Z:` it is a grey box (measured 2026-10-02,
     /// `Logs/BlizzardBrowser/CEF-*.log`). One per library, never moved.
-    pub fn wow_drive(&self, library: &Library) -> PathBuf {
+    pub(crate) fn wow_drive(&self, library: &Library) -> PathBuf {
         self.dosdevices().join(&library.wow_letter)
     }
 
     /// A library's `games/` directory as a Windows drive, for Battle.net to
     /// install other titles into. Wine resolves to the most specific drive, so
     /// the install still gets [`Layout::wow_drive`].
-    pub fn games_drive(&self, library: &Library) -> PathBuf {
+    pub(crate) fn games_drive(&self, library: &Library) -> PathBuf {
         self.dosdevices().join(&library.games_letter)
     }
 
@@ -185,12 +185,12 @@ impl Layout {
 
     /// Resolve a Windows path the way Wine would, through `dosdevices`, for
     /// the install paths in Battle.net's `product.db`. `None` for an unmapped letter.
-    pub fn resolve_windows(&self, windows: &str) -> Option<PathBuf> {
+    pub(crate) fn resolve_windows(&self, windows: &str) -> Option<PathBuf> {
         resolve_windows_in(&self.dosdevices(), windows)
     }
 
     /// `drive_c/Program Files (x86)`
-    pub fn program_files_x86(&self) -> PathBuf {
+    pub(crate) fn program_files_x86(&self) -> PathBuf {
         self.drive_c().join(WINDOWS_PROGRAM_FILES)
     }
 
@@ -225,7 +225,7 @@ impl Layout {
 
     /// `%LOCALAPPDATA%/Battle.net/Cache`, holding Blizzard's product catalogue
     /// with each game's family ([`crate::families`]). Read, never written.
-    pub fn battle_net_cache(&self, user: &str) -> PathBuf {
+    pub(crate) fn battle_net_cache(&self, user: &str) -> PathBuf {
         self.drive_c()
             .join("users")
             .join(user)

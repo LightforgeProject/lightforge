@@ -66,6 +66,15 @@ struct ManifestFlavor {
     flavor: String,
 }
 
+/// `owner/name` as GitHub allows them, which is all that may go into the
+/// API's path.
+fn is_repo(repo: &str) -> bool {
+    let part = |p: &str| {
+        !p.is_empty() && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    repo.split_once('/').is_some_and(|(owner, name)| part(owner) && part(name))
+}
+
 pub async fn resolve(http: &Http, requests: &[Request], flavor: &str) -> ProviderResult {
     let mut resolved = Vec::with_capacity(requests.len());
 
@@ -74,6 +83,10 @@ pub async fn resolve(http: &Http, requests: &[Request], flavor: &str) -> Provide
             Some((repo, component)) => (repo, Some(component)),
             None => (request.id.trim_matches('/'), None),
         };
+        if !is_repo(repo) {
+            resolved.push(missing(&request.id, "not a GitHub owner/repository"));
+            continue;
+        }
         let wants_prerelease = request.channel.is_some_and(|c| c > Channel::Stable);
 
         // `releases/latest` is exactly the stable channel of a repository that
@@ -180,12 +193,12 @@ fn offered(release: &Release, component: Option<&str>, prerelease: bool) -> bool
 fn no_release(repo: &str, error: &NetError) -> String {
     match error {
         NetError::Status { status: 404, .. } => format!(
-            "no release at github.com/{repo} — the author's link may be out of date, so \
+            "no release at github.com/{repo}: the author's link may be out of date, so \
              download it from the addon's page"
         ),
         // Unauthenticated: 60 requests an hour, per address.
         NetError::Status { status: 403 | 429, .. } => {
-            "GitHub's hourly limit is used up — try again in a while".to_owned()
+            "GitHub's hourly limit is used up: try again in a while".to_owned()
         }
         other => format!("could not ask GitHub about {repo} ({other})"),
     }
@@ -300,6 +313,15 @@ fn packager_flavors(flavor: &str) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_owner_and_a_repository_reach_the_api_path() {
+        assert!(is_repo("BigWigsMods/BigWigs"));
+        assert!(is_repo("Nnoggie/MythicDungeonTools.git"));
+        for bad in ["BigWigs", "a/../../users/x", "../x", "a/b/c", "a/", "/b", "a b/c", "a/b?per_page=1"] {
+            assert!(!is_repo(bad), "{bad}");
+        }
+    }
 
     fn answered(status: u16) -> NetError {
         NetError::Status { url: "https://api.github.com/x".into(), status }

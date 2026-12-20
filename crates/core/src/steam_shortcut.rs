@@ -276,16 +276,23 @@ const END: u8 = 0x08;
 /// The whole file: the top-level map's entries.
 pub(crate) fn parse(bytes: &[u8]) -> Option<Vec<(Vec<u8>, Value)>> {
     let mut at = 0;
-    map(bytes, &mut at, true)
+    map(bytes, &mut at, 0)
 }
+
+/// How deep maps may nest. Steam's own file is three deep (shortcuts, one
+/// shortcut, its tags); the cap keeps a crafted file from overflowing the stack.
+const MAX_DEPTH: usize = 32;
 
 /// A map's entries, to its end marker or, at the top level, the end of the
 /// file. An inner map hitting the end is a truncated file, an error.
-fn map(bytes: &[u8], at: &mut usize, top: bool) -> Option<Vec<(Vec<u8>, Value)>> {
+fn map(bytes: &[u8], at: &mut usize, depth: usize) -> Option<Vec<(Vec<u8>, Value)>> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
     let mut entries = Vec::new();
     loop {
         let Some(&kind) = bytes.get(*at) else {
-            return top.then_some(entries);
+            return (depth == 0).then_some(entries);
         };
         *at += 1;
         if kind == END {
@@ -293,7 +300,7 @@ fn map(bytes: &[u8], at: &mut usize, top: bool) -> Option<Vec<(Vec<u8>, Value)>>
         }
         let key = cstr(bytes, at)?;
         let value = match kind {
-            MAP => Value::Map(map(bytes, at, false)?),
+            MAP => Value::Map(map(bytes, at, depth + 1)?),
             STR => Value::Str(cstr(bytes, at)?),
             INT => Value::Int(u32::from_le_bytes(take(bytes, at)?)),
             FLOAT => Value::Float(u32::from_le_bytes(take(bytes, at)?)),
@@ -387,6 +394,15 @@ fn set(entry: &mut Vec<(Vec<u8>, Value)>, key: &str, value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_nested_past_any_real_one_is_refused_not_a_stack_overflow() {
+        let mut nested = Vec::new();
+        for _ in 0..100_000 {
+            nested.extend_from_slice(&[MAP, b'k', 0]);
+        }
+        assert_eq!(parse(&nested), None);
+    }
 
     fn art() -> Artwork<'static> {
         let image = |bytes: &'static [u8], ext| Image { bytes, ext };

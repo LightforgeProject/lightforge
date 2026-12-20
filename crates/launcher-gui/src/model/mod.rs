@@ -251,12 +251,12 @@ impl HandoffAct {
             }
             Self::Install => {
                 "Lightforge opens Battle.net's install dialog for this game, where you \
-                 choose the location and start it. The install is Battle.net's own \
-                 — this panel shows Play once its registry lists the game."
+                 choose the location and start it. The install is Battle.net's own; \
+                 this panel shows Play once its registry lists the game."
             }
             Self::OpenClient => {
                 "No game family is known for this product, so the client cannot be told \
-                 which tile to open — naming the wrong one lands on somebody else's game. \
+                 which tile to open: naming the wrong one lands on somebody else's game. \
                  This opens Battle.net and stops there."
             }
         }

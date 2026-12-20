@@ -87,7 +87,7 @@ impl Http {
     }
 
     /// Fetch and deserialize JSON, revalidating against `cache`; `None` on `304`.
-    pub async fn get_json_cached<T: serde::de::DeserializeOwned>(
+    pub(crate) async fn get_json_cached<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         cache: &ETagCache,
@@ -164,18 +164,13 @@ impl Http {
             .await
             .map_err(|e| NetError::Request { url: url.to_owned(), source: e })?;
 
-        let response = check_status(url, response)?;
-        response
-            .bytes()
-            .await
-            .map(|body| body.to_vec())
-            .map_err(|e| NetError::Request { url: url.to_owned(), source: e })
+        bounded_body(url, check_status(url, response)?, MAX_DOCUMENT_BYTES).await
     }
 
     /// Fetch a body, revalidating against `cache` when possible.
     ///
     /// Returns `None` on `304`; the caller reads [`ETagCache::read`].
-    pub async fn get_bytes_cached(
+    pub(crate) async fn get_bytes_cached(
         &self,
         url: &str,
         cache: &ETagCache,
@@ -208,7 +203,7 @@ impl Http {
     }
 
     /// Fetch and deserialize JSON, without caching.
-    pub async fn get_json<T: serde::de::DeserializeOwned>(
+    pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
     ) -> Result<T, NetError> {
@@ -228,7 +223,7 @@ impl Http {
     }
 
     /// POST JSON and deserialize the reply.
-    pub async fn post_json<B: serde::Serialize, T: serde::de::DeserializeOwned>(
+    pub(crate) async fn post_json<B: serde::Serialize, T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         body: &B,
@@ -250,7 +245,7 @@ impl Http {
     }
 
     /// Fetch a small document as text, without caching.
-    pub async fn get_text(&self, url: &str) -> Result<String, NetError> {
+    pub(crate) async fn get_text(&self, url: &str) -> Result<String, NetError> {
         let response = self
             .client
             .get(url)
@@ -282,7 +277,7 @@ impl Http {
     /// `bytes=0-1023`.
     ///
     /// Anything but 206 fails: a 200 is the whole archive.
-    pub async fn get_range(&self, url: &str, range: &str) -> Result<Vec<u8>, NetError> {
+    pub(crate) async fn get_range(&self, url: &str, range: &str) -> Result<Vec<u8>, NetError> {
         let want = range_len(range).ok_or_else(|| NetError::BadRange(range.to_owned()))?;
         let response = self
             .client
@@ -331,7 +326,7 @@ impl Http {
     /// Stream `url` to a temporary file in `dir`, for a body too big to hold
     /// in memory, failing once it passes `max` bytes. The file deletes itself
     /// when dropped.
-    pub async fn download_temp(&self, url: &str, dir: &Path, max: usize) -> Result<tempfile::NamedTempFile, NetError> {
+    pub(crate) async fn download_temp(&self, url: &str, dir: &Path, max: usize) -> Result<tempfile::NamedTempFile, NetError> {
         let temp = download_file_in(dir).await?;
         let file = tokio::fs::File::from_std(temp.as_file().try_clone().map_err(io(dir))?);
         self.download_to(url, temp.path(), file, max, |_, _| {}).await?;
@@ -511,7 +506,7 @@ impl ETagCache {
     }
 
     /// Read and deserialize the cached body.
-    pub fn read_json<T: serde::de::DeserializeOwned>(&self) -> Result<T, NetError> {
+    pub(crate) fn read_json<T: serde::de::DeserializeOwned>(&self) -> Result<T, NetError> {
         let bytes = self.read()?;
         serde_json::from_slice(&bytes).map_err(|e| NetError::Decode {
             url: self.body_path.display().to_string(),
@@ -563,7 +558,7 @@ pub enum NetError {
     #[error("`{0}` is not a single byte range")]
     BadRange(String),
 
-    #[error("GitHub API rate limit reached for {url} — retry within the hour")]
+    #[error("GitHub API rate limit reached for {url}: retry within the hour")]
     RateLimited { url: String },
 
     #[error("could not decode the response from {url}")]

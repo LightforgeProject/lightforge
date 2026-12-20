@@ -3,12 +3,11 @@ use super::steps::welcome_answered;
 use super::*;
 use crate::tests::test_app;
 
-fn install(path: &str, blocked: Option<&str>) -> WowInstall {
+fn install(path: &str) -> WowInstall {
     WowInstall {
         path: PathBuf::from(path),
         products: vec![ProductCode::Retail],
         bytes: 1024,
-        blocked: blocked.map(str::to_owned),
     }
 }
 
@@ -116,8 +115,8 @@ fn a_scan_after_setup_does_not_offer_what_is_already_here() {
         origin: Origin::Pointed,
         battle_net: None,
         wow: vec![
-            install(games.join("World of Warcraft").to_str().unwrap(), None),
-            install("/elsewhere/World of Warcraft", None),
+            install(games.join("World of Warcraft").to_str().unwrap()),
+            install("/elsewhere/World of Warcraft"),
         ],
         hand_offs: vec![game("Hearthstone"), game("Diablo IV")],
     };
@@ -237,7 +236,7 @@ fn a_scan_becomes_one_ticked_row_per_thing_found() {
         prefix: PathBuf::from("/home/u/Games/battlenet/pfx"),
         origin: Origin::Lutris,
         battle_net: None,
-        wow: vec![install("/mnt/nvme2/Games/World of Warcraft", None)],
+        wow: vec![install("/mnt/nvme2/Games/World of Warcraft")],
         hand_offs: vec![game("Hearthstone")],
     };
     let rows = rows_of(vec![found]);
@@ -248,21 +247,6 @@ fn a_scan_becomes_one_ticked_row_per_thing_found() {
     // The prefix rides along on every row: a hand-off's record is lifted
     // out of the registry in the prefix it was found in.
     assert!(rows.iter().all(|row| row.prefix.ends_with("pfx")));
-}
-
-#[test]
-fn an_install_that_cannot_be_adopted_is_shown_but_not_ticked() {
-    let found = Found {
-        prefix: PathBuf::new(),
-        origin: Origin::Pointed,
-        battle_net: None,
-        wow: vec![install("/mnt/x/World of Warcraft", Some("already added"))],
-        hand_offs: Vec::new(),
-    };
-    let rows = rows_of(vec![found]);
-    assert_eq!(rows.len(), 1, "it is still listed, so the user can see why");
-    assert!(!rows[0].take);
-    assert_eq!(rows[0].blocked.as_deref(), Some("already added"));
 }
 
 #[test]

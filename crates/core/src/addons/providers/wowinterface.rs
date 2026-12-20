@@ -1,7 +1,7 @@
 //! WoWInterface, through the MMOUI API. No key required.
 //!
 //! **Pinned to `v3`**: v4's `filedetails` answers 404. Ids are a `.toc`'s
-//! `X-WoWI-ID`. The only provider returning an **MD5** of the package.
+//! `X-WoWI-ID`. Returns an **MD5** of the package, as CurseForge does.
 
 use serde::Deserialize;
 
@@ -37,7 +37,12 @@ struct Details {
 pub async fn resolve(http: &Http, requests: &[Request]) -> ProviderResult {
     let mut resolved = Vec::with_capacity(requests.len());
 
-    for chunk in requests.chunks(BATCH) {
+    // Ids go into the URL path, comma-joined: digits only.
+    let (valid, invalid): (Vec<&Request>, Vec<&Request>) =
+        requests.iter().partition(|r| !r.id.is_empty() && r.id.bytes().all(|b| b.is_ascii_digit()));
+    resolved.extend(invalid.iter().map(|r| missing(&r.id, "not a WoWInterface id")));
+
+    for chunk in valid.chunks(BATCH) {
         let ids: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
         let details: Vec<Details> = http.get_json(&details_url(&ids.join(","))).await?;
 

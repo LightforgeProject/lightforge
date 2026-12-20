@@ -21,15 +21,9 @@ impl Lightforge {
             if self.installed_versions.contains_key(entry.code.as_str()) {
                 facts = facts.push(muted("installed".to_owned(), theme::CAPTION));
             }
-            // Remove takes the whole line, so it is held only when nothing
-            // outside that line is left to fall back to.
-            let elsewhere = |code: &ProductCode| {
-                let line = self.catalog.line_of(code);
-                self.choices.iter().any(|c| self.catalog.line_of(&c.code) != line)
-            };
             let action: Element<Message> = match tracked(&entry.code) {
                 true => secondary("Remove", Message::RemoveProduct(entry.code.clone()))
-                    .keyed(format!("game {}", entry.code.as_str()), elsewhere(&entry.code)),
+                    .keyed(format!("game {}", entry.code.as_str()), self.leaves_a_game(&entry.code)),
                 false => secondary("Add", Message::AddProduct(entry.code.clone()))
                     .keyed(format!("game {}", entry.code.as_str()), true),
             };
@@ -76,7 +70,7 @@ impl Lightforge {
             // button adds a tile that cannot do anything.
             true => {
                 rows = rows.push(muted(
-                    "Battle.net is not installed — add it from Settings › Setup.".to_owned(),
+                    "Battle.net is not installed: add it from Settings › Setup.".to_owned(),
                     theme::CAPTION,
                 ));
             }

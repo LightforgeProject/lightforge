@@ -4,7 +4,8 @@ use crate::*;
 
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
-    Refreshed(ProductCode, Box<Refreshed>),
+    /// The product, which [`Lightforge::reload`] this answers, and the answer.
+    Refreshed(ProductCode, u64, Box<Refreshed>),
     Themed(ProductCode, Box<tasks::Themed>),
     /// Open the Battle.net client on its own, the other-titles path.
     OpenBattleNet,
@@ -694,7 +695,7 @@ impl std::fmt::Display for BranchChoice {
         match self.configured {
             true => f.write_str(name),
             // In words: pick_list cannot style one entry.
-            false => write!(f, "{name} — add"),
+            false => write!(f, "{name}: add"),
         }
     }
 }

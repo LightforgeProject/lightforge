@@ -234,7 +234,7 @@ fn found_games(app: &mut Lightforge, msg: Msg) -> iced::Task<Message> {
                 }
                 _ => {
                     wizard.point_error = Some(
-                        "nothing of Blizzard's in there — point at a Wine prefix, or at a \
+                        "nothing of Blizzard's in there; point at a Wine prefix, or at a \
                          World of Warcraft folder with a .build.info in it"
                             .to_owned(),
                     )

@@ -5,9 +5,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// Candidate Steam roots, in preference order. The `.steam` entries are
-/// symlinks maintained by Steam itself and are the most reliable answer when
-/// present; the rest cover native, Flatpak and Snap installs.
 const FLATPAK_ID: &str = "com.valvesoftware.Steam";
 
 /// Whether Flathub's Steam may use `flatpak-spawn --host`: its manifest does
@@ -29,6 +26,9 @@ pub fn flatpak_reaches_host() -> bool {
     .any(|text| text.lines().any(|line| line.trim().replace(' ', "") == "org.freedesktop.Flatpak=talk"))
 }
 
+/// Candidate Steam roots, in preference order. The `.steam` entries are
+/// symlinks maintained by Steam itself and are the most reliable answer when
+/// present; the rest cover native, Flatpak and Snap installs.
 const STEAM_ROOT_CANDIDATES: &[&str] = &[
     ".steam/steam",
     ".steam/root",

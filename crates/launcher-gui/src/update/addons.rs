@@ -139,7 +139,7 @@ impl Lightforge {
                 match *result {
                     Ok(adopted) => {
                         self.addon_auto_note = Some(match adopted.len() {
-                            0 => "nothing new recognised — every addon here is \
+                            0 => "nothing new recognised: every addon here is \
                                   either already managed or not on CurseForge"
                                 .to_owned(),
                             1 => format!("{} is now managed, automatic updates off", adopted[0].name),

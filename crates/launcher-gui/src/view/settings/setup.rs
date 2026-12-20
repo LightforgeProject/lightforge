@@ -17,7 +17,7 @@ impl Lightforge {
 
         let mut lines = column![
             text("32-bit runtime").size(theme::BODY),
-            mono("missing — Battle.net's installer cannot run without it".to_owned()),
+            mono("missing: Battle.net's installer cannot run without it".to_owned()),
         ]
         .spacing(theme::XS);
 
@@ -178,7 +178,7 @@ impl Lightforge {
         ])];
         rows.extend(self.hint(
             "Battle.net and the Wine prefix are installed here, and stay here whatever \
-             drives you add later. Games can go on any drive — see Storage.",
+             drives you add later. Games can go on any drive, see Storage.",
         ).map(Element::from));
         rows
     }
@@ -220,7 +220,7 @@ impl Lightforge {
             "Proton-GE",
             match &status.proton {
                 Some(build) => format!(
-                    "{} — {}",
+                    "{}: {}",
                     build.version,
                     lightforge_core::setup::describe_source(build)
                 ),
@@ -244,7 +244,7 @@ impl Lightforge {
                     row![
                         column![
                             text("Battle.net").size(theme::BODY),
-                            mono("skipped — World of Warcraft only".to_owned()),
+                            mono("skipped: World of Warcraft only".to_owned()),
                         ]
                         .spacing(theme::XS)
                         .width(Length::Fill),
@@ -267,7 +267,7 @@ impl Lightforge {
                 match (status.battle_net, status.battle_net_wanted) {
                     (true, _) => tilde(&self.layout.battle_net_dir()),
                     (false, true) => "not installed in the prefix".to_owned(),
-                    (false, false) => "skipped — World of Warcraft only".to_owned(),
+                    (false, false) => "skipped: World of Warcraft only".to_owned(),
                 },
             ));
         }

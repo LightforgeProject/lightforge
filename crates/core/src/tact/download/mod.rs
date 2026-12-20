@@ -16,8 +16,9 @@
 //! encoded bytes must still match their encoding key and every chunk its
 //! checksum.
 //!
-//! Every [`Options::checkpoint_bytes`] the writer rewrites its indices, so
-//! resuming is re-planning against the store; there is no progress file.
+//! At every checkpoint ([`Options::interval_for`]) the writer rewrites its
+//! indices, so resuming is re-planning against the store; there is no
+//! progress file.
 
 mod downloader;
 mod guard;

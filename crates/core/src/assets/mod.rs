@@ -51,7 +51,7 @@ pub enum AssetError {
     #[error("the manifest has no theme for {0} and no usable default")]
     UnknownProduct(String),
 
-    #[error("{0} is themed with a mark only — it has no logo or background")]
+    #[error("{0} is themed with a mark only: it has no logo or background")]
     NoArtwork(String),
 
     #[error("{slot} at {url} hashed to {actual}, expected {expected}")]

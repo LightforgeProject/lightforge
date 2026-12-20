@@ -7,8 +7,7 @@
 //! Cached in `Data/indices/<hash>.index`, where Agent keeps them, so Agent
 //! reuses them.
 //!
-//! No usable declared size ([`super::config::CdnConfig::archives_index_size`]),
-//! so each index is checked by its geometry at parse time. The file index
+//! No usable declared size ([`super::config::CdnConfig`]), so each index is checked by its geometry at parse time. The file index
 //! has a single `file-index-size`.
 
 use std::collections::HashMap;
@@ -16,8 +15,8 @@ use std::path::{Path, PathBuf};
 
 use futures_util::stream::{self, StreamExt};
 
-use super::archive::{ArchiveError, ArchiveIndex};
-use super::cdn::{CdnError, Client};
+use super::archive::ArchiveIndex;
+use super::cdn::Client;
 use crate::net::Http;
 
 /// A directory of `.index` files, fetched on demand and kept.
@@ -57,20 +56,10 @@ pub struct Report {
     pub failed: Vec<(String, String)>,
 }
 
-impl Report {
-    pub fn is_complete(&self) -> bool {
-        self.failed.is_empty()
-    }
-}
-
 impl IndexCache {
     /// Open the cache in `dir`, e.g. `<install>/Data/indices`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
     }
 
     pub fn path_of(&self, hash: &str) -> PathBuf {
@@ -78,7 +67,7 @@ impl IndexCache {
     }
 
     /// Whether `hash` is cached at its declared size, or at all without one.
-    pub fn is_cached(&self, hash: &str, expect_size: Option<u64>) -> bool {
+    fn is_cached(&self, hash: &str, expect_size: Option<u64>) -> bool {
         match std::fs::metadata(self.path_of(hash)) {
             Ok(meta) => expect_size.is_none_or(|want| meta.len() == want),
             Err(_) => false,
@@ -226,16 +215,6 @@ impl Locations {
     pub fn archives(&self) -> &[String] {
         &self.archives
     }
-
-    /// Every located key, as `(archive hash, location)`.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, super::archive::Located)> + '_ {
-        self.entries.iter().map(|(ekey, (archive, offset, size))| {
-            (
-                self.archives[*archive as usize].as_str(),
-                super::archive::Located { ekey: *ekey, size: *size, offset: *offset },
-            )
-        })
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -246,16 +225,6 @@ pub enum IndexError {
         #[source]
         source: std::io::Error,
     },
-
-    #[error("{path} is not a usable index")]
-    Parse {
-        path: PathBuf,
-        #[source]
-        source: ArchiveError,
-    },
-
-    #[error(transparent)]
-    Cdn(#[from] CdnError),
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> IndexError + '_ {
@@ -493,13 +462,5 @@ mod tests {
         assert_eq!(locations.archives()[archive as usize], "archive-a");
         assert_eq!(located.size, 10);
         assert_eq!(locations.archives().len(), 2);
-    }
-
-    #[test]
-    fn a_report_is_incomplete_exactly_when_something_failed() {
-        let mut report = Report { cached: 3, downloaded: 2, bytes: 100, failed: Vec::new() };
-        assert!(report.is_complete());
-        report.failed.push(("abc".into(), "connection reset".into()));
-        assert!(!report.is_complete());
     }
 }

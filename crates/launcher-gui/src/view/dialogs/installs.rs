@@ -47,8 +47,13 @@ impl Lightforge {
                     "Download".to_owned(),
                     mono(format!("{} to download", size_of(need))).into(),
                 ));
-                match dialog.target().and_then(|t| t.disk) {
-                    Some(disk) => {
+                let unwritable = dialog.target().and_then(|t| t.state.reason(&t.label));
+                match (unwritable, dialog.target().and_then(|t| t.disk)) {
+                    (Some(reason), _) => {
+                        body = body.push(text(format!("⚠ {reason}.")).size(theme::LABEL).color(theme::ERROR));
+                        ready = false;
+                    }
+                    (None, Some(disk)) => {
                         body = body.push(field_row(
                             "Free space".to_owned(),
                             mono(size_of(disk.free)).into(),
@@ -62,7 +67,7 @@ impl Lightforge {
                             );
                         }
                     }
-                    None => ready = true,
+                    (None, None) => ready = true,
                 }
             }
         }
@@ -126,7 +131,7 @@ impl Lightforge {
             muted(
                 "Every game here shares that one prefix, along with the Battle.net install \
                  and its login. Proton migrates a prefix forward and never back, so an older \
-                 build can leave it in a state the newer one did not expect — which shows up \
+                 build can leave it in a state the newer one did not expect, which shows up \
                  as a game or the client failing to start, not as an error here. If this \
                  build is the one the game needs, go ahead; if it is not, pin it back under \
                  Settings › Proton."
@@ -241,7 +246,7 @@ impl Lightforge {
             }
             Some(Ok(preview)) if preview.plan.is_empty() => {
                 body = body.push(muted(
-                    "Nothing to remove — it is not installed here.".to_owned(),
+                    "Nothing to remove: it is not installed here.".to_owned(),
                     theme::LABEL,
                 ));
             }

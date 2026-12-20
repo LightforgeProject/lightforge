@@ -87,7 +87,7 @@ impl Progress {
         (self.downloaded_bytes as f32 / self.total_bytes as f32).clamp(0.0, 1.0)
     }
 
-    pub fn remaining_bytes(&self) -> u64 {
+    pub(crate) fn remaining_bytes(&self) -> u64 {
         self.total_bytes.saturating_sub(self.downloaded_bytes)
     }
 

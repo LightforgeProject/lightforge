@@ -633,7 +633,7 @@ pub enum VerifyError {
 
     /// Something wrote to the store while it was being read, so what the scan
     /// saw may not be what is on disk. Run it again once the writer is done.
-    #[error("the store changed while it was being checked — run the scan again")]
+    #[error("the store changed while it was being checked: run the scan again")]
     StoreChanged,
 
     #[error("{path}")]

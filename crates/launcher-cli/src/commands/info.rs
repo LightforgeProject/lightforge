@@ -126,7 +126,7 @@ pub(crate) async fn assets(ctx: Ctx, code: ProductCode, source: Option<String>) 
             branding.label
         ),
         None => println!(
-            "cache-first     MISS in {:?} — the GUI opens unthemed",
+            "cache-first     MISS in {:?}: the GUI opens unthemed",
             started.elapsed()
         ),
     }

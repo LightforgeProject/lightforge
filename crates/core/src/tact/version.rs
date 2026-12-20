@@ -316,11 +316,11 @@ impl Status {
     }
 
     /// The button this maps to, as far as the version check can tell.
-    pub fn action(&self) -> crate::ActionState {
+    pub fn action(&self) -> crate::state::ActionState {
         match self {
-            Self::NotInstalled => crate::ActionState::Install,
-            Self::Current { .. } => crate::ActionState::Play,
-            Self::Behind { local_build, remote_build, .. } => crate::ActionState::Update {
+            Self::NotInstalled => crate::state::ActionState::Install,
+            Self::Current { .. } => crate::state::ActionState::Play,
+            Self::Behind { local_build, remote_build, .. } => crate::state::ActionState::Update {
                 local_build: local_build.clone(),
                 remote_build: remote_build.clone(),
             },
@@ -412,9 +412,6 @@ pub enum VersionError {
 mod tests {
     use super::*;
 
-    /// Captured verbatim from `https://eu.version.battle.net/wow/versions`,
-    /// including the `## seqn` line and the lower-case `String` type that the
-    /// service really does emit for one column.
     #[test]
     fn known_product_codes_are_unique_and_labelled() {
         let mut codes: Vec<&str> = KNOWN_PRODUCTS.iter().map(|(c, _)| *c).collect();
@@ -436,6 +433,9 @@ mod tests {
         }
     }
 
+    /// Captured verbatim from `https://eu.version.battle.net/wow/versions`,
+    /// including the `## seqn` line and the lower-case `String` type that the
+    /// service really does emit for one column.
     const VERSIONS: &str = "\
 Region!STRING:0|BuildConfig!HEX:16|CDNConfig!HEX:16|KeyRing!HEX:16|BuildId!DEC:4|VersionsName!String:0|ProductConfig!HEX:16
 ## seqn = 4019651
@@ -539,7 +539,7 @@ eu|tpr/wow|level3.blizzard.com|http://level3.blizzard.com/?maxhosts=8 https://le
         let s = Status::compare(Some("9712ae9c84cc54111e9e3ddf9a6b8019"), Some("12.1.0.69814"), &r);
         assert!(matches!(s, Status::Current { .. }));
         assert!(!s.needs_update());
-        assert_eq!(s.action(), crate::ActionState::Play);
+        assert_eq!(s.action(), crate::state::ActionState::Play);
 
         // Hashes are hex; case is not a difference.
         let upper = Status::compare(Some("9712AE9C84CC54111E9E3DDF9A6B8019"), None, &r);
@@ -553,7 +553,7 @@ eu|tpr/wow|level3.blizzard.com|http://level3.blizzard.com/?maxhosts=8 https://le
         assert!(s.needs_update());
         assert_eq!(
             s.action(),
-            crate::ActionState::Update {
+            crate::state::ActionState::Update {
                 local_build: "9712ae9c84cc54111e9e3ddf9a6b8019".into(),
                 remote_build: "aaaabbbbccccddddeeeeffff00001111".into(),
             }
@@ -570,7 +570,7 @@ eu|tpr/wow|level3.blizzard.com|http://level3.blizzard.com/?maxhosts=8 https://le
         assert_eq!(Status::compare(None, None, &r), Status::NotInstalled);
         // An empty cell is the same as no cell: .build.info has empty columns.
         assert_eq!(Status::compare(Some(""), None, &r), Status::NotInstalled);
-        assert_eq!(Status::compare(None, None, &r).action(), crate::ActionState::Install);
+        assert_eq!(Status::compare(None, None, &r).action(), crate::state::ActionState::Install);
     }
 
     /// `https://eu.version.battle.net/wow/bgdl` and `…/wow_classic_era/bgdl`,

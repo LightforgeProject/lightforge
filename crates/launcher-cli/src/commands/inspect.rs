@@ -64,7 +64,7 @@ pub(crate) fn casc_rebuild(src: PathBuf, dst: PathBuf, percent: u8) -> Result<()
     use lightforge_core::tact::writer::StoreWriter;
 
     if dst.starts_with(&src) {
-        anyhow::bail!("dst must not be inside src — the source is read-only");
+        anyhow::bail!("dst must not be inside src: the source is read-only");
     }
     let dst_data = dst.join("Data").join("data");
     if dst_data.exists() {
@@ -81,7 +81,7 @@ pub(crate) fn casc_rebuild(src: PathBuf, dst: PathBuf, percent: u8) -> Result<()
         .arg(format!("{}/", src.display()))
         .arg(format!("{}/", dst.display()))
         .status()
-        .context("running rsync — is it installed?")?;
+        .context("running rsync: is it installed?")?;
     anyhow::ensure!(status.success(), "rsync failed");
     std::fs::create_dir_all(&dst_data)?;
     println!("  done in {:?}", t.elapsed());
@@ -283,7 +283,7 @@ pub(crate) fn casc(path: PathBuf, sample: usize) -> Result<()> {
     }
     let secs = t.elapsed().as_secs_f64();
     println!(
-        "decoded {ok}/{} ({encrypted} encrypted, {failed} failed) — {:.1} MB in {:.2}s ({:.0} MB/s)",
+        "decoded {ok}/{} ({encrypted} encrypted, {failed} failed): {:.1} MB in {:.2}s ({:.0} MB/s)",
         chosen.len(),
         bytes as f64 / 1e6,
         secs,

@@ -494,6 +494,13 @@ impl Lightforge {
 
     /// Whether Lightforge installs this product or hands it to Battle.net.
     ///
+    /// Whether removing `code`'s line leaves a game in the header: Remove takes
+    /// the whole line, and with nothing tracked there is no way back.
+    pub(crate) fn leaves_a_game(&self, code: &ProductCode) -> bool {
+        let line = self.catalog.line_of(code);
+        self.choices.iter().any(|c| self.catalog.line_of(&c.code) != line)
+    }
+
     /// The catalog's answer where it has one, the code's shape otherwise, so a
     /// product added before the manifest was read is still classified.
     pub(crate) fn kind_of(&self, code: &ProductCode) -> Kind {
@@ -578,7 +585,7 @@ impl Lightforge {
     /// Open the install dialog and start pricing the build.
     pub(crate) fn open_install(&mut self) -> Task<Message> {
         let code = self.selected.code.clone();
-        let targets = self.install_targets(&code);
+        let targets = self.install_targets();
         // Opens on the product's own drive, else the default.
         let assigned = self
             .config
@@ -628,7 +635,7 @@ impl Lightforge {
     }
 
     /// Every drive this product could be installed to, main first.
-    pub(crate) fn install_targets(&self, code: &ProductCode) -> Vec<InstallTarget> {
+    pub(crate) fn install_targets(&self) -> Vec<InstallTarget> {
         let mut targets: Vec<InstallTarget> = self
             .config
             .libraries
@@ -647,7 +654,6 @@ impl Lightforge {
             let first = targets.remove(main);
             targets.insert(0, first);
         }
-        let _ = code;
         targets
     }
 
