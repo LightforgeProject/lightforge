@@ -93,6 +93,19 @@ impl Lightforge {
         )
     }
 
+    /// Which games Battle.net's registry says are installed, and at what version.
+    pub(crate) fn read_installed_versions(&self) -> Task<Message> {
+        Task::perform(tasks::installed_versions(self.layout.clone()), Message::InstalledVersions)
+    }
+
+    /// Which tile each product belongs to, for the games Battle.net runs.
+    pub(crate) fn read_families(&self) -> Task<Message> {
+        Task::perform(
+            tasks::game_families(self.layout.clone(), self.config.prefix_user.clone(), self.config.region),
+            |families| Message::FamiliesRead(Box::new(families)),
+        )
+    }
+
     /// Bring the header's list back in line with the configured products.
     ///
     /// Reconciled, not appended: adoption can add products.

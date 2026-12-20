@@ -186,7 +186,7 @@ pub(crate) fn band_button<'a>(
     hint: String,
 ) -> Element<'a, Message> {
     let face = container(face)
-        .center_x(Length::Fixed(BAND_BUTTON - theme::MD * 2.0))
+        .center_x(Length::Fixed(BAND_GLYPH))
         .center_y(Length::Fixed(theme::tile()));
     tooltip(
         button(face)
@@ -312,6 +312,23 @@ pub(crate) fn tag<'a>(content: String, color: iced::Color) -> Element<'a, Messag
 }
 
 /// A status pill.
+/// One of a dialog's answer buttons, `width` wide so a pair lines up.
+pub(crate) fn dialog_choice<'a>(label: &'a str, width: f32) -> button::Button<'a, Message> {
+    button(text(label).size(theme::LABEL).width(Length::Fill).center())
+        .width(Length::Fixed(width))
+        .padding(theme::tap([theme::SM, theme::MD]))
+}
+
+/// A dialog's raised card, `width` wide.
+pub(crate) fn dialog_card<'a>(width: f32, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(content).width(Length::Fixed(width)).padding(theme::LG).style(theme::dialog).into()
+}
+
+/// A 1px divider across the full width.
+pub(crate) fn hairline<'a>() -> Element<'a, Message> {
+    container(Space::new().height(Length::Fixed(1.0))).width(Length::Fill).style(theme::divider).into()
+}
+
 pub(crate) fn pill<'a>(content: String, color: iced::Color) -> Element<'a, Message> {
     container(text(content).size(theme::CAPTION))
         .padding([2.0, theme::SM])
@@ -513,9 +530,7 @@ pub(crate) fn setting_group<'a>(rows: impl IntoIterator<Item = Element<'a, Messa
     for (at, row) in rows.into_iter().enumerate() {
         if at > 0 {
             group = group.push(
-                container(Space::new().height(Length::Fixed(1.0)))
-                    .width(Length::Fill)
-                    .style(theme::divider),
+                hairline(),
             );
         }
         group = group.push(row);

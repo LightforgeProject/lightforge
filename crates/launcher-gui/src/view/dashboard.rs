@@ -496,7 +496,7 @@ impl Lightforge {
 
         // A split button, as Battle.net's. The cog is an image: the font has no U+2699.
         let gear = button(
-            image(gear_icon())
+            image(gear_icon_on(color))
                 .width(Length::Fixed(18.0))
                 .height(Length::Fixed(18.0)),
         )

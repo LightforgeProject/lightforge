@@ -4,36 +4,42 @@ use crate::*;
 use iced::widget::column;
 
 impl Lightforge {
+    /// An icon and a label in a popover menu. No message means no press and
+    /// a dimmed face: the entry says what is there without pretending it works.
+    pub(crate) fn menu_entry(
+        &self,
+        icon: image::Handle,
+        label: &'static str,
+        message: Option<Message>,
+    ) -> Element<'_, Message> {
+        let live = message.is_some();
+        let face = row![
+            image(icon)
+                .width(Length::Fixed(MENU_GLYPH))
+                .height(Length::Fixed(MENU_GLYPH))
+                .opacity(match live {
+                    true => 1.0_f32,
+                    false => DIMMED,
+                }),
+            match live {
+                true => text(label).size(theme::BODY),
+                false => muted(label.to_owned(), theme::BODY),
+            },
+        ]
+        .spacing(theme::SM)
+        .align_y(Alignment::Center);
+        self.ring(
+            focus::Target::Menu(label),
+            message.clone(),
+            button(face.width(Length::Fill))
+                .padding(theme::tap([theme::XS, theme::SM]))
+                .style(theme::ghost)
+                .on_press_maybe(message),
+        )
+    }
+
     /// The menu under the wordmark: the app's own business.
     pub(crate) fn app_menu(&self) -> Element<'_, Message> {
-        // No destination yet means no press and a dimmed face: the entry says
-        // what is coming without pretending it is here.
-        let entry = |icon: image::Handle, label: &'static str, message: Option<Message>| {
-            let live = message.is_some();
-            let face = row![
-                image(icon)
-                    .width(Length::Fixed(MENU_GLYPH))
-                    .height(Length::Fixed(MENU_GLYPH))
-                    .opacity(match live {
-                        true => 1.0_f32,
-                        false => DIMMED,
-                    }),
-                match live {
-                    true => text(label).size(theme::BODY),
-                    false => muted(label.to_owned(), theme::BODY),
-                },
-            ]
-            .spacing(theme::SM)
-            .align_y(Alignment::Center);
-            self.ring(
-                focus::Target::Menu(label),
-                message.clone(),
-                button(face.width(Length::Fill))
-                    .padding(theme::tap([theme::XS, theme::SM]))
-                    .style(theme::ghost)
-                    .on_press_maybe(message),
-            )
-        };
         let square = |icon: image::Handle, url: Option<&'static str>| {
             self.ring(
                 focus::Target::Link(url.unwrap_or_default()),
@@ -43,21 +49,17 @@ impl Lightforge {
         };
 
         let rows = column![
-            entry(gear_icon(), "Settings", Some(Message::Show(Screen::Settings))),
-            entry(updates_icon(), "Lightforge Updates", Some(Message::Show(Screen::Updates))),
-            container(Space::new().height(Length::Fixed(1.0)))
-                .width(Length::Fill)
-                .style(theme::divider),
-            entry(bug_icon(), "Report a Bug", Some(Message::OpenReport(ReportKind::Bug))),
-            entry(
+            self.menu_entry(gear_icon(), "Settings", Some(Message::Show(Screen::Settings))),
+            self.menu_entry(updates_icon(), "Lightforge Updates", Some(Message::Show(Screen::Updates))),
+            hairline(),
+            self.menu_entry(bug_icon(), "Report a Bug", Some(Message::OpenReport(ReportKind::Bug))),
+            self.menu_entry(
                 feedback_icon(),
                 "Send Feedback",
                 Some(Message::OpenReport(ReportKind::Feedback)),
             ),
-            container(Space::new().height(Length::Fixed(1.0)))
-                .width(Length::Fill)
-                .style(theme::divider),
-            entry(exit_icon(), "Exit", Some(Message::Exit)),
+            hairline(),
+            self.menu_entry(exit_icon(), "Exit", Some(Message::Exit)),
             // One row of recognisable marks.
             row![
                 square(discord_icon(), DISCORD_URL),
@@ -174,9 +176,7 @@ impl Lightforge {
         let support = managed.support_url().map(str::to_owned);
         if managed.website_url.is_some() || support.is_some() {
             rows = rows.push(
-                container(Space::new().height(Length::Fixed(1.0)))
-                    .width(Length::Fill)
-                    .style(theme::divider),
+                hairline(),
             );
         }
         if let Some(url) = managed.website_url.clone() {
@@ -189,9 +189,7 @@ impl Lightforge {
 
         // An action, under its own rule; disabled while busy.
         rows = rows.push(
-            container(Space::new().height(Length::Fixed(1.0)))
-                .width(Length::Fill)
-                .style(theme::divider),
+            hairline(),
         );
         let reinstall = (!locked).then(|| Message::ReinstallAddon(managed.provider.clone(), managed.id.clone()));
         rows = rows.push(entry("Re-install".to_owned(), reinstall));
@@ -225,8 +223,8 @@ impl Lightforge {
                 entry = entry.push(
                     image(mark.handle.clone())
                         .content_fit(ContentFit::Contain)
-                        .width(Length::Fixed(theme::TILE * 0.6))
-                        .height(Length::Fixed(theme::TILE * 0.6)),
+                        .width(Length::Fixed(BROWSE_MARK))
+                        .height(Length::Fixed(BROWSE_MARK)),
                 );
             }
             entry = entry.push(text(self.name_of(line)).size(theme::BODY));
@@ -396,7 +394,7 @@ impl Lightforge {
                     true,
                 )
             }))
-            .push(container(Space::new()).height(Length::Fixed(1.0)).width(Length::Fill).style(theme::divider))
+            .push(hairline())
             .push(item("Modify Install", Message::AskModifyInstall, can.scan))
             .push(item("Uninstall", Message::AskUninstall, can.uninstall))
             .push(item("Copy Debug Info", Message::CopyDebug, true))

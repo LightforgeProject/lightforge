@@ -52,6 +52,17 @@ bundled_icons! {
     paypal_icon => "paypal.png",
 }
 
+/// The cog for the split Play button, in the colour [`theme::on`] gives its
+/// label: dark on a light button, white otherwise.
+pub(crate) fn gear_icon_on(background: iced::Color) -> image::Handle {
+    static DARK: OnceLock<image::Handle> = OnceLock::new();
+    let label = theme::on(background);
+    if label == iced::Color::WHITE {
+        return gear_icon();
+    }
+    DARK.get_or_init(|| art::decode_bundled_in(include_bytes!("../assets/settings.png"), label)).clone()
+}
+
 /// What Steam shows for Lightforge in its library, built by
 /// `assets/steam/make.sh` from the icon and the wordmark.
 pub(crate) const STEAM_ART: lightforge_core::steam_shortcut::Artwork<'static> = {

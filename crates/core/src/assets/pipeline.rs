@@ -76,12 +76,13 @@ impl Pipeline {
         };
 
         // Fetched together: one round trip.
-        let (logo, background, icon) = futures_util::future::try_join3(
+        let (logo, background, icon) = futures_util::future::join3(
             self.asset(http, logo_ref, Slot::Logo),
             self.asset(http, background_ref, Slot::Background),
             self.icon(http, manifest, code),
         )
-        .await?;
+        .await;
+        let (logo, background) = (logo?, background?);
 
         Ok(Branding { label: theme.label.clone(), logo, background, icon })
     }
@@ -93,11 +94,9 @@ impl Pipeline {
         http: &Http,
         manifest: &Manifest,
         code: &ProductCode,
-    ) -> Result<Option<Asset>, AssetError> {
-        let Some(icon) = manifest.own_theme(code).and_then(|t| t.icon.as_ref()) else {
-            return Ok(None);
-        };
-        Ok(self.asset(http, icon, Slot::Icon).await.ok())
+    ) -> Option<Asset> {
+        let icon = manifest.own_theme(code).and_then(|t| t.icon.as_ref())?;
+        self.asset(http, icon, Slot::Icon).await.ok()
     }
 
     /// The cache-only half of [`Pipeline::icon`].
@@ -177,9 +176,7 @@ impl Pipeline {
                 };
 
                 if let Err(e) = verify(&bytes, asset, slot, &url) {
-                    // Failed bytes must not become a cache hit.
-                    let _ = std::fs::remove_file(&path);
-                    let _ = std::fs::remove_file(format!("{}.etag", path.display()));
+                    cache.forget();
                     return Err(e);
                 }
                 Ok(Asset { path, fetched, height: asset.height })

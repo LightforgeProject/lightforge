@@ -85,8 +85,7 @@ pub struct Run {
 impl Run {
     /// The HTTP `Range` value for this run, `None` if empty.
     pub fn range(&self) -> Option<String> {
-        let last = u64::from(self.offset).checked_add(u64::from(self.length))?.checked_sub(1)?;
-        Some(format!("bytes={}-{last}", self.offset))
+        super::archive::byte_range(self.offset, self.length)
     }
 
     /// Bytes transferred that no wanted file needs.
@@ -249,6 +248,7 @@ pub fn reverse_encoding(encoding: &Encoding, wanted: &HashSet<EKey>) -> HashMap<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tact::archive::fixture;
     use super::super::archive::ArchiveIndex;
     use super::super::indices::Locations;
 
@@ -258,59 +258,10 @@ mod tests {
         k
     }
 
-    fn index_bytes(entries: &[(EKey, u32, u32)]) -> Vec<u8> {
-        let (block_size, entry_size) = (4096usize, 24usize);
-        let per_block = block_size / entry_size;
-        let blocks = entries.len().div_ceil(per_block).max(1);
 
-        let mut out = vec![0u8; blocks * block_size];
-        for (i, (ekey, size, offset)) in entries.iter().enumerate() {
-            let at = (i / per_block) * block_size + (i % per_block) * entry_size;
-            out[at..at + 16].copy_from_slice(ekey);
-            out[at + 16..at + 20].copy_from_slice(&size.to_be_bytes());
-            out[at + 20..at + 24].copy_from_slice(&offset.to_be_bytes());
-        }
-        for b in 0..blocks {
-            let last = ((b + 1) * per_block - 1).min(entries.len().saturating_sub(1));
-            out.extend_from_slice(&entries.get(last).map_or([0u8; 16], |e| e.0));
-        }
-        out.extend(std::iter::repeat_n(0u8, blocks * 8));
-        let mut footer = vec![0u8; 8];
-        footer.extend_from_slice(&[1, 0, 0, (block_size / 1024) as u8, 4, 4, 16, 8]);
-        footer.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-        footer.extend_from_slice(&[0u8; 8]);
-        out.extend_from_slice(&footer);
-        super::super::archive::seal(&mut out);
-        out
-    }
-
-    fn file_index_bytes(entries: &[(EKey, u32)]) -> Vec<u8> {
-        let (block_size, entry_size) = (4096usize, 20usize);
-        let per_block = block_size / entry_size;
-        let blocks = entries.len().div_ceil(per_block).max(1);
-
-        let mut out = vec![0u8; blocks * block_size];
-        for (i, (ekey, size)) in entries.iter().enumerate() {
-            let at = (i / per_block) * block_size + (i % per_block) * entry_size;
-            out[at..at + 16].copy_from_slice(ekey);
-            out[at + 16..at + 20].copy_from_slice(&size.to_be_bytes());
-        }
-        for b in 0..blocks {
-            let last = ((b + 1) * per_block - 1).min(entries.len().saturating_sub(1));
-            out.extend_from_slice(&entries.get(last).map_or([0u8; 16], |e| e.0));
-        }
-        out.extend(std::iter::repeat_n(0u8, blocks * 8));
-        let mut footer = vec![0u8; 8];
-        footer.extend_from_slice(&[1, 0, 0, (block_size / 1024) as u8, 0, 4, 16, 8]);
-        footer.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-        footer.extend_from_slice(&[0u8; 8]);
-        out.extend_from_slice(&footer);
-        super::super::archive::seal(&mut out);
-        out
-    }
 
     fn located(archive: &str, entries: &[(EKey, u32, u32)], wanted: &[EKey]) -> Locations {
-        let index = ArchiveIndex::parse(&index_bytes(entries), archive).unwrap();
+        let index = ArchiveIndex::parse(&fixture::index(entries, 4096), archive).unwrap();
         let mut locations = Locations::default();
         locations.absorb(&index, &wanted.iter().copied().collect());
         locations
@@ -321,7 +272,7 @@ mod tests {
     }
 
     fn no_loose() -> FileIndex {
-        FileIndex::parse(&file_index_bytes(&[(key(200), 1)])).unwrap()
+        FileIndex::parse(&fixture::file_index(&[(key(200), 1)], 4096)).unwrap()
     }
 
     #[test]
@@ -415,7 +366,7 @@ mod tests {
     fn files_in_different_archives_never_share_a_request() {
         let keys = [key(1), key(2)];
         let mut locations = located("a", &[(key(1), 100, 0)], &keys);
-        let second = ArchiveIndex::parse(&index_bytes(&[(key(2), 100, 100)]), "b").unwrap();
+        let second = ArchiveIndex::parse(&fixture::index(&[(key(2), 100, 100)], 4096), "b").unwrap();
         locations.absorb(&second, &keys.iter().copied().collect());
 
         let plan = Plan::build(&want(&keys), &locations, &no_loose(), &HashMap::new(), |_| false, Options::default());
@@ -430,7 +381,7 @@ mod tests {
     fn a_loose_key_is_fetched_whole_and_an_unlocatable_one_is_reported() {
         let keys = [key(1), key(50), key(99)];
         let locations = located("a", &[(key(1), 100, 0)], &keys);
-        let loose = FileIndex::parse(&file_index_bytes(&[(key(50), 4096)])).unwrap();
+        let loose = FileIndex::parse(&fixture::file_index(&[(key(50), 4096)], 4096)).unwrap();
 
         let plan = Plan::build(&want(&keys), &locations, &loose, &HashMap::new(), |_| false, Options::default());
 

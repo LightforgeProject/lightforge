@@ -92,60 +92,40 @@ impl Lightforge {
     /// The dialog on top, if one is open, and what a click on the scrim
     /// around it sends.
     fn dialog(&self) -> Option<(Element<'_, Message>, Message)> {
-        let card = match (
-            &self.install_dialog,
-            &self.uninstall_dialog,
-            &self.cancel_dialog,
-            &self.downgrade_dialog,
-            &self.version_picker,
-            &self.addon_detail,
-            &self.report_dialog,
-            &self.game_settings,
-            &self.patch_notes,
-            &self.update_notice,
-        ) {
-            (Some(dialog), ..) => Some(self.install_card(dialog)),
-            (_, Some(dialog), ..) => Some(self.uninstall_card(dialog)),
-            (_, _, Some(dialog), ..) => Some(self.cancel_card(dialog)),
-            (_, _, _, Some(dialog), ..) => Some(self.downgrade_card(dialog)),
-            (_, _, _, _, Some(picker), ..) => Some(self.version_card(picker)),
-            (_, _, _, _, _, Some(detail), ..) => Some(self.detail_card(detail)),
-            (_, _, _, _, _, _, Some(dialog), ..) => Some(self.report_card(dialog)),
+        let top = self.top_dialog()?;
+        // Game Settings is the one card a click outside closes: it holds no
+        // half-finished input.
+        let settings_on_top = matches!(top, Dialog::GameSettings(_));
+        let card = match top {
+            Dialog::Stop(dialog) => self.stop_card(dialog),
+            Dialog::QuitClient(dialog) => self.quit_client_card(dialog),
+            Dialog::ModeRestart(on) => self.mode_restart_card(on),
+            Dialog::Version(dialog) => self.version_card_info(dialog),
+            Dialog::Modify(dialog) => self.modify_card(dialog),
+            Dialog::Install(dialog) => self.install_card(dialog),
+            Dialog::Uninstall(dialog) => self.uninstall_card(dialog),
+            Dialog::CancelDownload(dialog) => self.cancel_card(dialog),
+            Dialog::Downgrade(dialog) => self.downgrade_card(dialog),
+            Dialog::VersionPicker(picker) => self.version_card(picker),
+            Dialog::AddonDetail(detail) => self.detail_card(detail),
+            Dialog::Report(dialog) => self.report_card(dialog),
             // Closes on a click outside it, so a click inside that no control
             // wanted has to stop at the card, not reach the scrim.
-            (_, _, _, _, _, _, _, Some(settings), ..) => Some(
-                mouse_area(self.game_settings_card(settings)).on_press(Message::MenuClick).into(),
-            ),
-            // Last, under dialogs the user opened; notes before the update notice.
-            (.., Some(notes), _) => Some(self.patch_notes_card(notes)),
-            (.., Some(available)) => Some(self.update_card(available)),
-            _ => None,
+            Dialog::GameSettings(settings) => {
+                mouse_area(self.game_settings_card(settings)).on_press(Message::MenuClick).into()
+            }
+            Dialog::ProtonInstaller(tab) => self.proton_installer_card(tab),
+            Dialog::PatchNotes(notes) => self.patch_notes_card(notes),
+            Dialog::UpdateNotice(available) => self.update_card(available),
         };
-        let card = card
-            .or_else(|| self.stop_dialog.as_ref().map(|d| self.stop_card(d)))
-            .or_else(|| self.quit_client_dialog.as_ref().map(|d| self.quit_client_card(d)))
-            .or_else(|| self.mode_restart.map(|on| self.mode_restart_card(on)))
-            .or_else(|| self.version_dialog.as_ref().map(|d| self.version_card_info(d)))
-            .or_else(|| self.modify_dialog.as_ref().map(|d| self.modify_card(d)))
-            .or_else(|| self.proton_installer.map(|tab| self.proton_installer_card(tab)));
-        let settings_on_top = self.game_settings.is_some()
-            && self.install_dialog.is_none()
-            && self.uninstall_dialog.is_none()
-            && self.cancel_dialog.is_none()
-            && self.downgrade_dialog.is_none()
-            && self.version_picker.is_none()
-            && self.addon_detail.is_none()
-            && self.report_dialog.is_none();
         // A click no control in the dialog wanted closes a dropdown open in
         // it, as a click on a page does; otherwise it only stops at the dialog.
         let on_scrim = match (self.panel_open(), settings_on_top) {
             (true, _) => Message::Dismiss,
-            // Game Settings is the one card a click outside closes: it holds
-            // no half-finished input.
             (false, true) => Message::CloseGameSettings,
             (false, false) => Message::MenuClick,
         };
-        card.map(|card| (card, on_scrim))
+        Some((card, on_scrim))
     }
 }
 

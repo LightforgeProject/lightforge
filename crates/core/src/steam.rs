@@ -112,20 +112,21 @@ impl SteamRoot {
     }
 }
 
+/// Every quoted `"key" "value"` pair's value for `key` in a Valve KeyValues
+/// file. A line scan, not a parser: tolerant of schema changes.
+pub(crate) fn vdf_values<'a>(text: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
+    text.lines().filter_map(move |line| {
+        let mut parts = line.split('"').filter(|s| !s.trim().is_empty());
+        match (parts.next(), parts.next()) {
+            (Some(k), Some(value)) if k == key => Some(value),
+            _ => None,
+        }
+    })
+}
+
 /// Extract `"path"` values from a `libraryfolders.vdf`.
-///
-/// A line scan for one field, tolerant of schema changes.
 pub(crate) fn parse_library_paths(contents: &str) -> Vec<PathBuf> {
-    contents
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split('"').filter(|s| !s.trim().is_empty());
-            match (parts.next(), parts.next()) {
-                (Some("path"), Some(value)) => Some(PathBuf::from(value.replace("\\\\", "/"))),
-                _ => None,
-            }
-        })
-        .collect()
+    vdf_values(contents, "path").map(|value| PathBuf::from(value.replace("\\\\", "/"))).collect()
 }
 
 #[cfg(test)]

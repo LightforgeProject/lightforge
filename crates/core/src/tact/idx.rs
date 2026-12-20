@@ -105,13 +105,17 @@ pub struct Entry {
     pub size: u32,
 }
 
+/// Which bucket a 9-byte key belongs to: xor every key byte, fold to a
+/// nibble. Right for all 1,564,901 files of a real install.
+pub(crate) fn bucket_of(key: &[u8; 9]) -> u8 {
+    let x = key.iter().fold(0u8, |a, b| a ^ b);
+    (x & 0x0f) ^ (x >> 4)
+}
+
 impl Entry {
-    /// Which bucket this key belongs to: xor every key byte, fold to a nibble.
-    /// Right for all 1,564,901 files of a real install; archive markers sit
-    /// in every bucket regardless.
+    /// See [`bucket_of`]; archive markers sit in every bucket regardless.
     pub fn bucket(&self) -> u8 {
-        let x = self.key.iter().fold(0u8, |a, b| a ^ b);
-        (x & 0x0f) ^ (x >> 4)
+        bucket_of(&self.key)
     }
 
     /// Whether this is an archive marker, not a file.

@@ -12,7 +12,6 @@
 use std::collections::BTreeMap;
 
 use super::archive::FileIndex;
-use super::idx::Entry;
 use super::indices::Locations;
 use super::manifest::{DownloadEntry, DownloadManifest, Tag, TagSet};
 use super::storage::{EKey, Storage};
@@ -217,8 +216,7 @@ pub fn by_tag(
 
 /// Which store bucket a key would live in.
 fn bucket_of(ekey: &EKey) -> u8 {
-    let key: [u8; 9] = ekey[..9].try_into().expect("9 of 16 bytes");
-    Entry { key, archive_id: 0, offset: 0, size: 0 }.bucket()
+    super::idx::bucket_of(ekey[..9].try_into().expect("9 of 16 bytes"))
 }
 
 #[cfg(test)]
@@ -235,20 +233,7 @@ mod tests {
     /// An empty-but-valid file index: nothing here is testing the file index's
     /// own parsing, only that a key it does not list is reported as such.
     fn no_loose() -> FileIndex {
-        let (block_size, entry_size) = (4096usize, 20usize);
-        let mut out = vec![0u8; block_size];
-        out[..16].copy_from_slice(&key(200));
-        out[16..20].copy_from_slice(&1u32.to_be_bytes());
-        out.extend_from_slice(&key(200));
-        out.extend_from_slice(&[0u8; 8]);
-        let mut footer = vec![0u8; 8];
-        footer.extend_from_slice(&[1, 0, 0, (block_size / 1024) as u8, 0, 4, 16, 8]);
-        footer.extend_from_slice(&1u32.to_le_bytes());
-        footer.extend_from_slice(&[0u8; 8]);
-        out.extend_from_slice(&footer);
-        let _ = entry_size;
-        crate::tact::archive::seal(&mut out);
-        FileIndex::parse(&out).unwrap()
+        FileIndex::parse(&crate::tact::archive::fixture::file_index(&[(key(200), 1)], 4096)).unwrap()
     }
 
     fn want(entries: &[(u8, i8, u64)]) -> Vec<DownloadEntry> {

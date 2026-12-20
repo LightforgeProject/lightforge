@@ -409,11 +409,7 @@ pub fn adopt(plan: &Plan, layout: &Layout) -> Result<Adopted, AdoptError> {
 
 /// The Windows path an adopted install is recorded under.
 fn windows_wow_path(library: &Library) -> String {
-    format!("{}/{}", drive(&library.games_letter), WOW_DIR)
-}
-
-fn drive(letter: &str) -> String {
-    letter.trim_end_matches(':').to_uppercase() + ":"
+    format!("{}/{}", crate::library::drive(&library.games_letter), WOW_DIR)
 }
 
 /// Make a game Battle.net installed elsewhere visible to Lightforge's

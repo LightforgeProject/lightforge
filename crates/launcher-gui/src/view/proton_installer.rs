@@ -62,11 +62,7 @@ impl Lightforge {
             .align_y(Alignment::Center),
         );
 
-        container(content)
-            .width(Length::Fixed(680.0))
-            .padding(theme::LG)
-            .style(theme::dialog)
-            .into()
+        dialog_card(680.0, content)
     }
 
     fn explain<'a>(&self, words: &'static str) -> Element<'a, Message> {

@@ -230,7 +230,7 @@ pub async fn theme(
     let found: Vec<(ProductCode, PathBuf)> = codes
         .into_iter()
         .zip(fetched)
-        .filter_map(|(product, fetched)| Some((product, fetched.ok()??.path)))
+        .filter_map(|(product, fetched)| Some((product, fetched?.path)))
         .collect();
 
     // Decoded here, off the UI thread, so the dashboard never decodes on

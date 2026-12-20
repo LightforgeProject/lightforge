@@ -767,8 +767,8 @@ fn a_moved_game_s_update_history_goes_with_its_ledger() {
     let data = tempfile::tempdir().unwrap();
     let code = crate::product::ProductCode::ClassicEra;
     let (from, to) = (Path::new("/mnt/a/AddOns"), Path::new("/mnt/b/AddOns"));
-    Ledger::default().save(&ledger_path(data.path(), from, &code)).unwrap();
-    let history = |addons| crate::addons::history::History::path_for(&ledger_path(data.path(), addons, &code));
+    Ledger::default().save(&Ledger::path_for(data.path(), from, &code)).unwrap();
+    let history = |addons| crate::addons::history::History::path_for(&Ledger::path_for(data.path(), addons, &code));
     std::fs::write(history(from), "{}").unwrap();
 
     carry_ledger(data.path(), &code, from, to).unwrap();
@@ -785,13 +785,14 @@ fn a_moved_game_s_ledger_follows_its_addons_folder() {
     let to = Path::new("/mnt/b/World of Warcraft/_classic_era_/Interface/AddOns");
     let mut ledger = Ledger::default();
     ledger.addons.push(Record { folders: vec!["BigWigs".into()], ..Default::default() });
-    ledger.save(&ledger_path(data.path(), from, &code)).unwrap();
-    Ledger::default().save(&ledger_path(data.path(), to, &code)).unwrap();
+    ledger.save(&Ledger::path_for(data.path(), from, &code)).unwrap();
+    Ledger::default().save(&Ledger::path_for(data.path(), to, &code)).unwrap();
 
     carry_ledger(data.path(), &code, from, to).unwrap();
 
-    assert_eq!(Ledger::load(&ledger_path(data.path(), to, &code)).unwrap(), ledger, "it replaces the stale one there");
-    assert!(!ledger_path(data.path(), from, &code).exists());
+    let moved = Ledger::load(&Ledger::path_for(data.path(), to, &code)).unwrap();
+    assert_eq!(moved, ledger, "it replaces the stale one there");
+    assert!(!Ledger::path_for(data.path(), from, &code).exists());
 }
 
 #[test]
@@ -799,7 +800,7 @@ fn a_game_without_a_ledger_carries_nothing() {
     let data = tempfile::tempdir().unwrap();
     let code = crate::product::ProductCode::ClassicEra;
     carry_ledger(data.path(), &code, Path::new("/mnt/a/AddOns"), Path::new("/mnt/b/AddOns")).unwrap();
-    assert!(!ledger_path(data.path(), Path::new("/mnt/b/AddOns"), &code).exists());
+    assert!(!Ledger::path_for(data.path(), Path::new("/mnt/b/AddOns"), &code).exists());
 }
 
 #[test]
@@ -809,11 +810,11 @@ fn an_uninstalled_game_s_ledger_is_forgotten() {
     let addons = Path::new("/games/World of Warcraft/_classic_era_/Interface/AddOns");
     let mut ledger = Ledger::default();
     ledger.addons.push(Record { folders: vec!["QuestieDB".into()], ..Default::default() });
-    ledger.save(&ledger_path(data.path(), addons, &code)).unwrap();
+    ledger.save(&Ledger::path_for(data.path(), addons, &code)).unwrap();
 
     forget_ledger(data.path(), &code, addons).unwrap();
 
-    assert!(!ledger_path(data.path(), addons, &code).exists());
+    assert!(!Ledger::path_for(data.path(), addons, &code).exists());
 }
 
 #[tokio::test]

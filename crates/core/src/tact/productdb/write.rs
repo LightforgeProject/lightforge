@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::read::decode_install;
-use super::wire::{double_field, message_field, read_varint, string_field, varint_field};
+use super::wire::{double_field, message_field, string_field, varint_field, Fields, Wire};
 use super::{agent_tags, cpu_from_tags, io, locale_from_tags, ProductDbError};
 use crate::buildinfo::{self, BuildInfo};
 use crate::product::ProductCode;
@@ -269,31 +269,18 @@ struct Raw<'a> {
 /// Split a message into its fields without interpreting them. `None` for
 /// bytes that are not a field sequence: the caller then rewrites nothing.
 fn raw_fields(bytes: &[u8]) -> Option<Vec<Raw<'_>>> {
+    let mut fields = Fields::new(bytes);
     let mut found = Vec::new();
-    let mut at = 0usize;
-    while at < bytes.len() {
-        let start = at;
-        let (key, used) = read_varint(bytes.get(at..)?)?;
-        at += used;
-        let field = u32::try_from(key >> 3).ok()?;
-
-        let mut payload = None;
-        match key & 7 {
-            0 => at += read_varint(bytes.get(at..)?)?.1,
-            1 => at = at.checked_add(8).filter(|end| *end <= bytes.len())?,
-            2 => {
-                let (len, used) = read_varint(bytes.get(at..)?)?;
-                at += used;
-                let len = usize::try_from(len).ok()?;
-                let end = at.checked_add(len).filter(|end| *end <= bytes.len())?;
-                payload = Some(bytes.get(at..end)?);
-                at = end;
-            }
-            5 => at = at.checked_add(4).filter(|end| *end <= bytes.len())?,
-            // Groups are long gone from the wire format.
-            _ => return None,
-        }
-        found.push(Raw { field, bytes: bytes.get(start..at)?, payload });
+    while !fields.rest().is_empty() {
+        let start = bytes.len() - fields.rest().len();
+        // Bytes left that do not make a field: the message is malformed.
+        let (field, value) = fields.next()?;
+        let end = bytes.len() - fields.rest().len();
+        let payload = match value {
+            Wire::Bytes(payload) => Some(payload),
+            Wire::Scalar => None,
+        };
+        found.push(Raw { field, bytes: &bytes[start..end], payload });
     }
     Some(found)
 }
@@ -460,4 +447,26 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod raw_tests {
+    use super::*;
+
+    #[test]
+    fn each_field_keeps_the_exact_bytes_it_arrived_as() {
+        // Field 1 varint 150, field 2 "hi".
+        let message = [0x08, 0x96, 0x01, 0x12, 0x02, b'h', b'i'];
+        let fields = raw_fields(&message).unwrap();
+        assert_eq!(fields.iter().map(|f| (f.field, f.bytes)).collect::<Vec<_>>(), [
+            (1, &message[..3]),
+            (2, &message[3..]),
+        ]);
+        assert_eq!(fields[1].payload, Some(&b"hi"[..]));
+    }
+
+    #[test]
+    fn a_message_cut_off_inside_a_field_is_not_split() {
+        assert!(raw_fields(&[0x08, 0x96, 0x01, 0x12, 0x05, b'h']).is_none());
+    }
 }

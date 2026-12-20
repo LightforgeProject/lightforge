@@ -167,8 +167,7 @@ impl StoreWriter {
         let Ok(key) = <[u8; 9]>::try_from(&ekey[..9]) else {
             return false;
         };
-        let probe = Entry { key, archive_id: 0, offset: 0, size: 0 };
-        self.indices.get(&probe.bucket()).is_some_and(|i| i.lookup(&key).is_some())
+        self.indices.get(&idx::bucket_of(&key)).is_some_and(|i| i.lookup(&key).is_some())
     }
 
     /// Write one BLTE payload, as the CDN serves it, under its encoding key;
@@ -178,8 +177,7 @@ impl StoreWriter {
     #[allow(clippy::cast_possible_truncation, reason = "offset + total stays within max_archive, under 2^30")]
     pub fn write(&mut self, ekey: &EKey, blte: &[u8]) -> Result<Entry, WriteError> {
         if let Ok(key) = <[u8; 9]>::try_from(&ekey[..9]) {
-            let probe = Entry { key, archive_id: 0, offset: 0, size: 0 };
-            if let Some(existing) = self.indices.get(&probe.bucket()).and_then(|i| i.lookup(&key)) {
+            if let Some(existing) = self.indices.get(&idx::bucket_of(&key)).and_then(|i| i.lookup(&key)) {
                 return Ok(*existing);
             }
         }

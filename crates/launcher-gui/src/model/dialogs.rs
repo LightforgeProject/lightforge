@@ -273,3 +273,23 @@ pub(crate) struct VersionPicker {
     pub(crate) builds: Option<Vec<lightforge_core::addons::catalog::FileInfo>>,
     pub(crate) problem: Option<String>,
 }
+
+/// One open dialog, borrowed; see [`Lightforge::top_dialog`].
+pub(crate) enum Dialog<'a> {
+    Stop(&'a StopDialog),
+    QuitClient(&'a QuitClientDialog),
+    ModeRestart(bool),
+    Version(&'a VersionDialog),
+    Modify(&'a ModifyDialog),
+    Install(&'a InstallDialog),
+    Uninstall(&'a UninstallDialog),
+    CancelDownload(&'a CancelDialog),
+    Downgrade(&'a DowngradeDialog),
+    VersionPicker(&'a VersionPicker),
+    AddonDetail(&'a AddonDetail),
+    Report(&'a ReportDialog),
+    GameSettings(&'a GameSettings),
+    ProtonInstaller(ProtonCategory),
+    PatchNotes(&'a PatchNotes),
+    UpdateNotice(&'a lightforge_core::update::Available),
+}

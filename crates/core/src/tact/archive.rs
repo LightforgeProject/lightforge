@@ -50,10 +50,15 @@ pub struct Located {
 impl Located {
     /// The HTTP `Range` value for exactly this file; `None` for a zero size.
     pub fn range(&self) -> Option<String> {
-        // Inclusive end (RFC 9110); an off-by-one surfaces later as a BLTE decode error.
-        let last = u64::from(self.offset).checked_add(u64::from(self.size))?.checked_sub(1)?;
-        Some(format!("bytes={}-{last}", self.offset))
+        byte_range(self.offset, self.size)
     }
+}
+
+/// The HTTP `Range` value for `len` bytes from `offset`; `None` for none.
+pub(crate) fn byte_range(offset: u32, len: u32) -> Option<String> {
+    // Inclusive end (RFC 9110); an off-by-one surfaces later as a BLTE decode error.
+    let last = u64::from(offset).checked_add(u64::from(len))?.checked_sub(1)?;
+    Some(format!("bytes={offset}-{last}"))
 }
 
 /// A parsed archive index.
@@ -397,21 +402,26 @@ pub enum ArchiveError {
     NotAFileIndex { offset_bytes: usize },
 }
 
+/// Archive and file indices in the real container shape, for tests.
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) mod fixture {
+    use super::{seal, FOOTER_SIZE};
+    use crate::tact::storage::EKey;
 
-    fn key(n: u8) -> EKey {
-        let mut k = [0u8; 16];
-        // Never all-zero: that is the padding marker.
-        k[0] = n.max(1);
-        k[15] = n;
-        k
+    /// An archive index as the CDN serves it: `(key, size, offset)` rows.
+    pub(crate) fn index(entries: &[(EKey, u32, u32)], block_size: usize) -> Vec<u8> {
+        build(entries, block_size, true)
     }
 
-    /// Build an index in the real layout the CDN serves.
-    fn index(entries: &[(EKey, u32, u32)], block_size: usize) -> Vec<u8> {
-        let entry_size = 24;
+    /// The same container with the offset column absent, as `file-index` has it.
+    pub(crate) fn file_index(entries: &[(EKey, u32)], block_size: usize) -> Vec<u8> {
+        let rows: Vec<(EKey, u32, u32)> = entries.iter().map(|&(ekey, size)| (ekey, size, 0)).collect();
+        build(&rows, block_size, false)
+    }
+
+    #[allow(clippy::cast_possible_truncation, reason = "test geometries are small")]
+    fn build(entries: &[(EKey, u32, u32)], block_size: usize, offsets: bool) -> Vec<u8> {
+        let entry_size = if offsets { 24 } else { 20 };
         let per_block = block_size / entry_size;
         let blocks = entries.len().div_ceil(per_block).max(1);
 
@@ -420,7 +430,9 @@ mod tests {
             let at = (i / per_block) * block_size + (i % per_block) * entry_size;
             out[at..at + 16].copy_from_slice(ekey);
             out[at + 16..at + 20].copy_from_slice(&size.to_be_bytes());
-            out[at + 20..at + 24].copy_from_slice(&offset.to_be_bytes());
+            if offsets {
+                out[at + 20..at + 24].copy_from_slice(&offset.to_be_bytes());
+            }
         }
 
         // TOC: last key per block, then a checksum per block.
@@ -430,52 +442,11 @@ mod tests {
         }
         out.extend(std::iter::repeat_n(0u8, blocks * 8));
 
-        let mut footer = vec![0u8; 8]; // toc hash
-        footer.push(1); // version
-        footer.push(0);
-        footer.push(0);
-        footer.push((block_size / 1024) as u8);
-        footer.push(4); // offset bytes
-        footer.push(4); // size bytes
-        footer.push(16); // key size
-        footer.push(8); // checksum size
-        footer.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-        footer.extend_from_slice(&[0u8; 8]); // footer checksum
-        assert_eq!(footer.len(), FOOTER_SIZE);
-
-        out.extend_from_slice(&footer);
-        seal(&mut out);
-        out
-    }
-
-    /// The same container with the offset column absent, as `file-index` has it.
-    fn file_index(entries: &[(EKey, u32)], block_size: usize) -> Vec<u8> {
-        let entry_size = 20;
-        let per_block = block_size / entry_size;
-        let blocks = entries.len().div_ceil(per_block).max(1);
-
-        let mut out = vec![0u8; blocks * block_size];
-        for (i, (ekey, size)) in entries.iter().enumerate() {
-            let at = (i / per_block) * block_size + (i % per_block) * entry_size;
-            out[at..at + 16].copy_from_slice(ekey);
-            out[at + 16..at + 20].copy_from_slice(&size.to_be_bytes());
-        }
-
-        for b in 0..blocks {
-            let last = ((b + 1) * per_block - 1).min(entries.len().saturating_sub(1));
-            out.extend_from_slice(&entries.get(last).map_or([0u8; 16], |e| e.0));
-        }
-        out.extend(std::iter::repeat_n(0u8, blocks * 8));
-
+        // TOC hash, version 1, two reserved bytes, block KiB, offset, size,
+        // key and checksum widths, the count, and the footer's own checksum.
         let mut footer = vec![0u8; 8];
-        footer.push(1);
-        footer.push(0);
-        footer.push(0);
-        footer.push((block_size / 1024) as u8);
-        footer.push(0); // offset bytes: none
-        footer.push(4); // size bytes
-        footer.push(16); // key size
-        footer.push(8); // checksum size
+        let offset_bytes = if offsets { 4 } else { 0 };
+        footer.extend_from_slice(&[1, 0, 0, (block_size / 1024) as u8, offset_bytes, 4, 16, 8]);
         footer.extend_from_slice(&(entries.len() as u32).to_le_bytes());
         footer.extend_from_slice(&[0u8; 8]);
         assert_eq!(footer.len(), FOOTER_SIZE);
@@ -483,6 +454,20 @@ mod tests {
         out.extend_from_slice(&footer);
         seal(&mut out);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::{file_index, index};
+    use super::*;
+
+    fn key(n: u8) -> EKey {
+        let mut k = [0u8; 16];
+        // Never all-zero: that is the padding marker.
+        k[0] = n.max(1);
+        k[15] = n;
+        k
     }
 
     #[test]

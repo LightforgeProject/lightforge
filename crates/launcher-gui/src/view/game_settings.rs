@@ -50,7 +50,8 @@ impl Lightforge {
             ));
         }
 
-        container(
+        dialog_card(
+            680.0,
             column![
                 heading,
                 container(focus::region(
@@ -64,10 +65,6 @@ impl Lightforge {
             ]
             .spacing(theme::LG),
         )
-        .width(Length::Fixed(680.0))
-        .padding(theme::LG)
-        .style(theme::dialog)
-        .into()
     }
 
     /// A switch for a tool that may not be installed: dimmed, and said so,
@@ -342,13 +339,7 @@ impl Lightforge {
     fn game_group<'a>(&'a self, settings: &'a GameSettings) -> Element<'a, Message> {
         let can = self.can_maintain();
         let dir = self.layout.product_dir(&settings.code);
-        let shown = match std::env::var_os("HOME").filter(|home| !home.is_empty()) {
-            Some(home) => match dir.strip_prefix(&home) {
-                Ok(rest) => Path::new("~").join(rest).display().to_string(),
-                Err(_) => dir.display().to_string(),
-            },
-            None => dir.display().to_string(),
-        };
+        let shown = home_relative(&dir);
 
         let mut rows = vec![
             setting(
@@ -507,14 +498,6 @@ impl Lightforge {
             Kind::Managed => Unpinned::Default,
             Kind::HandOff => Unpinned::BattleNet,
         };
-        let builds: Vec<ProtonChoice> = std::iter::once(ProtonChoice(None, unpinned))
-            .chain(
-                self.setup
-                    .iter()
-                    .flat_map(|s| s.installed.iter())
-                    .map(|build| ProtonChoice(Some(build.version.clone()), unpinned)),
-            )
-            .collect();
         let pin = self.config.product(code).and_then(|p| p.profile.proton_ge_version.clone());
         let for_code = code.clone();
 
@@ -522,15 +505,9 @@ impl Lightforge {
             "Proton version",
             "The build this game starts with.",
             None,
-            self.picker(
-                "game settings proton".to_owned(),
-                builds,
-                Some(ProtonChoice(pin, unpinned)),
-                "",
-                move |choice| Message::PinProductProton(for_code.clone(), choice),
-                Length::Fixed(260.0),
-                theme::BODY,
-            ),
+            self.proton_picker("game settings proton".to_owned(), unpinned, pin, move |choice| {
+                Message::PinProductProton(for_code.clone(), choice)
+            }),
         )])
     }
 

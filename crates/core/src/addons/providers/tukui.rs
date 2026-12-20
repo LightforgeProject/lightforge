@@ -12,7 +12,7 @@ use super::{blank, missing, ProviderResult};
 use crate::addons::catalog::{Request, Resolved};
 use crate::net::Http;
 
-const ADDONS_URL: &str = "https://api.tukui.org/v1/addons";
+pub(crate) const ADDONS_URL: &str = "https://api.tukui.org/v1/addons";
 
 #[derive(Debug, Clone, Deserialize)]
 struct Addon {

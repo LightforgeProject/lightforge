@@ -113,8 +113,7 @@ impl Storage {
     pub fn locate(&self, ekey: &EKey) -> Option<&Entry> {
         let key: [u8; 9] = ekey[..9].try_into().expect("9 of 16 bytes");
         // The bucket is derived from the key, so only one index is consulted.
-        let entry = Entry { key, archive_id: 0, offset: 0, size: 0 };
-        self.indices.get(&entry.bucket())?.lookup(&key)
+        self.indices.get(&super::idx::bucket_of(&key))?.lookup(&key)
     }
 
     pub fn contains(&self, ekey: &EKey) -> bool {

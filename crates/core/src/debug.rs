@@ -439,13 +439,11 @@ pub fn log_environment() {
 }
 
 fn os_release() -> String {
-    std::fs::read_to_string("/etc/os-release")
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_owned()))
-        })
-        .unwrap_or_else(|| "unknown".to_owned())
+    let os = crate::runtime::OsRelease::read();
+    match os.pretty_name.is_empty() {
+        true => "unknown".to_owned(),
+        false => os.pretty_name,
+    }
 }
 
 fn kernel() -> String {

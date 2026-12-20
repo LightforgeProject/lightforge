@@ -395,7 +395,7 @@ impl Lightforge {
         if let Some(dirs) = &self.dirs {
             rows.push(setting(
                 "Settings file",
-                tilde(&dirs.config_file()),
+                home_relative(&dirs.config_file()),
                 None,
                 secondary("Open folder", Message::OpenConfigFolder).enabled(true),
             ));

@@ -231,7 +231,7 @@ impl Lightforge {
             status.prefix.is_ready(),
             "Wine prefix",
             match status.prefix.is_ready() {
-                true => tilde(&status.prefix.prefix),
+                true => home_relative(&status.prefix.prefix),
                 false => "not built, or the game link is missing".to_owned(),
             },
         ));
@@ -265,7 +265,7 @@ impl Lightforge {
                 status.battle_net,
                 "Battle.net",
                 match (status.battle_net, status.battle_net_wanted) {
-                    (true, _) => tilde(&self.layout.battle_net_dir()),
+                    (true, _) => home_relative(&self.layout.battle_net_dir()),
                     (false, true) => "not installed in the prefix".to_owned(),
                     (false, false) => "skipped: World of Warcraft only".to_owned(),
                 },

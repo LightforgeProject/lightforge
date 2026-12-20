@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use lightforge_core::addons::{self, manage, Ledger};
+use lightforge_core::addons::{self, Ledger};
 use lightforge_core::debug::scrub;
 
 use super::*;
@@ -53,7 +53,7 @@ fn addon_lines(layout: &Layout, code: &ProductCode) -> String {
     // must not change what it is reporting on.
     let ledger = AppDirs::discover()
         .ok()
-        .map(|dirs| manage::ledger_path(dirs.data_dir(), &dir, code))
+        .map(|dirs| Ledger::path_for(dirs.data_dir(), &dir, code))
         .map(|path| Ledger::load(&path));
     let ledger = match ledger {
         Some(Ok(ledger)) => ledger,

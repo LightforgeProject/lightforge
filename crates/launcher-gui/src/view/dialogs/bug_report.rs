@@ -162,7 +162,7 @@ impl Lightforge {
             )),
             ReportStage::TooSoon => Some((
                 "That exact report just went out. Add what changed, or close this.".to_owned(),
-                theme::PLAY,
+                theme::WARN,
             )),
             _ => None,
         } {
@@ -171,11 +171,7 @@ impl Lightforge {
 
         let actions = report_actions(dialog, writing);
 
-        container(column![section(title, body.into()), actions].spacing(theme::LG))
-            .width(Length::Fixed(560.0))
-            .padding(theme::LG)
-            .style(theme::dialog)
-            .into()
+        dialog_card(560.0, column![section(title, body.into()), actions].spacing(theme::LG))
     }
 
     /// The screenshot line of the bug report card.
@@ -234,10 +230,14 @@ impl Lightforge {
 
 /// Cancel, Send, and Copy once a send has failed; Close once it has arrived.
 fn report_actions(dialog: &ReportDialog, writing: bool) -> Element<'_, Message> {
-    let choice = |label: &'static str| {
-        button(text(label).size(theme::LABEL).width(Length::Fill).center())
-            .width(Length::Fixed(150.0))
-            .padding(theme::tap([theme::SM, theme::MD]))
+    let send_label = match dialog.stage {
+        ReportStage::Sending => "Sending…",
+        ReportStage::Failed => "Try again",
+        ReportStage::TooSoon => "Just sent",
+        _ => match dialog.kind {
+            ReportKind::Bug => "Send Bug Report",
+            ReportKind::Feedback => "Send Feedback",
+        },
     };
     // Once it has arrived there is nothing left to cancel, so the card
     // offers one button that says what it does.
@@ -247,7 +247,7 @@ fn report_actions(dialog: &ReportDialog, writing: bool) -> Element<'_, Message> 
             tappable(
                 "close",
                 Some(Message::ReportCancel),
-                choice("Close").style(theme::filled(theme::ACCENT)),
+                dialog_choice("Close", 150.0).style(theme::filled(theme::ACCENT)),
             ),
         ],
         _ => row![
@@ -257,26 +257,17 @@ fn report_actions(dialog: &ReportDialog, writing: bool) -> Element<'_, Message> 
                 ReportStage::Failed => tappable(
                     "copy report",
                     Some(Message::ReportCopy),
-                    choice("Copy report").style(theme::outlined),
+                    dialog_choice("Copy report", 150.0).style(theme::outlined),
                 ),
                 _ => Element::from(Space::new().width(Length::Shrink)),
             },
-            tappable("cancel", Some(Message::ReportCancel), choice("Cancel").style(theme::outlined)),
+            tappable("cancel", Some(Message::ReportCancel), dialog_choice("Cancel", 150.0).style(theme::outlined)),
             tappable(
                 "send",
                 // A description, a category, and for a bug a contact.
                 (writing && dialog.stage != ReportStage::TooSoon && dialog.can_send())
                     .then_some(Message::ReportSend),
-                choice(match dialog.stage {
-                    ReportStage::Sending => "Sending…",
-                    ReportStage::Failed => "Try again",
-                    ReportStage::TooSoon => "Just sent",
-                    _ => match dialog.kind {
-                        ReportKind::Bug => "Send Bug Report",
-                        ReportKind::Feedback => "Send Feedback",
-                    },
-                })
-                .style(theme::filled(theme::ACCENT)),
+                dialog_choice(send_label, 150.0).style(theme::filled(theme::ACCENT)),
             ),
         ],
     }

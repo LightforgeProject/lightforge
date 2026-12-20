@@ -14,10 +14,7 @@ impl Lightforge {
         Ok(match message {
             Message::CopyRuntimeCommand(command) => iced::clipboard::write(command),
 
-            Message::RecheckRuntime => Task::perform(
-                provision::status(self.layout.clone(), self.config.clone()),
-                |status| Message::SetupStatus(status.map(Box::new)),
-            ),
+            Message::RecheckRuntime => self.setup_status(),
 
             Message::SetupStatus(status) => {
                 let status = status.map(|boxed| *boxed);
@@ -111,10 +108,7 @@ impl Lightforge {
             // Quiet either way: it was nobody's request. A failure leaves the
             // build they have, and the next start asks again.
             Message::TestedProtonFetched(result) => match result {
-                Ok(()) => Task::perform(
-                    provision::status(self.layout.clone(), self.config.clone()),
-                    |status| Message::SetupStatus(status.map(Box::new)),
-                ),
+                Ok(()) => self.setup_status(),
                 Err(_) => Task::none(),
             },
 
@@ -287,10 +281,7 @@ impl Lightforge {
             Message::UseLocation => {
                 match self.relocate() {
                     Ok(()) => Task::batch([
-                        Task::perform(
-                            provision::status(self.layout.clone(), self.config.clone()),
-                            |status| Message::SetupStatus(status.map(Box::new)),
-                        ),
+                        self.setup_status(),
                         self.measure_storage(),
                         self.reload(self.selected.code.clone()),
                     ]),
@@ -394,10 +385,7 @@ impl Lightforge {
                         self.proton_notice = Some("installed".to_owned());
                         // What is installed just changed, so re-probe rather
                         // than editing the list we happen to be holding.
-                        let status = Task::perform(
-                            provision::status(self.layout.clone(), self.config.clone()),
-                            |status| Message::SetupStatus(status.map(Box::new)),
-                        );
+                        let status = self.setup_status();
                         match setup_again {
                             true => Task::batch([status, Task::done(Message::RunSetup)]),
                             false => status,
@@ -432,10 +420,7 @@ impl Lightforge {
                         self.proton_notice = Some(note);
                         // What is installed just changed, so re-probe rather
                         // than editing the list we happen to be holding.
-                        return Ok(Task::perform(
-                            provision::status(self.layout.clone(), self.config.clone()),
-                            |status| Message::SetupStatus(status.map(Box::new)),
-                        ));
+                        return Ok(self.setup_status());
                     }
                     Err(e) => self.proton_notice = Some(e),
                 }

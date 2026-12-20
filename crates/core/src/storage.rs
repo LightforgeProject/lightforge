@@ -3,8 +3,6 @@
 //! Read-only apart from [`clear_cache`] and [`clear_library`], which never
 //! touch game files.
 
-use std::ffi::CString;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::fsutil::dir_size;
@@ -345,19 +343,8 @@ const SHADER_CACHE_DIR: &str = "dxvk";
 #[allow(clippy::useless_conversion)]
 pub fn disk(path: &Path) -> Result<Disk, StorageError> {
     let existing = path.ancestors().find(|p| p.exists()).unwrap_or(Path::new("/"));
-    let err = |source| StorageError::Disk { path: existing.to_path_buf(), source };
-
-    let c_path = CString::new(existing.as_os_str().as_bytes())
-        .map_err(|e| err(std::io::Error::new(std::io::ErrorKind::InvalidInput, e)))?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: `c_path` is a valid NUL-terminated string and `stat` is a
-    // correctly sized out-parameter that statvfs fully initialises on success.
-    let rc = unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) };
-    if rc != 0 {
-        return Err(err(std::io::Error::last_os_error()));
-    }
-    // SAFETY: statvfs returned 0, so the struct is initialised.
-    let stat = unsafe { stat.assume_init() };
+    let stat = crate::fsutil::statvfs(existing)
+        .map_err(|source| StorageError::Disk { path: existing.to_path_buf(), source })?;
     let block = u64::from(stat.f_frsize);
     Ok(Disk {
         total: u64::from(stat.f_blocks) * block,
@@ -369,16 +356,7 @@ pub fn disk(path: &Path) -> Result<Disk, StorageError> {
 /// `noexec`.
 pub(crate) fn is_noexec(path: &Path) -> std::io::Result<bool> {
     let existing = path.ancestors().find(|p| p.exists()).unwrap_or(Path::new("/"));
-    let c_path = CString::new(existing.as_os_str().as_bytes())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: as in `disk`.
-    let rc = unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: statvfs returned 0, so the struct is initialised.
-    Ok(unsafe { stat.assume_init() }.f_flag & libc::ST_NOEXEC != 0)
+    Ok(crate::fsutil::statvfs(existing)?.f_flag & libc::ST_NOEXEC != 0)
 }
 
 /// Whether nothing is installed under this library root, so moving it is
@@ -395,10 +373,11 @@ pub fn holds_wow(layout: &Layout, library: &crate::library::Library) -> bool {
     library.state().is_present() && !is_empty_dir(&layout.wow_install_in(library))
 }
 
-/// Whether a directory has nothing of ours in it.
+/// Whether a directory has nothing of ours in it. Missing counts as empty;
+/// unreadable does not, so nothing is written over what could not be seen.
 ///
 /// The library's own marker does not count.
-fn is_empty_dir(dir: &Path) -> bool {
+pub(crate) fn is_empty_dir(dir: &Path) -> bool {
     match std::fs::read_dir(dir) {
         Ok(entries) => entries
             .flatten()

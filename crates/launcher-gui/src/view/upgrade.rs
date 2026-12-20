@@ -57,11 +57,6 @@ impl Lightforge {
             body = body.push(line);
         }
 
-        let choice = |label: &'static str| {
-            button(text(label).size(theme::LABEL).width(Length::Fill).center())
-                .width(Length::Fixed(150.0))
-                .padding(theme::tap([theme::SM, theme::MD]))
-        };
         let busy = self.upgrading();
         let later = (!busy).then_some(Message::DismissUpdate);
         let mut actions = row![
@@ -69,14 +64,14 @@ impl Lightforge {
             self.ring(
                 focus::Target::UpdateLater,
                 later.clone(),
-                choice("Not now").style(theme::outlined).on_press_maybe(later),
+                dialog_choice("Not now", 150.0).style(theme::outlined).on_press_maybe(later),
             ),
         ]
         .spacing(theme::SM)
         .align_y(Alignment::Center);
         // The release page is the main answer only when there is nothing to
         // press; next to a button that updates, it is the way to read first.
-        let release = choice("See the release").on_press_maybe((!busy).then_some(Message::OpenReleases));
+        let release = dialog_choice("See the release", 150.0).on_press_maybe((!busy).then_some(Message::OpenReleases));
         let release = match main {
             Some(_) => release.style(theme::outlined),
             None => release.style(theme::filled(theme::ACCENT)),
@@ -90,15 +85,11 @@ impl Lightforge {
             actions = actions.push(tappable(
                 "update",
                 Some(message.clone()),
-                choice(label).style(theme::filled(theme::ACCENT)),
+                dialog_choice(label, 150.0).style(theme::filled(theme::ACCENT)),
             ));
         }
 
-        container(column![section("Update available".to_owned(), body.into()), actions].spacing(theme::LG))
-            .width(Length::Fixed(600.0))
-            .padding(theme::LG)
-            .style(theme::dialog)
-            .into()
+        dialog_card(600.0, column![section("Update available".to_owned(), body.into()), actions].spacing(theme::LG))
     }
 
     /// Before anything was pressed: what this copy's route will do.

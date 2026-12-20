@@ -123,19 +123,11 @@ impl Lightforge {
     /// Remove only takes the tile out of the band; never the last one.
     pub(crate) fn tile_menu_panel(&self, line: &ProductLine) -> Element<'_, Message> {
         let elsewhere = self.lines().iter().any(|other| other != line);
-        let face = row![
-            image(close_icon())
-                .width(Length::Fixed(MENU_GLYPH))
-                .height(Length::Fixed(MENU_GLYPH))
-                .opacity(if elsewhere { 1.0_f32 } else { 0.4_f32 }),
-            text("Remove from list").size(theme::BODY).color_maybe((!elsewhere).then_some(theme::MUTED)),
-        ]
-        .spacing(theme::SM)
-        .align_y(Alignment::Center);
-        let entry = button(face.width(Length::Fill))
-            .padding(theme::tap([theme::XS, theme::SM]))
-            .style(theme::ghost)
-            .on_press_maybe(elsewhere.then(|| Message::RemoveProduct(line.head())));
+        let entry = self.menu_entry(
+            close_icon(),
+            "Remove from list",
+            elsewhere.then(|| Message::RemoveProduct(line.head())),
+        );
         container(column![entry].width(Length::Fixed(200.0)))
             .padding(theme::SM)
             .style(theme::menu)
@@ -343,11 +335,7 @@ fn running_dot<'a>(colour: iced::Color) -> Element<'a, Message> {
     container(Space::new())
         .width(Length::Fixed(RUNNING_DOT))
         .height(Length::Fixed(RUNNING_DOT))
-        .style(move |_| container::Style {
-            background: Some(colour.into()),
-            border: iced::border::rounded(RUNNING_DOT / 2.0),
-            ..container::Style::default()
-        })
+        .style(theme::dot(colour))
         .into()
 }
 

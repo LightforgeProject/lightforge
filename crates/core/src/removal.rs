@@ -162,7 +162,7 @@ mod tests {
         let layout = two_games(dir.path());
         let data_dir = dir.path().join("data");
         let addons_dir = layout.wow_install(&ProductCode::ClassicEra).join("_classic_era_/Interface/AddOns");
-        let ledger = crate::addons::manage::ledger_path(&data_dir, &addons_dir, &ProductCode::ClassicEra);
+        let ledger = crate::addons::Ledger::path_for(&data_dir, &addons_dir, &ProductCode::ClassicEra);
         std::fs::create_dir_all(ledger.parent().unwrap()).unwrap();
         std::fs::write(&ledger, "").unwrap();
 

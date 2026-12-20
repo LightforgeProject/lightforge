@@ -253,19 +253,9 @@ impl Lightforge {
             self.pump(),
             self.check_client(),
             self.reload(self.selected.code.clone()),
-            Task::perform(
-                tasks::game_families(
-                    self.layout.clone(),
-                    self.config.prefix_user.clone(),
-                    self.config.region,
-                ),
-                |families| Message::FamiliesRead(Box::new(families)),
-            ),
+            self.read_families(),
             // And what it installed: only Agent's registry knows.
-            Task::perform(
-                tasks::installed_versions(self.layout.clone()),
-                Message::InstalledVersions,
-            ),
+            self.read_installed_versions(),
         ])
     }
 

@@ -117,8 +117,8 @@ impl Lightforge {
         .into()
     }
 
-    /// A build picker for one row.
-    fn proton_picker(
+    /// A build picker for one game: "no pin" first, then every installed build.
+    pub(crate) fn proton_picker(
         &self,
         key: String,
         unpinned: Unpinned,

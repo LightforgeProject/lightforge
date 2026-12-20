@@ -63,10 +63,7 @@ impl Lightforge {
                             self.status = format!("uninstalled {label}: freed {}", size_of(freed));
                         }
                         Task::batch([
-                            Task::perform(
-                                tasks::installed_versions(self.layout.clone()),
-                                Message::InstalledVersions,
-                            ),
+                            self.read_installed_versions(),
                             self.reload_if_showing(&code),
                             self.pump(),
                         ])

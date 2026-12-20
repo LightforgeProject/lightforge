@@ -88,7 +88,7 @@ impl Lightforge {
                     });
                     setting(
                         item.label.clone(),
-                        tilde(&item.path),
+                        home_relative(&item.path),
                         None,
                         // The button's slot is kept on every row, so the
                         // sizes line up whether or not there is one.
@@ -137,7 +137,7 @@ impl Lightforge {
         library: &'a storage::LibraryUsage,
         same_disk_as: Option<&'a str>,
     ) -> Element<'a, Message> {
-        let mut card = column![drive_title(library), muted(tilde(&library.path), theme::LABEL)]
+        let mut card = column![drive_title(library), muted(home_relative(&library.path), theme::LABEL)]
             .spacing(theme::SM)
             .extend(drive_space(library, same_disk_as));
         // Only when true: an unclaimed library can still hold games.
@@ -161,8 +161,8 @@ impl Lightforge {
         let mut card = column![setting_group([setting(
             "Wine prefix and Battle.net",
             match self.layout.prefix_away() {
-                true => format!("{} is not there; is its drive mounted?", tilde(&prefix.path)),
-                false => format!("{}, {}{free}", tilde(&prefix.path), size_of(prefix.bytes)),
+                true => format!("{} is not there; is its drive mounted?", home_relative(&prefix.path)),
+                false => format!("{}, {}{free}", home_relative(&prefix.path), size_of(prefix.bytes)),
             },
             None,
             row![

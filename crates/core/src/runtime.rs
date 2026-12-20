@@ -219,6 +219,19 @@ pub struct Remedy {
     pub note: Option<String>,
 }
 
+impl Remedy {
+    /// "on <distro>: <command> (<note>)", or what of it there is. `None`
+    /// when nothing useful is known.
+    pub fn sentence(&self) -> Option<String> {
+        match (&self.command, &self.note) {
+            (Some(command), Some(note)) => Some(format!("on {}: {command} ({note})", self.distro)),
+            (Some(command), None) => Some(format!("on {}: {command}", self.distro)),
+            (None, Some(note)) => Some(note.clone()),
+            (None, None) => None,
+        }
+    }
+}
+
 /// The relevant fields of `/etc/os-release`, and whether the system is an
 /// image-based one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -670,7 +683,8 @@ mod remedy_tests {
 /// `toolmanifest.vdf`: `4183110` (Steam Linux Runtime 4.0) for GE-Proton 11.
 fn required_runtime(proton_root: &Path) -> Option<u32> {
     let text = std::fs::read_to_string(proton_root.join("toolmanifest.vdf")).ok()?;
-    vdf_value(&text, "require_tool_appid")?.parse().ok()
+    let appid = crate::steam::vdf_values(&text, "require_tool_appid").next()?.parse().ok();
+    appid
 }
 
 /// The runtime's entry point, if Steam has `appid` installed in any of
@@ -681,7 +695,8 @@ fn find_steam_runtime(libraries: &[PathBuf], appid: u32) -> Option<PathBuf> {
         let steamapps = library.join("steamapps");
         let manifest =
             std::fs::read_to_string(steamapps.join(format!("appmanifest_{appid}.acf"))).ok()?;
-        let entry = steamapps.join("common").join(vdf_value(&manifest, "installdir")?).join("_v2-entry-point");
+        let installdir = crate::steam::vdf_values(&manifest, "installdir").next()?;
+        let entry = steamapps.join("common").join(installdir).join("_v2-entry-point");
         entry.is_file().then_some(entry)
     })
 }
@@ -757,17 +772,6 @@ fn has_32bit(ldconfig: &str, lib: &str) -> bool {
             let tag = rest.trim_start();
             tag.starts_with("(libc6)") || tag.starts_with("(libc6, ")
         })
-    })
-}
-
-/// One quoted `"key" "value"` pair from a Valve KeyValues file, by key.
-fn vdf_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    text.lines().find_map(|line| {
-        let mut parts = line.split('"').filter(|s| !s.trim().is_empty());
-        match (parts.next(), parts.next()) {
-            (Some(k), Some(value)) if k == key => Some(value),
-            _ => None,
-        }
     })
 }
 

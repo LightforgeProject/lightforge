@@ -100,6 +100,20 @@ pub fn decode_bundled(bytes: &'static [u8]) -> Handle {
     }
 }
 
+/// [`decode_bundled`] for a one-colour mark, redrawn in `color`: the alpha
+/// is the shape, so only the colour of each pixel changes.
+pub fn decode_bundled_in(bytes: &'static [u8], color: iced::Color) -> Handle {
+    let Ok(decoded) = image::load_from_memory(bytes) else {
+        return decode_bundled(bytes);
+    };
+    let mut rgba = decoded.into_rgba8();
+    let [r, g, b, _] = color.into_rgba8();
+    for pixel in rgba.pixels_mut() {
+        pixel.0[..3].copy_from_slice(&[r, g, b]);
+    }
+    Handle::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
+}
+
 /// A product wordmark, cropped to the pixels that are actually drawn.
 ///
 /// Every logo shares a 704x440 canvas, but the marks inside differ (127px to

@@ -126,13 +126,6 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl Ledger {
-    /// Drop records none of whose folders is left in `addons_dir`. Deleted by
-    /// hand, an addon would still read as installed and up to date, and
-    /// installing it again would do nothing.
-    pub fn forget_missing(&mut self, addons_dir: &Path) {
-        self.addons.retain(|record| record.folders.iter().any(|folder| addons_dir.join(folder).is_dir()));
-    }
-
     /// Folders records from more than one provider claim, with those
     /// providers. Each record's update writes the folder, so the two overwrite
     /// each other and removing one takes the other's files.
@@ -217,8 +210,10 @@ impl Ledger {
     }
 
     /// Drop records whose folders have all vanished from disk (deleted by
-    /// hand, lost to a reinstall). One folder left keeps the record. Only
-    /// against a directory that can be read: an offline library says nothing.
+    /// hand, lost to a reinstall), returning their names. Left in, an addon
+    /// would read as installed and up to date, and installing it again would
+    /// do nothing. One folder left keeps the record. Only against a directory
+    /// that can be read: an offline library says nothing.
     pub fn prune_missing(&mut self, addons_dir: &Path) -> Vec<String> {
         let mut dropped = Vec::new();
         self.addons.retain(|record| {
@@ -574,7 +569,7 @@ mod tests {
         let mut ledger = Ledger {
             addons: vec![record("Questie", &["Questie", "QuestieTrace"]), record("QuestieDB", &["QuestieDB"])],
         };
-        ledger.forget_missing(addons.path());
+        ledger.prune_missing(addons.path());
         assert_eq!(ledger.addons.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Questie"]);
     }
 

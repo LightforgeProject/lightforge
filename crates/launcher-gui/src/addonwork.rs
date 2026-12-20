@@ -99,7 +99,7 @@ pub async fn list(layout: Layout, code: ProductCode) -> Listing {
         let installed = addons::scan(&dir, &addons::Client::of(&code, version.as_deref())).unwrap_or_default();
         let path = AppDirs::discover()
             .ok()
-            .map(|dirs| manage::ledger_path(dirs.data_dir(), &dir, &code));
+            .map(|dirs| Ledger::path_for(dirs.data_dir(), &dir, &code));
         // An unreadable ledger is said, not shown as "nothing managed".
         let (mut ledger, problem) = match path.as_ref().map(|path| Ledger::load(path)) {
             Some(Ok(ledger)) => (ledger, None),
@@ -496,15 +496,8 @@ fn options(
     channel: Channel,
 ) -> Option<Options> {
     let dirs = AppDirs::discover().ok()?;
-    Some(Options {
-        flavor: addons::flavor_of(code).to_owned(),
-        addons_dir: layout.addons_dir(code),
-        ledger_path: manage::ledger_path(dirs.data_dir(), &layout.addons_dir(code), code),
-        pinned,
-        reinstall: false,
-        channel,
-        backup: Some(crate::tasks::settings_backup(layout, &dirs, code)),
-    })
+    let keep = crate::tasks::backup_keep(&dirs);
+    Some(Options { pinned, ..Options::for_game(layout, &dirs, code, channel, keep) })
 }
 
 /// What reaches the addon providers: the client, and the catalogue the
@@ -558,7 +551,7 @@ pub async fn update(
 /// fetches them again.
 fn installed_ledger(dirs: &AppDirs, layout: &Layout, code: &ProductCode) -> Result<Ledger, Problem> {
     let dir = layout.addons_dir(code);
-    let mut ledger = Ledger::load(&manage::ledger_path(dirs.data_dir(), &dir, code))
+    let mut ledger = Ledger::load(&Ledger::path_for(dirs.data_dir(), &dir, code))
         .map_err(|e| Problem::of(&e))?;
     ledger.prune_missing(&dir);
     Ok(ledger)
@@ -592,7 +585,7 @@ pub async fn auto_update(
     };
     if in_game {
         let skipped = history::Run::problem(Trigger::Automatic, "skipped: a game was running".to_owned());
-        History::record(&manage::ledger_path(dirs.data_dir(), &layout.addons_dir(&code), &code), skipped);
+        History::record(&Ledger::path_for(dirs.data_dir(), &layout.addons_dir(&code), &code), skipped);
         return Ok(AutoPass::Skipped);
     }
     let mode = Mode { trigger: Trigger::Automatic, ..Mode::default() };
@@ -881,7 +874,7 @@ pub async fn reinstall_one(
     tx: tokio::sync::watch::Sender<Progress>,
 ) -> Result<Report, Problem> {
     let dirs = AppDirs::discover().map_err(|e| Problem::of(&e))?;
-    let ledger = Ledger::load(&manage::ledger_path(dirs.data_dir(), &layout.addons_dir(&code), &code))
+    let ledger = Ledger::load(&Ledger::path_for(dirs.data_dir(), &layout.addons_dir(&code), &code))
         .map_err(|e| Problem::of(&e))?;
     let pinned_file = ledger.find(&provider, &id).and_then(|record| record.pinned.clone());
 

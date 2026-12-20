@@ -22,13 +22,10 @@ impl Lightforge {
                     .style(theme::outlined),
             ),
         ];
-        container(
+        dialog_card(
+            560.0,
             column![section(dialog.label.clone(), body.into()), actions].spacing(theme::LG),
         )
-        .width(Length::Fixed(560.0))
-        .padding(theme::LG)
-        .style(theme::dialog)
-        .into()
     }
 
     /// The cog's "Modify Install": the language the game is installed in.
@@ -58,30 +55,26 @@ impl Lightforge {
             ),
         ]
         .spacing(theme::MD);
-        let choice = |label: &'static str| {
-            button(text(label).size(theme::LABEL).width(Length::Fill).center())
-                .width(Length::Fixed(170.0))
-                .padding(theme::tap([theme::SM, theme::MD]))
-        };
         let actions = row![
             Space::new().width(Length::Fill),
-            tappable("modify cancel", Some(Message::ModifyCancel), choice("Cancel").style(theme::outlined)),
+            tappable(
+                "modify cancel",
+                Some(Message::ModifyCancel),
+                dialog_choice("Cancel", 170.0).style(theme::outlined),
+            ),
             tappable(
                 "modify start",
                 changed.then_some(Message::ModifyStart),
-                choice("Start Update").style(theme::filled(theme::UPDATE)),
+                dialog_choice("Start Update", 170.0).style(theme::filled(theme::UPDATE)),
             ),
         ]
         .spacing(theme::SM)
         .align_y(Alignment::Center);
-        container(
+        dialog_card(
+            560.0,
             column![section(format!("Modify {}", dialog.label), body.into()), actions]
                 .spacing(theme::LG),
         )
-        .width(Length::Fixed(560.0))
-        .padding(theme::LG)
-        .style(theme::dialog)
-        .into()
     }
 
     /// The builds one addon offers, for choosing an older one.

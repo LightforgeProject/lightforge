@@ -495,30 +495,19 @@ pub(crate) fn blte_fault(blte: &[u8], key: &[u8; KEY_SIZE]) -> Option<Fault> {
         return Some(Fault::WrongPayload);
     }
 
-    let stride = match table.get(8) {
-        Some(0x0f) => 24,
-        Some(0x10) => 40,
-        _ => return Some(Fault::MalformedBlte),
-    };
-    let count = table
-        .get(9..12)
-        .map(|c| (c[0] as usize) << 16 | (c[1] as usize) << 8 | c[2] as usize);
-    let Some(count) = count.filter(|&n| 12 + n * stride == header_size) else {
+    let Ok(chunks) = super::blte::chunks(table) else {
         return Some(Fault::MalformedBlte);
     };
 
     let mut at = header_size;
-    for i in 0..count {
-        let row = 12 + i * stride;
-        let size = be32(row).expect("inside a table whose length was checked");
-        let want = &table[row + 8..row + 24];
-        let Some(chunk) = blte.get(at..at + size) else {
+    for chunk in chunks {
+        let Some(bytes) = blte.get(at..at + chunk.compressed) else {
             return Some(Fault::MalformedBlte);
         };
-        if md5::compute(chunk).0[..] != want[..] {
+        if md5::compute(bytes).0 != *chunk.md5 {
             return Some(Fault::BadChunk);
         }
-        at += size;
+        at += chunk.compressed;
     }
     (at != blte.len()).then_some(Fault::MalformedBlte)
 }

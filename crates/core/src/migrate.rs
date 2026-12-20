@@ -26,6 +26,7 @@ use crate::library::Library;
 use crate::net::Http;
 use crate::paths::Layout;
 use crate::product::ProductCode;
+use crate::storage::is_empty_dir;
 use crate::tact::download::Cancel;
 use crate::tact::entry::Header;
 use crate::tact::idx::{Entry, CASC_ENTRY_HEADER};
@@ -422,10 +423,6 @@ fn nearest_existing(path: &Path) -> PathBuf {
 }
 
 /// Missing counts as empty.
-fn is_empty_dir(path: &Path) -> bool {
-    std::fs::read_dir(path).map_or(true, |mut entries| entries.next().is_none())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

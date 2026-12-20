@@ -150,14 +150,15 @@ pub struct HostTools {
 
 impl HostTools {
     pub fn detect() -> Self {
+        let cards = crate::debug::cards();
         Self {
             game_performance: on_path("game-performance"),
             mangohud: on_path("mangohud"),
             wayland: std::env::var_os("WAYLAND_DISPLAY").is_some(),
             nvidia: crate::debug::nvidia_version()
                 .and_then(|version| version.split('.').next()?.parse().ok()),
-            hybrid: is_hybrid(&crate::debug::cards()),
-            nvidia_card: crate::debug::cards().iter().any(|card| is_nvidia(card)),
+            hybrid: is_hybrid(&cards),
+            nvidia_card: cards.iter().any(|card| is_nvidia(card)),
         }
     }
 

@@ -80,12 +80,28 @@ impl Lightforge {
                 self.save_config();
                 // Nothing is fetched here: the new default applies at the next
                 // pass, which is also the first time it could matter.
-                Task::perform(
-                    addonwork::list(self.layout.clone(), self.selected.code.clone()),
-                    |listing| Message::AddonsListed(Box::new(listing)),
-                )
+                self.relist_addons()
             }
             other => return Err(other),
+        })
+    }
+
+    /// Mark an addon run as started, its report to land on `tab`, and return
+    /// the sender its progress goes through.
+    fn start_addon_run(&mut self, tab: AddonTab) -> tokio::sync::watch::Sender<addonwork::Progress> {
+        let (tx, rx) = tokio::sync::watch::channel(addonwork::Progress::default());
+        self.addon_rx = Some(rx);
+        self.addons_busy = true;
+        self.addon_report = None;
+        self.addon_report_tab = tab;
+        self.error = None;
+        tx
+    }
+
+    /// Re-read the selected game's addons from disk and its ledger.
+    fn relist_addons(&self) -> Task<Message> {
+        Task::perform(addonwork::list(self.layout.clone(), self.selected.code.clone()), |listing| {
+            Message::AddonsListed(Box::new(listing))
         })
     }
 
@@ -107,10 +123,7 @@ impl Lightforge {
         if let Err(e) = edit(&options) {
             self.error = Some(Problem::of(&e));
         }
-        Task::perform(
-            addonwork::list(self.layout.clone(), self.selected.code.clone()),
-            |listing| Message::AddonsListed(Box::new(listing)),
-        )
+        self.relist_addons()
     }
 
     /// Taking in hand-installed addons, and importing or exporting a list.
@@ -145,10 +158,7 @@ impl Lightforge {
                             1 => format!("{} is now managed, automatic updates off", adopted[0].name),
                             n => format!("{n} addons are now managed, automatic updates off"),
                         });
-                        Task::perform(
-                            addonwork::list(self.layout.clone(), self.selected.code.clone()),
-                            |listing| Message::AddonsListed(Box::new(listing)),
-                        )
+                        self.relist_addons()
                     }
                     Err(e) => {
                         self.error = Some(e.into());
@@ -170,12 +180,7 @@ impl Lightforge {
                 if token.is_empty() {
                     return Ok(Task::none());
                 }
-                let (tx, rx) = tokio::sync::watch::channel(addonwork::Progress::default());
-                self.addon_rx = Some(rx);
-                self.addons_busy = true;
-                self.addon_report = None;
-                self.addon_report_tab = AddonTab::Import;
-                self.error = None;
+                let tx = self.start_addon_run(AddonTab::Import);
 
                 Task::perform(
                     addonwork::import(
@@ -261,12 +266,7 @@ impl Lightforge {
                     return Ok(Task::none());
                 }
                 self.version_picker = None;
-                let (tx, rx) = tokio::sync::watch::channel(addonwork::Progress::default());
-                self.addon_rx = Some(rx);
-                self.addons_busy = true;
-                self.addon_report = None;
-                self.addon_report_tab = AddonTab::Mine;
-                self.error = None;
+                let tx = self.start_addon_run(AddonTab::Mine);
 
                 Task::perform(
                     addonwork::install_version(
@@ -286,12 +286,7 @@ impl Lightforge {
                 if self.addons_locked() {
                     return Ok(Task::none());
                 }
-                let (tx, rx) = tokio::sync::watch::channel(addonwork::Progress::default());
-                self.addon_rx = Some(rx);
-                self.addons_busy = true;
-                self.addon_report = None;
-                self.addon_report_tab = self.addon_tab;
-                self.error = None;
+                let tx = self.start_addon_run(self.addon_tab);
 
                 Task::perform(
                     addonwork::install_one(
@@ -312,12 +307,7 @@ impl Lightforge {
                     return Ok(Task::none());
                 }
                 self.addon_menu_open = None;
-                let (tx, rx) = tokio::sync::watch::channel(addonwork::Progress::default());
-                self.addon_rx = Some(rx);
-                self.addons_busy = true;
-                self.addon_report = None;
-                self.addon_report_tab = AddonTab::Mine;
-                self.error = None;
+                let tx = self.start_addon_run(AddonTab::Mine);
 
                 Task::perform(
                     addonwork::reinstall_one(
@@ -366,10 +356,7 @@ impl Lightforge {
                 }
                 // Even a pass that installed nothing may have added to the
                 // history, which comes with the listing.
-                tasks.push(Task::perform(
-                    addonwork::list(self.layout.clone(), self.selected.code.clone()),
-                    |listing| Message::AddonsListed(Box::new(listing)),
-                ));
+                tasks.push(self.relist_addons());
 
                 // Whoever was waiting on this can go now.
                 if let Some((what, code)) = self.launch_after_addons.take() {
@@ -394,12 +381,7 @@ impl Lightforge {
                 if self.addons_locked() {
                     return Ok(Task::none());
                 }
-                let (tx, rx) = tokio::sync::watch::channel(addonwork::Progress::default());
-                self.addon_rx = Some(rx);
-                self.addons_busy = true;
-                self.addon_report = None;
-                self.addon_report_tab = AddonTab::Mine;
-                self.error = None;
+                let tx = self.start_addon_run(AddonTab::Mine);
 
                 Task::perform(
                     addonwork::update(
@@ -423,10 +405,7 @@ impl Lightforge {
                         let installed = &self.addon_report.as_ref().expect("just set").installed;
                         self.updates.retain(|u| !installed.contains(&u.name));
                         // The list on screen is now stale in both directions.
-                        Task::perform(
-                            addonwork::list(self.layout.clone(), self.selected.code.clone()),
-                            |listing| Message::AddonsListed(Box::new(listing)),
-                        )
+                        self.relist_addons()
                     }
                     Err(e) => {
                         self.error = Some(e);
@@ -510,10 +489,7 @@ impl Lightforge {
                     Ok(folders) => self.status = format!("removed {}", folders.join(", ")),
                     Err(e) => self.error = Some(e.into()),
                 }
-                Task::perform(
-                    addonwork::list(self.layout.clone(), self.selected.code.clone()),
-                    |listing| Message::AddonsListed(Box::new(listing)),
-                )
+                self.relist_addons()
             }
 
             Message::AddonTab(tab) => {

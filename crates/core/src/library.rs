@@ -271,7 +271,7 @@ impl Library {
 }
 
 /// `"d:"` → `"D:"`, the spelling a Windows path wants.
-fn drive(letter: &str) -> String {
+pub(crate) fn drive(letter: &str) -> String {
     letter.trim_end_matches(':').to_uppercase() + ":"
 }
 

@@ -1,6 +1,7 @@
 //! The body of each step.
 
 use super::view::{mark, note};
+use crate::widgets::{hairline, BROWSE_MARK};
 use super::*;
 // Named, not globbed: std's own `column!` would otherwise win the glob.
 use iced::widget::column;
@@ -385,10 +386,10 @@ pub(super) fn games<'a>(app: &'a Lightforge) -> Element<'a, Message> {
         let mark: Element<Message> = match app.tile_art(&entry.line) {
             Some(mark) => image(mark.handle.clone())
                 .content_fit(ContentFit::Contain)
-                .width(Length::Fixed(28.0))
-                .height(Length::Fixed(28.0))
+                .width(Length::Fixed(BROWSE_MARK))
+                .height(Length::Fixed(BROWSE_MARK))
                 .into(),
-            None => Space::new().width(Length::Fixed(28.0)).into(),
+            None => Space::new().width(Length::Fixed(BROWSE_MARK)).into(),
         };
         let mut facts = column![text(entry.label.clone()).size(theme::BODY)];
         if app.installed_versions.contains_key(entry.code.as_str()) {
@@ -510,9 +511,7 @@ pub(super) fn done<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, M
 
     // Asked once, here, below the help links.
     body = body.push(
-        container(Space::new().height(Length::Fixed(1.0)))
-            .width(Length::Fill)
-            .style(theme::divider),
+        hairline(),
     );
     body = body.push(
         container(

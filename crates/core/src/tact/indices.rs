@@ -298,6 +298,7 @@ pub fn prune_unnamed(install: &Path) -> Result<u64, IndexError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tact::archive::fixture;
     use std::collections::HashSet;
 
     /// An install whose one product's CDN config names `named`, with an
@@ -353,33 +354,6 @@ mod tests {
         k
     }
 
-    /// An archive index with the real container shape around the entries.
-    fn index_bytes(entries: &[(super::super::storage::EKey, u32, u32)]) -> Vec<u8> {
-        let (block_size, entry_size) = (4096usize, 24usize);
-        let per_block = block_size / entry_size;
-        let blocks = entries.len().div_ceil(per_block).max(1);
-
-        let mut out = vec![0u8; blocks * block_size];
-        for (i, (ekey, size, offset)) in entries.iter().enumerate() {
-            let at = (i / per_block) * block_size + (i % per_block) * entry_size;
-            out[at..at + 16].copy_from_slice(ekey);
-            out[at + 16..at + 20].copy_from_slice(&size.to_be_bytes());
-            out[at + 20..at + 24].copy_from_slice(&offset.to_be_bytes());
-        }
-        for b in 0..blocks {
-            let last = ((b + 1) * per_block - 1).min(entries.len().saturating_sub(1));
-            out.extend_from_slice(&entries.get(last).map_or([0u8; 16], |e| e.0));
-        }
-        out.extend(std::iter::repeat_n(0u8, blocks * 8));
-
-        let mut footer = vec![0u8; 8];
-        footer.extend_from_slice(&[1, 0, 0, (block_size / 1024) as u8, 4, 4, 16, 8]);
-        footer.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-        footer.extend_from_slice(&[0u8; 8]);
-        out.extend_from_slice(&footer);
-        super::super::archive::seal(&mut out);
-        out
-    }
 
     #[test]
     fn a_cached_index_is_recognised_only_at_the_declared_size() {
@@ -398,7 +372,7 @@ mod tests {
     fn a_damaged_cached_index_of_the_right_size_is_fetched_again() {
         let dir = scratch("damaged");
         let cache = IndexCache::new(&dir);
-        let mut bytes = index_bytes(&[(key(1), 100, 30)]);
+        let mut bytes = fixture::index(&[(key(1), 100, 30)], 4096);
         let name = super::super::archive::seal(&mut bytes);
         cache.store(&name, &bytes).unwrap();
         let size = Some(bytes.len() as u64);
@@ -414,7 +388,7 @@ mod tests {
     fn an_index_round_trips_through_the_cache_under_agents_own_name() {
         let dir = scratch("roundtrip");
         let cache = IndexCache::new(&dir);
-        let mut bytes = index_bytes(&[(key(1), 100, 30), (key(2), 200, 130)]);
+        let mut bytes = fixture::index(&[(key(1), 100, 30), (key(2), 200, 130)], 4096);
         let name = super::super::archive::seal(&mut bytes);
         cache.store(&name, &bytes).unwrap();
 
@@ -432,7 +406,7 @@ mod tests {
     #[test]
     fn locations_keep_only_wanted_keys() {
         let index = ArchiveIndex::parse(
-            &index_bytes(&[(key(1), 10, 0), (key(2), 20, 10), (key(3), 30, 30)]),
+            &fixture::index(&[(key(1), 10, 0), (key(2), 20, 10), (key(3), 30, 30)], 4096),
             "archive-a",
         )
         .unwrap();
@@ -450,8 +424,8 @@ mod tests {
 
     #[test]
     fn a_key_in_two_archives_keeps_the_first() {
-        let first = ArchiveIndex::parse(&index_bytes(&[(key(1), 10, 0)]), "archive-a").unwrap();
-        let second = ArchiveIndex::parse(&index_bytes(&[(key(1), 99, 500)]), "archive-b").unwrap();
+        let first = ArchiveIndex::parse(&fixture::index(&[(key(1), 10, 0)], 4096), "archive-a").unwrap();
+        let second = ArchiveIndex::parse(&fixture::index(&[(key(1), 99, 500)], 4096), "archive-b").unwrap();
         let wanted: HashSet<_> = [key(1)].into_iter().collect();
 
         let mut locations = Locations::default();

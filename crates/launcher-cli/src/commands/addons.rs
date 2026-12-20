@@ -7,22 +7,17 @@ pub(crate) async fn addon_adopt(ctx: Ctx, code: ProductCode, path: Option<PathBu
     let Ctx { layout, config, dirs } = ctx;
     use lightforge_core::addons::catalog::Catalog;
     use lightforge_core::addons::manage;
-    use lightforge_core::addons::{self};
     use lightforge_core::net::Http;
 
     let dir = path.unwrap_or_else(|| layout.addons_dir(&code));
+    let ours = update_options(&layout, &dirs, &config, &code);
     let options = manage::Options {
-        flavor: addons::flavor_of(&code).to_owned(),
-        addons_dir: dir.clone(),
-        ledger_path: ledger
-            .unwrap_or_else(|| manage::ledger_path(dirs.data_dir(), &dir, &code)),
-        pinned: false,
-        reinstall: false,
-        channel: config.addon_channel,
+        ledger_path: ledger.unwrap_or_else(|| lightforge_core::addons::Ledger::path_for(dirs.data_dir(), &dir, &code)),
         // A directory given by hand may not belong to this game, and
         // its settings are not the ones an update there could touch.
-        backup: (dir == layout.addons_dir(&code))
-            .then(|| settings_backup(&layout, &dirs, &config, &code)),
+        backup: ours.backup.filter(|_| dir == ours.addons_dir),
+        addons_dir: dir,
+        ..ours
     };
     let client = Some(Catalog::new(addon_origin(catalog.as_deref(), &config)));
     let http = Http::new().context("http client")?;
@@ -49,12 +44,11 @@ pub(crate) async fn addon_fingerprints(ctx: Ctx, code: ProductCode, path: Option
     let Ctx { layout, config, dirs } = ctx;
     use lightforge_core::addons::catalog::Catalog;
     use lightforge_core::addons::install::Ledger;
-    use lightforge_core::addons::manage;
     use lightforge_core::addons::{self, fingerprint};
     use lightforge_core::net::Http;
 
     let dir = path.unwrap_or_else(|| layout.addons_dir(&code));
-    let ledger = Ledger::load(&manage::ledger_path(dirs.data_dir(), &dir, &code))
+    let ledger = Ledger::load(&Ledger::path_for(dirs.data_dir(), &dir, &code))
         .unwrap_or_default();
 
     // What the catalog says each folder of each installed build
@@ -138,7 +132,8 @@ pub(crate) fn addons(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, token: 
     println!();
 
     // What Lightforge installed and tracks, beside what each TOC declares.
-    let ledger = addons::install::Ledger::load(&addons::manage::ledger_path(dirs.data_dir(), &dir, &code)).unwrap_or_default();
+    use addons::install::Ledger;
+    let ledger = Ledger::load(&Ledger::path_for(dirs.data_dir(), &dir, &code)).unwrap_or_default();
     for addon in &installed {
         let mut ids: Vec<String> = addon
             .ids
@@ -230,25 +225,13 @@ pub(crate) async fn addon_search(ctx: Ctx, query: String, code: ProductCode, lim
 }
 
 pub(crate) async fn addon_install(ctx: Ctx, id: String, provider: String, code: ProductCode, catalog: Option<String>) -> Result<()> {
-    use lightforge_core::addons::{self, catalog::Catalog, catalog::Request, manage};
+    use lightforge_core::addons::{catalog::Catalog, catalog::Request, manage};
     use lightforge_core::net::Http;
 
     let Ctx { layout, config, dirs } = ctx;
     let (provider, id) = provider_and_id(provider, id);
     let catalog = Some(Catalog::new(addon_origin(catalog.as_deref(), &config)));
-    let options = manage::Options {
-        flavor: addons::flavor_of(&code).to_owned(),
-        addons_dir: layout.addons_dir(&code),
-        ledger_path: manage::ledger_path(
-            dirs.data_dir(),
-            &layout.addons_dir(&code),
-            &code,
-        ),
-        pinned: false,
-        reinstall: false,
-        channel: config.addon_channel,
-        backup: Some(settings_backup(&layout, &dirs, &config, &code)),
-    };
+    let options = update_options(&layout, &dirs, &config, &code);
 
     // install_all fills the channel in from the ledger or the default.
     let requests = vec![Request { provider, id, version_id: None, channel: None }];
@@ -289,15 +272,7 @@ pub(crate) async fn addon_import(ctx: Ctx, token: String, code: ProductCode, cat
 
     // Optional now: the keyless providers work without it.
     let catalog = Some(Catalog::new(addon_origin(catalog.as_deref(), &config)));
-    let options = manage::Options {
-        flavor: addons::flavor_of(&code).to_owned(),
-        addons_dir: layout.addons_dir(&code),
-        ledger_path: manage::ledger_path(dirs.data_dir(), &layout.addons_dir(&code), &code),
-        pinned: false,
-        reinstall: false,
-        channel: config.addon_channel,
-        backup: Some(settings_backup(&layout, &dirs, &config, &code)),
-    };
+    let options = update_options(&layout, &dirs, &config, &code);
     println!("addons dir      {}", options.addons_dir.display());
     println!("flavor          {}\n", options.flavor);
 
@@ -403,16 +378,7 @@ pub(crate) async fn addon_pass_before_play(config: &Config, layout: &Layout, dir
 
 /// What both `addon-update` and the pass before `play` update with.
 fn update_options(layout: &Layout, dirs: &AppDirs, config: &Config, code: &ProductCode) -> lightforge_core::addons::manage::Options {
-    use lightforge_core::addons::{self, manage};
-    manage::Options {
-        flavor: addons::flavor_of(code).to_owned(),
-        addons_dir: layout.addons_dir(code),
-        ledger_path: manage::ledger_path(dirs.data_dir(), &layout.addons_dir(code), code),
-        pinned: false,
-        reinstall: false,
-        channel: config.addon_channel,
-        backup: Some(settings_backup(layout, dirs, config, code)),
-    }
+    lightforge_core::addons::manage::Options::for_game(layout, dirs, code, config.addon_channel, config.backup_keep)
 }
 
 pub(crate) fn backup_list(ctx: Ctx, code: ProductCode) -> Result<()> {
@@ -478,19 +444,11 @@ pub(crate) fn backup_restore(ctx: Ctx, which: String, code: ProductCode, account
 }
 
 pub(crate) fn addon_remove(ctx: Ctx, id: String, provider: String, code: ProductCode) -> Result<()> {
-    use lightforge_core::addons::{self, manage};
+    use lightforge_core::addons::manage;
 
     let Ctx { layout, config, dirs } = ctx;
     let (provider, id) = provider_and_id(provider, id);
-    let options = manage::Options {
-        flavor: addons::flavor_of(&code).to_owned(),
-        addons_dir: layout.addons_dir(&code),
-        ledger_path: manage::ledger_path(dirs.data_dir(), &layout.addons_dir(&code), &code),
-        pinned: false,
-        reinstall: false,
-        channel: config.addon_channel,
-        backup: Some(settings_backup(&layout, &dirs, &config, &code)),
-    };
+    let options = update_options(&layout, &dirs, &config, &code);
 
     let removed = manage::remove(&options, &provider, &id)?;
     match removed.is_empty() {

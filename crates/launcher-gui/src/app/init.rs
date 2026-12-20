@@ -273,14 +273,8 @@ impl Lightforge {
         self.restore_queue();
 
         // What is provisioned decides which screen opens.
-        let probe = Task::perform(
-            provision::status(self.layout.clone(), self.config.clone()),
-            |status| Message::SetupStatus(status.map(Box::new)),
-        );
-        let installed = Task::perform(
-            tasks::installed_versions(self.layout.clone()),
-            Message::InstalledVersions,
-        );
+        let probe = self.setup_status();
+        let installed = self.read_installed_versions();
         let codes = Task::perform(
             tasks::known_codes(self.layout.clone(), self.config.prefix_user.clone()),
             Message::KnownCodes,
@@ -292,11 +286,7 @@ impl Lightforge {
         // What was downloading when the app closed carries on, as it does in
         // Battle.net.
         let resume = self.pump();
-        // Which tile each product belongs to, for the games Battle.net runs.
-        let families = Task::perform(
-            tasks::game_families(self.layout.clone(), self.config.prefix_user.clone(), self.config.region),
-            |families| Message::FamiliesRead(Box::new(families)),
-        );
+        let families = self.read_families();
         // Once: the flag is written when the wizard ends.
         let first_run = match self.config.setup_complete {
             true => Task::none(),

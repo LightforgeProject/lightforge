@@ -230,7 +230,7 @@ impl Lightforge {
                         let told = self.notify_unseen(&code, "is ready to play", installed.clone());
                         note(self, installed);
                         // The download registered it with Battle.net: PLAY's route can change.
-                        let registry = Task::perform(tasks::installed_versions(self.layout.clone()), Message::InstalledVersions);
+                        let registry = self.read_installed_versions();
                         Task::batch([self.pump(), self.reload_if_showing(&code), told, registry])
                     }
                     Ok(done) if done.cancelled => {
@@ -346,10 +346,7 @@ impl Lightforge {
                     }
                 }
                 Task::batch([
-                    Task::perform(
-                        tasks::installed_versions(self.layout.clone()),
-                        Message::InstalledVersions,
-                    ),
+                    self.read_installed_versions(),
                     self.reload_if_showing(&code),
                     self.pump(),
                 ])

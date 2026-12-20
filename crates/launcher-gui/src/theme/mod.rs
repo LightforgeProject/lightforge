@@ -53,7 +53,7 @@ pub const INSTALL: Color = rgb(0x4F, 0xC3, 0xF7);
 /// the same spot.
 pub const UPDATE: Color = rgb(0xA7, 0x8B, 0xFA);
 
-/// The launch button, and nothing else.
+/// The launch button, and the splash spinner that leads to it.
 ///
 /// The midpoint of the wordmark's two golds (`#FABD2F`, `#D79921`).
 pub const PLAY: Color = rgb(0xE9, 0xAB, 0x28);

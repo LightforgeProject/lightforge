@@ -95,23 +95,26 @@ fn copy_entries(from: &Path, to: &Path) -> Result<(), (PathBuf, io::Error)> {
     Ok(())
 }
 
-/// Whether `path`'s filesystem is mounted read-only, as an image-based
-/// system's root is. `false` when it cannot be asked.
-pub(crate) fn read_only(path: &Path) -> bool {
+/// The filesystem facts for `path`, which must exist.
+pub(crate) fn statvfs(path: &Path) -> io::Result<libc::statvfs> {
     use std::os::unix::ffi::OsStrExt;
 
-    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: `c_path` is NUL-terminated and `stat` is a correctly sized
     // out-parameter that statvfs fills on success.
     if unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) } != 0 {
-        return false;
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: statvfs returned 0, so the struct is initialised.
-    let stat = unsafe { stat.assume_init() };
-    stat.f_flag & libc::ST_RDONLY != 0
+    Ok(unsafe { stat.assume_init() })
+}
+
+/// Whether `path`'s filesystem is mounted read-only, as an image-based
+/// system's root is. `false` when it cannot be asked.
+pub(crate) fn read_only(path: &Path) -> bool {
+    statvfs(path).is_ok_and(|stat| stat.f_flag & libc::ST_RDONLY != 0)
 }
 
 /// Recursive size, best-effort: an unreadable entry counts as nothing rather

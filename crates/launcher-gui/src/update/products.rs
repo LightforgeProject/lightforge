@@ -254,10 +254,7 @@ impl Lightforge {
                 self.manager_open = false;
                 // Read on open, so the list says what is already on the
                 // machine without anything running in the background.
-                Task::perform(
-                    tasks::installed_versions(self.layout.clone()),
-                    Message::InstalledVersions,
-                )
+                self.read_installed_versions()
             }
             other => return Err(other),
         })
@@ -295,18 +292,8 @@ impl Lightforge {
                     // The game families come from the client's cached
                     // catalogue, which the same session fills.
                     true => Task::batch([
-                        Task::perform(
-                            tasks::installed_versions(self.layout.clone()),
-                            Message::InstalledVersions,
-                        ),
-                        Task::perform(
-                            tasks::game_families(
-                                self.layout.clone(),
-                                self.config.prefix_user.clone(),
-                                self.config.region,
-                            ),
-                            |families| Message::FamiliesRead(Box::new(families)),
-                        ),
+                        self.read_installed_versions(),
+                        self.read_families(),
                     ]),
                     false => Task::none(),
                 }
