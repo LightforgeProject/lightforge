@@ -117,8 +117,8 @@ imperative: `feat:`, `fix:`, `perf:`, `refactor:`, `chore:`, `docs:`.
 
 Lightforge manages the prefix, the files and the process **around** the game,
 never anything inside it. No reading or writing the game's memory, no
-injection, no patching the client, no automated play, and nothing that
-touches credentials or authentication tokens.
+injection, no patching the client, no automated play, and nothing that reads
+a password.
 
 I won't merge a pull request that crosses this line, no matter how good it is.
 If you're not sure, ask before you start. [DISCLAIMER.md](DISCLAIMER.md)

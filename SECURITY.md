@@ -64,9 +64,8 @@ Worth stating so nobody spends an evening on them:
   A bug report goes out only when somebody fills in
   the dialog and presses Send, and the dialog shows the whole payload first.
   See [DISCLAIMER.md](DISCLAIMER.md#what-leaves-your-machine).
-- **Lightforge never handles credentials.** There's no login path, no token
-  storage, no interception of Battle.net's sign-in. There is nothing in the
-  process to steal.
+- **Lightforge never sees your password.** You type it into Blizzard's own
+  sign-in page.
 
 ## How downloads are trusted
 

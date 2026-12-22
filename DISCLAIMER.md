@@ -43,12 +43,6 @@ otherwise do with your hands. Not "we don't currently" — this is a design rule
 the project is built around, and a feature that needed to cross it wouldn't
 get written.
 
-**It never handles your credentials.** There is no single-sign-on path, no
-token storage, no interception of the login flow, nothing that touches a
-password. You sign in to Battle.net in Blizzard's own window, exactly as you
-would without me. Lightforge couldn't log in as you if it wanted to; it has
-nothing to log in with.
-
 It does read one thing Battle.net leaves on disk: the client's cached copy of
 Blizzard's public game catalogue, for game names, which tile a game belongs to,
 and a pre-install's release date. It skips anything in it that depends on your

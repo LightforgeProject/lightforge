@@ -500,7 +500,7 @@ gilrs) and nothing else; Vulkan, Wayland and X11 are all loaded at runtime.
 
 - **Linux only.** No Windows build, and no abstraction layer for one.
 - **WoW first.** Other Blizzard games are handed off to Battle.net.
-- **Nothing inside the game.** No memory access, no injection, no handling of
-  credentials; see [DISCLAIMER.md](DISCLAIMER.md). This rule shapes the whole
+- **Nothing inside the game.** No memory access, no injection; see
+  [DISCLAIMER.md](DISCLAIMER.md). This rule shapes the whole
   architecture: everything here is about files, prefixes and processes,
   because that's all Lightforge is allowed to touch.

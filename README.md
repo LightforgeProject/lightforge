@@ -175,8 +175,8 @@ Steam, Lutris or a system Wine.
 
 ## What it doesn't do
 
-- **No credential handling.** You sign in to Battle.net yourself, in
-  Blizzard's own window.
+- **It never sees your password.** You type it into Blizzard's own sign-in
+  page.
 - **It never touches the running game.** No memory reads, no injection.
   Lightforge manages the prefix, the files and the process around `Wow.exe`,
   never inside it.
