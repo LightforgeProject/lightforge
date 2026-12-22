@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/launcher-cli", "crates/launcher-gui"]
+members = ["crates/bnet", "crates/core", "crates/gamelogin", "crates/launcher-cli", "crates/launcher-gui"]
 exclude = ["vendor"]
 
 # Clicks landing off target on Wayland; vendor/iced_winit/PATCHED.md says why
@@ -21,7 +21,9 @@ repository = "https://git.tuxcore.pro/kenny/lightforge.git"
 homepage = "https://github.com/LightforgeProject/lightforge"
 
 [workspace.dependencies]
+lightforge-bnet = { path = "crates/bnet" }
 lightforge-core = { path = "crates/core" }
+lightforge-gamelogin = { path = "crates/gamelogin" }
 
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
@@ -63,6 +65,17 @@ open = "5"
 # than the default `tokio` feature only to leave zbus exactly as iced already
 # builds it, so this adds no second D-Bus stack.
 ashpd = { version = "0.12", default-features = false, features = ["async-std"] }
+# The session's keyring. 5.x and not 6, which wants zbus 6 beside iced's and
+# ashpd's 5: a second D-Bus stack. Its Rust crypto, so nothing links OpenSSL.
+secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
+# Blizzard's login server speaks protobuf over a WebSocket. TLS is ours
+# (`bnet::server`), on the rustls and ring that reqwest already brings.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+getrandom = "0.4"
+zeroize = "1"
+windows-sys = "0.61"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 sha2 = "0.10"
 # Default features are deliberately off, and **no transport feature at all**:

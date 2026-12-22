@@ -3,7 +3,14 @@
 use super::{beside_gui, owe_gui_client, print_preflight, proton_runner, warn_on_downgrade};
 use crate::*;
 
-pub(crate) async fn play(ctx: Ctx, code: ProductCode, proton: Option<String>, dry_run: bool) -> Result<()> {
+pub(crate) async fn play(
+    ctx: Ctx,
+    code: ProductCode,
+    proton: Option<String>,
+    dry_run: bool,
+    signed_in: bool,
+    wow_account: Option<String>,
+) -> Result<()> {
     use lightforge_core::backup;
     use lightforge_core::launch::{DirectLaunch, LaunchError};
     use lightforge_core::preflight::{NoDownloads, Preflight};
@@ -17,7 +24,7 @@ pub(crate) async fn play(ctx: Ctx, code: ProductCode, proton: Option<String>, dr
             super::addons::addon_pass_before_play(&config, &layout, &dirs, &code).await;
         }
     }
-    let launch = match DirectLaunch::plan(&config, &layout, &dirs, &code, proton.as_deref()) {
+    let mut launch = match DirectLaunch::plan(&config, &layout, &dirs, &code, proton.as_deref()) {
         Err(e @ LaunchError::NoProton) => anyhow::bail!("{e}: run `lightforge proton-install`"),
         planned => planned?,
     };
@@ -49,7 +56,17 @@ pub(crate) async fn play(ctx: Ctx, code: ProductCode, proton: Option<String>, dr
         Err(e) => eprintln!("warning: settings not backed up: {}", lightforge_core::error::chain(&e)),
     }
 
+    let game = launch.exe.clone();
+    let handoff = match signed_in {
+        true => Some(super::account::hand_over(&mut launch, &layout, &code, wow_account.as_deref()).await?),
+        false => None,
+    };
+    let started = std::time::SystemTime::now();
     let status = launch.command().status().context("launching the game")?;
+    drop(handoff);
+    if signed_in && lightforge_bnet::launch::was_refused(&game, started) {
+        eprintln!("warning: the game did not accept the sign-in and asked for its own");
+    }
     match status.code() {
         Some(0) | None => println!("exited"),
         Some(code) => println!("exited with code {code}"),

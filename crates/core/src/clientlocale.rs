@@ -6,6 +6,11 @@
 use std::io;
 use std::path::Path;
 
+/// The language the client shows, once it has one.
+pub fn get(config_wtf: &Path) -> Option<String> {
+    crate::cvars::get(config_wtf, "textLocale")
+}
+
 /// Point `config_wtf` at `locale` atomically, keeping every other line.
 pub fn set(config_wtf: &Path, locale: &str) -> io::Result<()> {
     crate::cvars::set(config_wtf, &[("textLocale", locale), ("audioLocale", locale)])
@@ -14,7 +19,7 @@ pub fn set(config_wtf: &Path, locale: &str) -> io::Result<()> {
 /// [`set`], unless the client already has a language: a first start then
 /// skips the client's own picker, and a language chosen in game stays.
 pub fn seed(config_wtf: &Path, locale: &str) -> io::Result<()> {
-    if crate::cvars::get(config_wtf, "textLocale").is_some() {
+    if get(config_wtf).is_some() {
         return Ok(());
     }
     set(config_wtf, locale)

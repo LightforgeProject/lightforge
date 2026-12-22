@@ -189,6 +189,23 @@ impl Layout {
         resolve_windows_in(&self.dosdevices(), windows)
     }
 
+    /// The other way round: `path` on the most specific drive that holds it,
+    /// as Wine picks one, so a game keeps [`Layout::wow_drive`].
+    pub fn windows_path(&self, path: &Path) -> String {
+        let dosdevices = self.dosdevices();
+        let drives = std::fs::read_dir(&dosdevices).into_iter().flatten().flatten().filter_map(|entry| {
+            let drive = entry.file_name().into_string().ok().filter(|name| name.len() == 2 && name.ends_with(':'))?;
+            let root = resolve_windows_in(&dosdevices, &drive)?;
+            let rest = path.strip_prefix(&root).ok()?.to_path_buf();
+            Some((root.components().count(), drive, rest))
+        });
+        // Wine always has `Z:`; without it the whole path is still right.
+        let (_, drive, rest) = drives
+            .max_by_key(|(depth, ..)| *depth)
+            .unwrap_or_else(|| (0, "z:".to_owned(), path.strip_prefix("/").unwrap_or(path).to_path_buf()));
+        format!("{}\\{}", drive.to_ascii_uppercase(), rest.to_string_lossy().replace('/', "\\"))
+    }
+
     /// `drive_c/Program Files (x86)`
     pub(crate) fn program_files_x86(&self) -> PathBuf {
         self.drive_c().join(WINDOWS_PROGRAM_FILES)
@@ -835,5 +852,20 @@ mod exe_tests {
     fn an_empty_install_still_names_a_plausible_binary() {
         let (_t, layout, code) = layout_with("wow_classic_era", &[]);
         assert_eq!(layout.wow_exe(&code).file_name().unwrap(), "WowClassic.exe");
+    }
+
+    #[test]
+    fn a_path_is_named_on_the_most_specific_drive() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::with_root(dir.path());
+        let games = dir.path().join("games");
+        std::fs::create_dir_all(layout.dosdevices()).unwrap();
+        for (drive, target) in [("c:", Path::new("../drive_c")), ("z:", Path::new("/")), ("d:", &games.join("WoW")), ("e:", &games)] {
+            std::os::unix::fs::symlink(target, layout.dosdevices().join(drive)).unwrap();
+        }
+        assert_eq!(layout.windows_path(&games.join("WoW/_retail_/Wow.exe")), r"D:\_retail_\Wow.exe");
+        assert_eq!(layout.windows_path(&games.join("Hearthstone")), r"E:\Hearthstone");
+        assert_eq!(layout.windows_path(&layout.drive_c().join("x")), r"C:\x");
+        assert_eq!(layout.windows_path(Path::new("/run/user/1000/a.json")), r"Z:\run\user\1000\a.json");
     }
 }

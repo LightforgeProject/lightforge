@@ -110,7 +110,32 @@ pub(crate) enum Command {
         /// Print what would run and exit.
         #[arg(long)]
         dry_run: bool,
+        /// Start World of Warcraft signed in, after `account-sign-in`.
+        #[arg(long, hide = true, conflicts_with = "dry_run")]
+        signed_in: bool,
+        /// Which World of Warcraft account to play on, e.g. `WoW1` or
+        /// `WoW1 (EU)`. Needed only when there are several.
+        #[arg(long, hide = true, requires = "signed_in")]
+        wow_account: Option<String>,
     },
+    /// Sign Lightforge itself in to Battle.net, and keep that in the keyring.
+    #[command(hide = true)]
+    AccountSignIn {
+        /// Use a Chrome or Chromium window with a throw-away profile instead
+        /// of the default browser.
+        #[arg(long)]
+        window: bool,
+        /// Go ahead although Blizzard's licence agreement forbids it and the
+        /// account could be suspended.
+        #[arg(long)]
+        accept_risk: bool,
+    },
+    /// List the game accounts of whoever is signed in.
+    #[command(hide = true)]
+    AccountGames,
+    /// Delete the sign-in from the keyring.
+    #[command(hide = true)]
+    AccountSignOut,
     /// Clean the prefix up the way a launch would, without launching anything.
     Preflight {
         /// Proton build whose `wineserver` shuts the prefix down.

@@ -49,7 +49,7 @@ GLIBC_MAX ?= 2.35
 
 BINARIES := lightforge lightforge-gui
 
-.PHONY: release image check-glibc clean-release cli-doc check-cli-doc \
+.PHONY: release gamelogin image check-glibc clean-release cli-doc check-cli-doc \
 	packages deb rpm tarball appimage installer checksums github-names check-binaries \
 	check-spec clean-packages install uninstall
 
@@ -63,6 +63,12 @@ release: image
 	@echo
 	@echo "Release binaries:"
 	@ls -lh $(foreach arch,$(ARCHES),$(addprefix $(OUT_$(arch))/,$(BINARIES))) | awk '{print "  " $$9 "  " $$5}'
+
+## The Windows program that signs a game in, beside the debug binaries, where
+## `lightforge play --signed-in` looks for it. No package carries it yet.
+gamelogin: image
+	$(IN_IMAGE) cargo build --release --locked --package lightforge-gamelogin --target x86_64-pc-windows-gnu
+	install -Dm644 target/container/x86_64-pc-windows-gnu/release/lightforge-gamelogin.exe target/debug/lightforge-gamelogin.exe
 
 image:
 	$(CONTAINER) build --build-arg RUST_IMAGE=$(RUST_IMAGE) --tag $(IMAGE) --file Containerfile .
