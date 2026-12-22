@@ -64,11 +64,13 @@ release: image
 	@echo "Release binaries:"
 	@ls -lh $(foreach arch,$(ARCHES),$(addprefix $(OUT_$(arch))/,$(BINARIES))) | awk '{print "  " $$9 "  " $$5}'
 
-## The Windows program that signs a game in, beside the debug binaries, where
-## `lightforge play --signed-in` looks for it. No package carries it yet.
+## The Windows program that signs a game in, beside the host builds, where they
+## look for it. No package carries it yet.
 gamelogin: image
 	$(IN_IMAGE) cargo build --release --locked --package lightforge-gamelogin --target x86_64-pc-windows-gnu
-	install -Dm644 target/container/x86_64-pc-windows-gnu/release/lightforge-gamelogin.exe target/debug/lightforge-gamelogin.exe
+	for build in debug release; do \
+	  install -Dm644 target/container/x86_64-pc-windows-gnu/release/lightforge-gamelogin.exe target/$$build/lightforge-gamelogin.exe; \
+	done
 
 image:
 	$(CONTAINER) build --build-arg RUST_IMAGE=$(RUST_IMAGE) --tag $(IMAGE) --file Containerfile .

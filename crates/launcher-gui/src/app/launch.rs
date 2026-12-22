@@ -283,6 +283,13 @@ impl Lightforge {
             }
         }
 
+        if what == Launch::Game {
+            if let Err(why) = self.login_for(&code) {
+                self.error = Some(why.into());
+                return Task::none();
+            }
+        }
+
         // Maintenance rewrites the store; downloads are paused by pre-flight.
         if let Some(what) = self.maintenance() {
             self.error = Some(format!("wait for {what} to finish first").into());
@@ -363,13 +370,15 @@ impl Lightforge {
             Launch::Game => {
                 let slot = self.free_slot(&code);
                 let runs = self.runs_for(what, &code);
-                self.status = match slot {
-                    1 => "starting the game…".to_owned(),
-                    n => format!("starting client {n}…"),
+                let account = self.login_for(&code).unwrap_or_default();
+                self.status = match (slot, &account) {
+                    (_, Some(account)) => format!("signing in {account} and starting the game…"),
+                    (1, None) => "starting the game…".to_owned(),
+                    (n, None) => format!("starting client {n}…"),
                 };
                 Task::batch([
                     Task::perform(
-                        tasks::start_game(self.config.clone(), self.layout.clone(), code.clone(), slot, runs, (cleared, self.downloads.clone())),
+                        tasks::start_game(self.config.clone(), self.layout.clone(), code.clone(), slot, runs, account, (cleared, self.downloads.clone())),
                         Message::GameStarted,
                     ),
                     self.minimize_if_asked(),

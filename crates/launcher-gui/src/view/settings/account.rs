@@ -8,10 +8,11 @@ impl Lightforge {
     pub(crate) fn own_login_group(&self) -> Element<'_, Message> {
         let mut rows = vec![setting(
             "Sign in without Battle.net (Experimental)",
-            "Lightforge signs in to Blizzard itself. Play does not use it yet.",
+            "Play signs World of Warcraft in by itself. Other games still use Battle.net.",
             self.hint(
                 "You sign in on Blizzard's page in your browser, and Lightforge never sees the \
-                 password. The sign-in is kept in your keyring. Switching this off deletes it.",
+                 password. The sign-in is kept in your keyring. Switching this off deletes it. \
+                 Play closes Battle.net first, since only one of the two can be signed in.",
             ),
             switch("own login", self.config.own_login, Message::OwnLogin),
         )];

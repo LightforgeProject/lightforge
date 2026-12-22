@@ -189,7 +189,7 @@ impl Lightforge {
 }
 
 /// The warning in front of the own sign-in, which stays off until accepted.
-pub(crate) fn own_login_risk_card<'a>() -> Element<'a, Message> {
+pub(crate) fn own_login_risk_card<'a>(seamless: bool) -> Element<'a, Message> {
     let actions = row![
         Space::new().width(Length::Fill),
         tappable(
@@ -206,14 +206,16 @@ pub(crate) fn own_login_risk_card<'a>() -> Element<'a, Message> {
     .spacing(theme::SM)
     .align_y(Alignment::Center);
 
+    let seamless = seamless.then(|| muted("Seamless Battle.net Mode is switched off with it.".to_owned(), theme::BODY));
     dialog_card(
         520.0,
         column![
             text("This could get your account suspended").size(theme::HEADING + 2.0),
             muted(lightforge_bnet::RISK.to_owned(), theme::BODY),
             muted("Playing through the official Battle.net client keeps working without this.".to_owned(), theme::BODY),
-            actions,
         ]
+        .extend(seamless.map(Element::from))
+        .push(actions)
         .spacing(theme::LG),
     )
 }

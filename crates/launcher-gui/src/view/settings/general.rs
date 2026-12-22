@@ -101,8 +101,14 @@ impl Lightforge {
         });
 
         column![
-            setting_group([
-                setting(
+            setting_group([match self.config.own_login {
+                true => setting(
+                    "Seamless Battle.net Mode (Experimental)",
+                    "Off while Lightforge signs in without Battle.net.",
+                    None,
+                    fixed_switch(false),
+                ),
+                false => setting(
                     "Seamless Battle.net Mode (Experimental)",
                     "Games that start through Battle.net open without waiting for it to sign in.",
                     self.hint(
@@ -115,7 +121,7 @@ impl Lightforge {
                     ),
                     switch("battle.net in background", self.config.battle_net_in_background, Message::BattleNetInBackground),
                 ),
-            ]),
+            }]),
             setting_group([
                 setting(
                     "Minimize when a game starts",
@@ -136,14 +142,20 @@ impl Lightforge {
                     ),
                     switch("battle.net minimized", self.config.battle_net_minimized, Message::BattleNetMinimized),
                 ),
-                match self.config.battle_net_in_background {
-                    true => setting(
+                match (self.config.battle_net_in_background, self.config.own_login) {
+                    (true, _) => setting(
                         "Close Battle.net when I press Play",
                         "Off while Seamless Battle.net Mode is on.",
                         None,
-                        iced::widget::toggler(false).size(theme::tap_text(20.0)).style(theme::switch),
+                        fixed_switch(false),
                     ),
-                    false => setting(
+                    (false, true) => setting(
+                        "Close Battle.net when I press Play",
+                        "On while Lightforge signs in without Battle.net.",
+                        None,
+                        fixed_switch(true),
+                    ),
+                    (false, false) => setting(
                         "Close Battle.net when I press Play",
                         "Off keeps it open beside the game.",
                         self.hint(

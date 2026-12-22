@@ -297,6 +297,11 @@ impl Lightforge {
         };
         // The splash is this art fetch; the wizard's first slide counts it.
         let artwork = self.open_splash();
+        // Switched on together only by hand: each ends the other's session.
+        if self.config.own_login && self.config.battle_net_in_background {
+            self.config.battle_net_in_background = false;
+            self.save_config();
+        }
         let client = self.warm_client();
         let account = self.check_account();
         Task::batch([

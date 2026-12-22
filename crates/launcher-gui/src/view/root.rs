@@ -3,6 +3,8 @@
 use crate::*;
 use iced::widget::column;
 
+use super::dialogs::own_login_risk_card;
+
 impl Lightforge {
     /// The wizard's card, on the backdrop the rest of the app is drawn on.
     pub(crate) fn wizard_layer<'a>(&'a self, open: &'a wizard::Wizard) -> Element<'a, Message> {
@@ -14,7 +16,12 @@ impl Lightforge {
             true => card.on_press(Message::Dismiss),
             false => card,
         });
-        container(card).width(Length::Fill).height(Length::Fill).style(theme::backdrop).into()
+        let card = container(card).width(Length::Fill).height(Length::Fill).style(theme::backdrop);
+        // The one dialog the wizard's own controls open.
+        match self.own_login_risk {
+            true => stack![card, modal(own_login_risk_card(false), Message::MenuClick)].into(),
+            false => card.into(),
+        }
     }
 
     /// The screen being shown, with the download manager hanging off its
@@ -60,14 +67,7 @@ impl Lightforge {
 
         // Modal: the scrim captures every press the card does not.
         let screen = match self.dialog() {
-            Some((card, on_scrim)) => stack![
-                screen,
-                focus::layer(
-                    mouse_area(container(card).center(Length::Fill).style(theme::scrim))
-                        .on_press(on_scrim),
-                ),
-            ]
-            .into(),
+            Some((card, on_scrim)) => stack![screen, modal(card, on_scrim)].into(),
             None => screen,
         };
 
@@ -100,7 +100,7 @@ impl Lightforge {
             Dialog::Stop(dialog) => self.stop_card(dialog),
             Dialog::QuitClient(dialog) => self.quit_client_card(dialog),
             Dialog::ModeRestart(on) => self.mode_restart_card(on),
-            Dialog::OwnLoginRisk => super::dialogs::own_login_risk_card(),
+            Dialog::OwnLoginRisk => own_login_risk_card(self.config.battle_net_in_background),
             Dialog::Version(dialog) => self.version_card_info(dialog),
             Dialog::Modify(dialog) => self.modify_card(dialog),
             Dialog::Install(dialog) => self.install_card(dialog),
@@ -128,6 +128,11 @@ impl Lightforge {
         };
         Some((card, on_scrim))
     }
+}
+
+/// `card` over a scrim, which keeps every press the card does not take.
+fn modal<'a>(card: Element<'a, Message>, on_scrim: Message) -> Element<'a, Message> {
+    focus::layer(mouse_area(container(card).center(Length::Fill).style(theme::scrim)).on_press(on_scrim))
 }
 
 /// Setup is not finished: says what is missing, the way there, and a close.

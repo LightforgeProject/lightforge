@@ -10,6 +10,7 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 
+use crate::account::WOW;
 use crate::{Error, Result, Token};
 
 const SSO: &str = "https://us.account.battle.net/login/sso";
@@ -40,13 +41,9 @@ pub struct GameAccount {
 }
 
 impl GameAccount {
-    pub fn is_wow(&self) -> bool {
-        self.program == "WoW"
-    }
-
     /// Which World of Warcraft account this is, if it is one.
     pub fn wow_account(&self) -> Option<WowAccount> {
-        self.is_wow().then(|| WowAccount { name: self.name.clone(), region: self.region.clone() })
+        (self.program == WOW).then(|| WowAccount { name: self.name.clone(), region: self.region.clone() })
     }
 
     /// `WoW1 (EU)`: the name alone repeats across regions.
@@ -173,7 +170,7 @@ mod tests {
     #[test]
     fn every_wow_account_is_listed_by_its_own_name() {
         let accounts = parse(ANSWER.as_bytes()).unwrap();
-        let wow: Vec<String> = accounts.iter().filter(|a| a.is_wow()).map(GameAccount::label).collect();
+        let wow: Vec<String> = accounts.iter().filter_map(GameAccount::wow_account).map(|a| a.to_string()).collect();
         assert_eq!(wow, ["WoW1 (EU)", "WoW2 (EU)"]);
         assert_eq!(accounts.len(), 3);
         assert_eq!((accounts[2].program.as_str(), accounts[2].label().as_str()), ("Fen", "GLOBAL"));

@@ -8,11 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use lightforge_core::launch::DirectLaunch;
 use lightforge_core::paths::Layout;
+use lightforge_core::product::WowAccount;
 use lightforge_core::{clientlocale, ProductCode};
 use lightforge_gamelogin::Request;
 use tempfile::NamedTempFile;
 
-use crate::site::GameAccount;
+use crate::account::WOW;
 use crate::{Error, Result, Token};
 
 const HELPER: &str = "lightforge-gamelogin.exe";
@@ -37,18 +38,18 @@ pub fn helper() -> Result<PathBuf> {
 pub struct Handoff(#[allow(dead_code, reason = "held for its Drop")] NamedTempFile);
 
 /// Turn `launch` into one that starts signed in as `account`. `token` must be
-/// one for `WoW`, and is spent.
+/// from [`crate::wow_token`], and is spent.
 pub fn sign_in(
     launch: &mut DirectLaunch,
     helper: PathBuf,
     layout: &Layout,
     code: &ProductCode,
-    account: &GameAccount,
+    account: &WowAccount,
     token: &Token,
 ) -> Result<Handoff> {
     let locale = clientlocale::get(&layout.wtf_dir(code).join("Config.wtf"));
     let request = Request {
-        program: account.program.clone(),
+        program: WOW.to_owned(),
         token: token.secret().to_owned(),
         settings: settings(account, locale.as_deref().unwrap_or("enUS")),
         exe: layout.windows_path(&launch.exe),
@@ -76,7 +77,7 @@ fn write(dir: &Path, request: &Request) -> std::io::Result<NamedTempFile> {
 }
 
 /// The values the official client leaves beside the token.
-fn settings(account: &GameAccount, locale: &str) -> BTreeMap<String, String> {
+fn settings(account: &WowAccount, locale: &str) -> BTreeMap<String, String> {
     // Test realms are `XX` to the game.
     let region = match account.region.as_str() {
         "PTR" => "XX",
@@ -109,14 +110,8 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn account(region: &str) -> GameAccount {
-        GameAccount {
-            program: "WoW".into(),
-            name: "WoW2".into(),
-            region: region.into(),
-            game: String::new(),
-            status: String::new(),
-        }
+    fn account(region: &str) -> WowAccount {
+        WowAccount { name: "WoW2".into(), region: region.into() }
     }
 
     #[test]

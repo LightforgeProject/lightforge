@@ -488,9 +488,10 @@ impl Config {
     }
 
     /// Whether pre-flight leaves a running client up, for PLAY or for
-    /// something the client itself is asked to do.
+    /// something the client itself is asked to do. Not beside our own
+    /// sign-in: the server takes one of the two at a time.
     pub fn keeps_battle_net(&self, play: bool) -> bool {
-        self.battle_net_in_background || (play && !self.close_battle_net_on_play)
+        self.battle_net_in_background || (play && !self.close_battle_net_on_play && !self.own_login)
     }
 
     /// The Proton build a Battle.net *hand-off* for `code` runs under.
@@ -752,9 +753,11 @@ mod tests {
 
     #[test]
     fn without_the_background_only_play_keeps_the_client() {
-        let config = Config::default();
+        let mut config = Config::default();
         assert!(config.keeps_battle_net(true));
         assert!(!config.keeps_battle_net(false));
+        config.own_login = true;
+        assert!(!config.keeps_battle_net(true));
     }
 
     #[test]

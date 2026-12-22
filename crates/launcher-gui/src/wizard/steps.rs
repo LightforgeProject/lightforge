@@ -435,6 +435,8 @@ pub(super) fn games<'a>(app: &'a Lightforge) -> Element<'a, Message> {
     body = body.push(focus::region(
         "wizard games",
         scrollable(list)
+            // What the questions under it leave, or they fall off the slide.
+            .height(Length::Fill)
             .direction(scrollable::Direction::Vertical(theme::scrollbar_shape()))
             .style(theme::scrollbar),
     ));
@@ -450,6 +452,7 @@ pub(super) fn games<'a>(app: &'a Lightforge) -> Element<'a, Message> {
             .to_owned(),
         theme::CAPTION,
     ));
+    body = body.push(app.own_login_group());
     body.into()
 }
 

@@ -1,6 +1,7 @@
 //! Lightforge's own Battle.net sign-in: the keyring, the browser, the accounts.
 
-use lightforge_bnet::{keyring, Error, Method};
+use lightforge_bnet::site::GameAccount;
+use lightforge_bnet::{keyring, Error, Method, Token};
 use lightforge_core::product::WowAccount;
 
 use super::{off_runtime, Problem};
@@ -16,13 +17,23 @@ pub(crate) async fn account_sign_in(method: Method) -> Result<(), Problem> {
 /// `None` when Battle.net no longer takes the saved sign-in.
 pub(crate) async fn wow_accounts() -> Result<Option<Vec<WowAccount>>, Problem> {
     match lightforge_bnet::connect().await {
-        Ok((server, accounts)) => {
+        Ok(mut server) => {
+            let accounts = lightforge_bnet::game_accounts(&mut server).await;
             server.close().await;
-            Ok(Some(accounts.iter().filter_map(|account| account.wow_account()).collect()))
+            let accounts = accounts.map_err(|e| Problem::of(&e))?;
+            Ok(Some(accounts.iter().filter_map(GameAccount::wow_account).collect()))
         }
         Err(Error::NotSignedIn | Error::SignInExpired) => Ok(None),
         Err(e) => Err(Problem::of(&e)),
     }
+}
+
+/// What one start of World of Warcraft signs in with.
+pub(crate) async fn wow_token() -> Result<Token, Error> {
+    let mut server = lightforge_bnet::connect().await?;
+    let token = lightforge_bnet::wow_token(&mut server).await;
+    server.close().await;
+    token
 }
 
 pub(crate) async fn account_sign_out() -> Result<(), Problem> {

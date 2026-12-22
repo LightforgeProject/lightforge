@@ -1,7 +1,12 @@
 //! Lightforge's own Battle.net sign-in: agreeing to it, signing in and out,
 //! and which World of Warcraft account a game plays on.
 
+use lightforge_core::portal::{self, Portal};
+
 use crate::*;
+
+/// What Blizzard's account site calls the region of every test realm.
+const TEST_REALMS: &str = "PTR";
 
 impl Lightforge {
     pub(crate) fn update_account(&mut self, message: Message) -> Result<Task<Message>, Message> {
@@ -20,8 +25,13 @@ impl Lightforge {
             Message::OwnLoginAccept => {
                 self.own_login_risk = false;
                 self.config.own_login = true;
+                let seamless = std::mem::take(&mut self.config.battle_net_in_background);
                 self.save_config();
-                self.check_account()
+                let close = match seamless {
+                    true => self.apply_mode(),
+                    false => Task::none(),
+                };
+                Task::batch([close, self.check_account()])
             }
 
             Message::OwnLoginDecline => {
@@ -42,7 +52,7 @@ impl Lightforge {
                         Account::SignedOut
                     }
                 };
-                Task::none()
+                self.read_missing_accounts()
             }
 
             Message::AccountSignIn(method) => {
@@ -130,6 +140,17 @@ impl Lightforge {
         Task::perform(tasks::account_saved(), Message::AccountChecked)
     }
 
+    /// Read the accounts of a sign-in that has none listed yet, one made in
+    /// the terminal or while Battle.net was still up.
+    pub(crate) fn read_missing_accounts(&mut self) -> Task<Message> {
+        match &self.account {
+            Account::SignedIn if self.config.wow_accounts.is_empty() && !self.client_up && !self.in_play() => {
+                self.read_accounts()
+            }
+            _ => Task::none(),
+        }
+    }
+
     fn read_accounts(&mut self) -> Task<Message> {
         self.account_problem = None;
         let (task, handle) = Task::perform(tasks::wow_accounts(), Message::AccountsRead).abortable();
@@ -148,17 +169,58 @@ impl Lightforge {
         Task::perform(tasks::account_sign_out(), Message::AccountSignedOut)
     }
 
-    /// The accounts the selected game can sign in with, where there is a
-    /// choice to make.
-    pub(crate) fn account_choices(&self) -> Vec<WowAccount> {
+    /// The accounts `code` can sign in with where `portal` logs in.
+    fn accounts_for(&self, code: &ProductCode, portal: Option<Portal>) -> Vec<WowAccount> {
         if !self.config.own_login {
             return Vec::new();
         }
-        let mut accounts = self.config.wow_accounts.clone();
-        accounts.retain(|account| lightforge_core::portal::reaches(self.local.portal, &account.region));
-        match accounts.len() {
-            1 => Vec::new(),
-            _ => accounts,
+        let branch = self.catalog.get(code).map(|entry| entry.branch);
+        let on_branch = |account: &WowAccount| match branch {
+            Some(Branch::Live) => account.region != TEST_REALMS,
+            Some(Branch::Ptr | Branch::Ptr2) => account.region == TEST_REALMS,
+            Some(Branch::Beta) | None => true,
+        };
+        self.config
+            .wow_accounts
+            .iter()
+            .filter(|account| on_branch(account) && portal::reaches(portal, &account.region))
+            .cloned()
+            .collect()
+    }
+
+    fn picked_account(&self, code: &ProductCode, accounts: &[WowAccount]) -> Option<WowAccount> {
+        let picked = self.config.product(code)?.profile.wow_account.as_ref()?;
+        accounts.iter().find(|account| *account == picked).cloned()
+    }
+
+    /// The play card's account picker: the choices and the one made. `None`
+    /// where there is nothing to choose.
+    pub(crate) fn account_picker(&self) -> Option<(Vec<WowAccount>, Option<WowAccount>)> {
+        let accounts = self.accounts_for(&self.selected.code, self.local.portal);
+        let picked = self.picked_account(&self.selected.code, &accounts);
+        (accounts.len() > 1).then_some((accounts, picked))
+    }
+
+    /// Who a direct start of `code` signs in as, `None` for the game's own
+    /// login screen. A second client is on its own: an account plays once.
+    ///
+    /// # Errors
+    /// When there are several accounts and none was picked.
+    pub(crate) fn login_for(&self, code: &ProductCode) -> Result<Option<WowAccount>, String> {
+        if matches!(self.account, Account::SignedOut)
+            || self.kind_of(code) != Kind::Managed
+            || self.session(code).is_some()
+        {
+            return Ok(None);
+        }
+        let portal = portal::read(&self.layout.wtf_dir(code).join("Config.wtf"));
+        let mut accounts = self.accounts_for(code, portal);
+        match self.picked_account(code, &accounts) {
+            Some(picked) => Ok(Some(picked)),
+            None if accounts.len() > 1 => {
+                Err(format!("choose which World of Warcraft account {} plays on, next to its region", self.label_of(code)))
+            }
+            None => Ok(accounts.pop()),
         }
     }
 }

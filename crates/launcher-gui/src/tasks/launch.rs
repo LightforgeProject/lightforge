@@ -1,6 +1,8 @@
 //! Starting games: directly, through Battle.net, and the pre-flight before both.
 
+use lightforge_bnet::launch;
 use lightforge_core::launch::DirectLaunch;
+use lightforge_core::product::WowAccount;
 
 use super::*;
 
@@ -120,7 +122,8 @@ pub(crate) fn back_up_before_launch(layout: &Layout, code: &ProductCode) {
 pub enum Started {
     /// The game is up; [`await_game_exit`] watches the rest of its session.
     /// `generation` is this launch's count in [`PrefixState::launches`].
-    Up { game: GameProcess, generation: u64, slot: u8 },
+    /// `not_signed_in` is why the game shows its own login after all.
+    Up { game: GameProcess, generation: u64, slot: u8, not_signed_in: Option<String> },
     /// It ended before it was ever seen, with this to say.
     Over(String),
 }
@@ -132,15 +135,21 @@ pub enum Started {
 ///
 /// `slot` 1 is the main client; a higher one is a multi-box client with a
 /// config of its own. `runs` is [`Runs::Game`] or, beside a client already
-/// up, [`Runs::Beside`], as its pre-flight was.
+/// up, [`Runs::Beside`], as its pre-flight was. `account` is who to sign in
+/// as; without the sign-in the game still starts.
 pub async fn start_game(
     config: Config,
     layout: Layout,
     code: ProductCode,
     slot: u8,
     runs: Runs,
+    account: Option<WowAccount>,
     cleared: (Cleared, SharedDownloads),
 ) -> Result<Started, Problem> {
+    let login = match account {
+        Some(account) => Some((account, super::wow_token().await)),
+        None => None,
+    };
     off_runtime("game-start", move || -> Result<_, Problem> {
         let dirs = AppDirs::discover().map_err(|e| Problem::of(&e))?;
         let pin = runs.pin(&config, &layout, &code);
@@ -150,7 +159,15 @@ pub async fn start_game(
             planned.args = lightforge_core::multibox::prepare(&layout.wtf_dir(&code), slot).map_err(|e| Problem::of(&e))?;
         }
         back_up_before_launch(&layout, &code);
-        let exe = &planned.exe;
+        let exe = planned.exe.clone();
+        // Held until the game is up, by when the helper has read it.
+        let (_handoff, not_signed_in) = match login.map(|(account, token)| {
+            launch::sign_in(&mut planned, launch::helper()?, &layout, &code, &account, &token?)
+        }) {
+            None => (None, None),
+            Some(Ok(handoff)) => (Some(handoff), None),
+            Some(Err(e)) => (None, Some(Problem::of(&e).message)),
+        };
         let mut launch = planned.command();
 
         let mut prefix = hold_for_spawn(&config, &layout, &code, runs, cleared)?;
@@ -181,7 +198,7 @@ pub async fn start_game(
                 // for every process in the prefix, which held PLAY for tens
                 // of seconds, and outlived the game by nine on a measured one.
                 reap_later(child);
-                Ok(Started::Up { game: GameProcess { pid, name: watch }, generation, slot })
+                Ok(Started::Up { game: GameProcess { pid, name: watch }, generation, slot, not_signed_in })
             }
             // Either the game was never recognisable or it went down with the
             // tree. Both make the child's own status the honest answer.

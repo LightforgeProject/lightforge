@@ -1039,7 +1039,7 @@ fn a_download_a_launch_paused_is_restarted_when_the_game_exits() {
     let _ = app.update(Message::Downloaded(code.clone(), stopped(true)));
     assert!(matches!(app.queue[0].stage, Stage::Paused(_)));
 
-    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1 })));
+    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1, not_signed_in: None })));
     assert!(matches!(app.queue[0].stage, Stage::Paused(_)), "not while the game runs");
     let _ = app.update(Message::GameExited(code, 1, Ok("exited".to_owned())));
     assert!(
@@ -1461,7 +1461,7 @@ fn stop_asks_first_and_play_comes_back_when_the_game_is_gone() {
     // A launch of ours, and its game seen in the prefix.
     app.busy = true;
     app.launching = Some(code.clone());
-    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1 })));
+    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1, not_signed_in: None })));
     assert!(app.session(&code).is_some() && !app.busy && app.launching.is_none());
     let _ = app.update(Message::AskStopGame);
     assert!(app.stop_dialog.is_some());
@@ -1495,7 +1495,7 @@ fn a_second_game_starts_while_the_first_one_runs() {
     app.selected.code = first.clone();
     app.busy = true;
     app.launching = Some(first.clone());
-    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1 })));
+    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1, not_signed_in: None })));
     assert!(!app.busy, "the launcher is free while the first game runs");
 
     // STOP belongs to the running game's tile, not to every tile.
@@ -1505,7 +1505,7 @@ fn a_second_game_starts_while_the_first_one_runs() {
 
     app.busy = true;
     app.launching = Some(second.clone());
-    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(2), generation: 2, slot: 1 })));
+    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(2), generation: 2, slot: 1, not_signed_in: None })));
     assert_eq!(app.playing.len(), 2);
 
     // One exiting leaves the other's session alone.
@@ -1525,7 +1525,7 @@ fn multibox_clients_of_one_game_are_tracked_and_stopped_apart() {
     for (pid, slot) in [(1, 1), (2, 2)] {
         app.busy = true;
         app.launching = Some(code.clone());
-        let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(pid), generation: pid.into(), slot })));
+        let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(pid), generation: pid.into(), slot, not_signed_in: None })));
     }
     assert_eq!(app.sessions(&code).count(), 2);
     let _ = app.view();
@@ -1547,7 +1547,7 @@ fn stop_ends_every_multibox_client_of_the_game() {
     app.config.product_mut(&code).unwrap().profile.multibox = Some(3);
     for (pid, slot) in [(1, 1), (2, 2), (3, 3)] {
         app.launching = Some(code.clone());
-        let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(pid), generation: pid.into(), slot })));
+        let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(pid), generation: pid.into(), slot, not_signed_in: None })));
     }
 
     let _ = app.update(Message::AskStopGame);
@@ -1570,7 +1570,7 @@ fn multibox_play_starts_the_next_client_once_one_is_up() {
     app.launching = Some(code.clone());
     app.more_clients = 1;
 
-    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1 })));
+    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1, not_signed_in: None })));
 
     assert_eq!(app.more_clients, 0);
     assert_eq!(app.launching.as_ref(), Some(&code), "the second client's pre-flight is under way");
@@ -2863,15 +2863,81 @@ fn an_answer_to_a_cancelled_sign_in_changes_nothing() {
     assert!(matches!(app.account, Account::Checking));
 }
 
-#[test]
-fn the_account_picker_shows_only_when_there_is_a_choice() {
-    let (mut app, _scratch) = test_app();
-    app.config.wow_accounts = vec![wow_account("WoW1", "EU"), wow_account("WoW1", "US")];
-    app.local.portal = Some(lightforge_core::portal::Portal::Eu);
-    assert!(app.account_choices().is_empty());
-
+/// Signed in with the accounts a real one had: two in the EU, one for PTR.
+fn signed_in_app() -> (Lightforge, tempfile::TempDir) {
+    let (mut app, scratch) = test_app();
     app.config.own_login = true;
-    assert!(app.account_choices().is_empty(), "one per login region is no choice");
-    app.config.wow_accounts.push(wow_account("WoW2", "EU"));
-    assert_eq!(app.account_choices(), [wow_account("WoW1", "EU"), wow_account("WoW2", "EU")]);
+    app.account = Account::SignedIn;
+    app.config.wow_accounts = vec![wow_account("WoW1", "EU"), wow_account("WoW2", "EU"), wow_account("WoW1", "PTR")];
+    (app, scratch)
+}
+
+#[test]
+fn the_account_picker_offers_only_what_the_game_can_use() {
+    let (mut app, _scratch) = signed_in_app();
+    app.config.wow_accounts.push(wow_account("WoW1", "US"));
+    app.local.portal = Some(lightforge_core::portal::Portal::Eu);
+    let (accounts, picked) = app.account_picker().unwrap();
+    assert_eq!(accounts, [wow_account("WoW1", "EU"), wow_account("WoW2", "EU")]);
+    assert!(picked.is_none());
+
+    app.config.wow_accounts.remove(1);
+    assert!(app.account_picker().is_none(), "one left is no choice");
+    app.config.own_login = false;
+    assert!(app.account_picker().is_none());
+}
+
+#[test]
+fn play_signs_in_on_the_picked_account_and_never_guesses() {
+    let (mut app, _scratch) = signed_in_app();
+    let retail = ProductCode::Retail;
+    assert!(app.login_for(&retail).is_err());
+    let _ = app.preflight_for(Launch::Game, retail.clone());
+    assert!(app.error.is_some() && !app.busy, "nothing starts before the account is picked");
+
+    app.config.product_mut(&retail).unwrap().profile.wow_account = Some(wow_account("WoW2", "EU"));
+    assert_eq!(app.login_for(&retail), Ok(Some(wow_account("WoW2", "EU"))));
+    assert_eq!(app.login_for(&ProductCode::Ptr), Ok(Some(wow_account("WoW1", "PTR"))));
+}
+
+#[test]
+fn play_leaves_the_login_to_the_game_when_nobody_is_signed_in() {
+    let (mut app, _scratch) = signed_in_app();
+    app.account = Account::SignedOut;
+    assert_eq!(app.login_for(&ProductCode::Retail), Ok(None));
+}
+
+#[test]
+fn an_account_already_playing_is_not_signed_in_twice() {
+    let (mut app, _scratch) = signed_in_app();
+    let retail = ProductCode::Retail;
+    app.config.product_mut(&retail).unwrap().profile.wow_account = Some(wow_account("WoW1", "EU"));
+    app.playing.push(Session { code: retail.clone(), game: game(1), slot: 1, stopping: false });
+    assert_eq!(app.login_for(&retail), Ok(None));
+}
+
+#[test]
+fn the_own_sign_in_switches_seamless_mode_off() {
+    let (mut app, _scratch) = test_app();
+    app.config.battle_net_in_background = true;
+    let _ = app.update(Message::OwnLogin(true));
+    assert!(app.config.battle_net_in_background, "not before the warning is accepted");
+    let _ = app.update(Message::OwnLoginAccept);
+    assert!(app.config.own_login && !app.config.battle_net_in_background);
+    assert!(app.mode_restart.is_none());
+}
+
+#[test]
+fn a_game_that_could_not_be_signed_in_still_runs_and_says_why() {
+    let (mut app, _scratch) = signed_in_app();
+    app.launching = Some(ProductCode::Retail);
+    let up = tasks::Started::Up {
+        game: game(1),
+        generation: 1,
+        slot: 1,
+        not_signed_in: Some("the keyring is locked".into()),
+    };
+    let _ = app.update(Message::GameStarted(Ok(up)));
+    assert!(app.session(&ProductCode::Retail).is_some());
+    assert!(app.error.as_ref().unwrap().message.contains("the keyring is locked"));
 }

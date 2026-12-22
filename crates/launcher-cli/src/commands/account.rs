@@ -2,8 +2,9 @@
 
 use lightforge_bnet::launch::{self, Handoff};
 use lightforge_bnet::site::GameAccount;
-use lightforge_bnet::{connect, keyring, Method, RISK};
+use lightforge_bnet::{connect, game_accounts, keyring, wow_token, Method, RISK};
 use lightforge_core::launch::DirectLaunch;
+use lightforge_core::product::WowAccount;
 
 use crate::*;
 
@@ -22,7 +23,8 @@ pub(crate) async fn sign_in(window: bool, accept_risk: bool) -> Result<()> {
 }
 
 pub(crate) async fn games() -> Result<()> {
-    let (server, accounts) = connect().await?;
+    let mut server = connect().await?;
+    let accounts = game_accounts(&mut server).await?;
     server.close().await;
     for account in &accounts {
         println!("{:<8} {:<14} {:<10} {}", account.program, account.label(), account.status, account.game);
@@ -49,26 +51,25 @@ pub(crate) async fn hand_over(
     wanted: Option<&str>,
 ) -> Result<Handoff> {
     let helper = launch::helper()?;
-    let (mut server, accounts) = connect().await?;
-    let account = choose(&accounts, wanted)?;
-    let token = server.game_token(&account.program).await?;
+    let mut server = connect().await?;
+    let account = choose(&game_accounts(&mut server).await?, wanted)?;
+    let token = wow_token(&mut server).await?;
     server.close().await;
-    println!("signed in       {}", account.label());
-    Ok(launch::sign_in(launch, helper, layout, code, account, &token)?)
+    println!("signed in       {account}");
+    Ok(launch::sign_in(launch, helper, layout, code, &account, &token)?)
 }
 
-fn choose<'a>(accounts: &'a [GameAccount], wanted: Option<&str>) -> Result<&'a GameAccount> {
-    let wow: Vec<&GameAccount> = accounts.iter().filter(|account| account.is_wow()).collect();
-    let matching: Vec<&GameAccount> = wow
+fn choose(accounts: &[GameAccount], wanted: Option<&str>) -> Result<WowAccount> {
+    let wow: Vec<WowAccount> = accounts.iter().filter_map(GameAccount::wow_account).collect();
+    let matching: Vec<&WowAccount> = wow
         .iter()
-        .copied()
-        .filter(|account| wanted.is_none_or(|name| account.name == name || account.label() == name))
+        .filter(|account| wanted.is_none_or(|name| account.name == name || account.to_string() == name))
         .collect();
     match matching.as_slice() {
-        [account] => Ok(account),
+        [account] => Ok((*account).clone()),
         _ if wow.is_empty() => anyhow::bail!("this Battle.net account has no World of Warcraft account"),
         _ => {
-            let labels: Vec<String> = wow.iter().map(|account| account.label()).collect();
+            let labels: Vec<String> = wow.iter().map(ToString::to_string).collect();
             anyhow::bail!("choose a World of Warcraft account with --wow-account: {}", labels.join(", "))
         }
     }

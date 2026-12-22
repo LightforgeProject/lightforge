@@ -64,7 +64,13 @@ impl Lightforge {
             }
 
             Message::GameStarted(result) => match result {
-                Ok(tasks::Started::Up { game, generation, slot }) => self.game_up(game, Some(generation), slot),
+                Ok(tasks::Started::Up { game, generation, slot, not_signed_in }) => {
+                    let up = self.game_up(game, Some(generation), slot);
+                    if let Some(why) = not_signed_in {
+                        self.error = Some(format!("the game started without signing in: {why}").into());
+                    }
+                    up
+                }
                 Ok(tasks::Started::Over(note)) => self.update(Message::Launched(Ok(note))),
                 Err(e) => self.update(Message::Launched(Err(e))),
             },
@@ -329,6 +335,7 @@ impl Lightforge {
                 }
                 match up {
                     true => self.check_update_pending(),
+                    false if vanished => self.read_missing_accounts(),
                     false => Task::none(),
                 }
             }

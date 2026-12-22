@@ -565,6 +565,11 @@ pub(crate) fn switch<'a>(key: &'static str, on: bool, message: fn(bool) -> Messa
     )
 }
 
+/// A [`switch`] another setting decides.
+pub(crate) fn fixed_switch<'a>(on: bool) -> Element<'a, Message> {
+    iced::widget::toggler(on).size(theme::tap_text(20.0)).style(theme::switch).into()
+}
+
 /// A checkbox, with a bigger box and a little more air beside it on a
 /// console, where a thumb is what presses it.
 pub(crate) fn tick<'a>(on: bool) -> iced::widget::Checkbox<'a, Message> {
