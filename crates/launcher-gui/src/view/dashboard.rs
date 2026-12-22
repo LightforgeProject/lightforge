@@ -432,6 +432,19 @@ impl Lightforge {
                 Length::Shrink,
                 theme::LABEL,
             ));
+            let accounts = self.account_choices();
+            if !accounts.is_empty() {
+                let chosen = self.config.product(&self.selected.code).and_then(|p| p.profile.wow_account.clone());
+                links = links.push(self.picker(
+                    "wow account".to_owned(),
+                    accounts.clone(),
+                    chosen.filter(|account| accounts.contains(account)),
+                    "account",
+                    Message::WowAccountPicked,
+                    Length::Shrink,
+                    theme::LABEL,
+                ));
+            }
         }
         links.into()
     }

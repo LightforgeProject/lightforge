@@ -31,6 +31,7 @@ use lightforge_core::tweaks::HostTools;
 
 use crate::art::Art;
 
+mod account;
 mod attachment;
 mod branding;
 mod catalog;
@@ -44,6 +45,7 @@ mod companions;
 mod client;
 pub(crate) mod upgrade;
 
+pub(crate) use account::*;
 pub(crate) use attachment::*;
 pub(crate) use branding::*;
 pub(crate) use catalog::*;

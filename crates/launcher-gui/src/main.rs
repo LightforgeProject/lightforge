@@ -61,7 +61,7 @@ use lightforge_core::debug::DebugInfo;
 use lightforge_core::library;
 use lightforge_core::net::Http;
 use lightforge_core::paths::{AppDirs, Layout};
-use lightforge_core::product::{Branch, Catalog, Kind, Product, ProductCode, ProductLine};
+use lightforge_core::product::{Branch, Catalog, Kind, Product, ProductCode, ProductLine, WowAccount};
 use lightforge_core::state::{self, ActionState, Local};
 use lightforge_core::proton::{self, ProtonPin};
 use lightforge_core::setup::Status as SetupStatus;
@@ -320,6 +320,11 @@ struct Lightforge {
     quit_client_dialog: Option<QuitClientDialog>,
     /// Seamless Battle.net Mode was just switched to this: offer a restart.
     mode_restart: Option<bool>,
+    /// Lightforge's own Battle.net sign-in, and what last went wrong with it.
+    account: Account,
+    account_problem: Option<Problem>,
+    /// The warning in front of the own sign-in is up.
+    own_login_risk: bool,
     /// Whether the cog menu beside the primary button is open.
     gear_open: bool,
     /// Live progress of a store scan, and whether one is running.

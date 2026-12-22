@@ -2,10 +2,12 @@
 
 use crate::*;
 
+mod account;
 mod dialogs;
 mod settings;
 mod transfers;
 
+pub(crate) use account::*;
 pub(crate) use dialogs::*;
 pub(crate) use settings::*;
 pub(crate) use transfers::*;

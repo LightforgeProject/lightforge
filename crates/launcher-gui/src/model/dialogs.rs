@@ -279,6 +279,7 @@ pub(crate) enum Dialog<'a> {
     Stop(&'a StopDialog),
     QuitClient(&'a QuitClientDialog),
     ModeRestart(bool),
+    OwnLoginRisk,
     Version(&'a VersionDialog),
     Modify(&'a ModifyDialog),
     Install(&'a InstallDialog),

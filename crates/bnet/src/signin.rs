@@ -25,7 +25,7 @@ pub enum Method {
 /// in the keyring. Nothing is kept that the server did not accept.
 pub async fn sign_in(method: Method) -> Result<()> {
     // Before the user types a password for nothing.
-    blocking(keyring::available).await?;
+    keyring::on_thread(keyring::available).await?;
 
     let mut login = ask(method, SIGN_IN.parse().expect("a constant address")).await?;
     let mut server = LoginServer::connect().await?;
@@ -40,7 +40,7 @@ pub async fn sign_in(method: Method) -> Result<()> {
     }
     server.close().await;
     match verdict {
-        Verdict::SignedIn => blocking(move || keyring::save(&login)).await,
+        Verdict::SignedIn => keyring::save_unless_cancelled(login).await,
         Verdict::Refused | Verdict::Checkpoint(_) => Err(Error::SignInExpired),
     }
 }
@@ -53,12 +53,4 @@ async fn ask(method: Method, page: Url) -> Result<Token> {
         }
     };
     tokio::time::timeout(PATIENCE, asked).await.map_err(|_| Error::SignInTimeout)?
-}
-
-/// The keyring blocks, for as long as its unlock prompt is open.
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    match tokio::task::spawn_blocking(work).await {
-        Ok(done) => done,
-        Err(e) => std::panic::resume_unwind(e.into_panic()),
-    }
 }

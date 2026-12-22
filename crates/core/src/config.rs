@@ -99,6 +99,13 @@ pub struct Config {
     /// default; for desktops without a tray to quit them from (GitHub #35).
     #[serde(default)]
     pub close_prefix_on_exit: bool,
+    /// Whether Lightforge may sign in to Battle.net itself, agreed to after a
+    /// warning. The sign-in is in the keyring, never here.
+    #[serde(default)]
+    pub own_login: bool,
+    /// The World of Warcraft accounts of whoever is signed in, for the picker.
+    #[serde(default)]
+    pub wow_accounts: Vec<crate::product::WowAccount>,
     /// How Battle.net and every game it launches are started. Shared: a
     /// running client takes launches over IPC, so games cannot differ. Only
     /// the host and runtime half of [`crate::tweaks::Tweaks`] applies.
@@ -209,6 +216,8 @@ impl Default for Config {
             close_battle_net_on_play: false,
             battle_net_in_background: false,
             close_prefix_on_exit: false,
+            own_login: false,
+            wow_accounts: Vec::new(),
             battle_net_tweaks: crate::tweaks::Tweaks::default(),
             region: crate::tact::version::Region::default(),
             locale: default_locale(),

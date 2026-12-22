@@ -405,6 +405,23 @@ pub(crate) enum Message {
     BattleNetInBackground(bool),
     /// Whether closing Lightforge closes everything in the prefix.
     ClosePrefixOnExit(bool),
+    /// Whether Lightforge may sign in to Battle.net itself. On asks first.
+    OwnLogin(bool),
+    OwnLoginAccept,
+    OwnLoginDecline,
+    /// Whether the keyring holds a sign-in.
+    AccountChecked(Result<bool, Problem>),
+    AccountSignIn(lightforge_bnet::Method),
+    AccountSignInCancel,
+    AccountSignedIn(Result<(), Problem>),
+    /// Read the World of Warcraft accounts again.
+    AccountRead,
+    /// `None` when Battle.net no longer takes the saved sign-in.
+    AccountsRead(Result<Option<Vec<WowAccount>>, Problem>),
+    AccountSignOut,
+    AccountSignedOut(Result<(), Problem>),
+    /// The play card's account dropdown.
+    WowAccountPicked(WowAccount),
     /// Restart now, for the mode just switched.
     ModeRestart,
     /// Not now: the mode just switched applies without a restart.

@@ -2821,3 +2821,57 @@ fn an_older_refresh_landing_last_is_dropped() {
     let _ = app.update(Message::Refreshed(code, older, answer("1.15.8.60000")));
     assert_eq!(app.local.version.as_deref(), Some("1.15.9.70000"));
 }
+
+fn wow_account(name: &str, region: &str) -> WowAccount {
+    WowAccount { name: name.into(), region: region.into() }
+}
+
+#[test]
+fn the_own_sign_in_stays_off_until_its_warning_is_accepted() {
+    let (mut app, _scratch) = test_app();
+    let _ = app.update(Message::OwnLogin(true));
+    assert!(matches!(app.top_dialog(), Some(Dialog::OwnLoginRisk)));
+    assert!(!app.config.own_login);
+    let _ = app.update(Message::OwnLoginDecline);
+    assert!(app.top_dialog().is_none() && !app.config.own_login);
+
+    let _ = app.update(Message::OwnLogin(true));
+    let _ = app.update(Message::OwnLoginAccept);
+    assert!(app.top_dialog().is_none() && app.config.own_login);
+}
+
+#[test]
+fn switching_the_own_sign_in_off_forgets_the_accounts() {
+    let (mut app, _scratch) = test_app();
+    app.config.own_login = true;
+    app.config.wow_accounts = vec![wow_account("WoW1", "EU"), wow_account("WoW2", "EU")];
+    let _ = app.update(Message::WowAccountPicked(wow_account("WoW2", "EU")));
+    assert!(app.config.products.iter().any(|p| p.profile.wow_account.is_some()));
+
+    let _ = app.update(Message::OwnLogin(false));
+    assert!(!app.config.own_login && app.config.wow_accounts.is_empty());
+    assert!(app.config.products.iter().all(|p| p.profile.wow_account.is_none()));
+}
+
+#[test]
+fn an_answer_to_a_cancelled_sign_in_changes_nothing() {
+    let (mut app, _scratch) = test_app();
+    app.config.own_login = true;
+    let _ = app.update(Message::AccountSignIn(lightforge_bnet::Method::DefaultBrowser));
+    let _ = app.update(Message::AccountSignInCancel);
+    let _ = app.update(Message::AccountSignedIn(Ok(())));
+    assert!(matches!(app.account, Account::Checking));
+}
+
+#[test]
+fn the_account_picker_shows_only_when_there_is_a_choice() {
+    let (mut app, _scratch) = test_app();
+    app.config.wow_accounts = vec![wow_account("WoW1", "EU"), wow_account("WoW1", "US")];
+    app.local.portal = Some(lightforge_core::portal::Portal::Eu);
+    assert!(app.account_choices().is_empty());
+
+    app.config.own_login = true;
+    assert!(app.account_choices().is_empty(), "one per login region is no choice");
+    app.config.wow_accounts.push(wow_account("WoW2", "EU"));
+    assert_eq!(app.account_choices(), [wow_account("WoW1", "EU"), wow_account("WoW2", "EU")]);
+}

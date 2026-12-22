@@ -114,7 +114,8 @@ pub(crate) enum Command {
         #[arg(long, hide = true, conflicts_with = "dry_run")]
         signed_in: bool,
         /// Which World of Warcraft account to play on, e.g. `WoW1` or
-        /// `WoW1 (EU)`. Needed only when there are several.
+        /// `WoW1 (EU)`. Needed only when there are several and none was picked
+        /// in Lightforge.
         #[arg(long, hide = true, requires = "signed_in")]
         wow_account: Option<String>,
     },

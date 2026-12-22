@@ -187,3 +187,33 @@ impl Lightforge {
         dialog_card(520.0, column![title, actions].spacing(theme::LG))
     }
 }
+
+/// The warning in front of the own sign-in, which stays off until accepted.
+pub(crate) fn own_login_risk_card<'a>() -> Element<'a, Message> {
+    let actions = row![
+        Space::new().width(Length::Fill),
+        tappable(
+            "own login decline",
+            Some(Message::OwnLoginDecline),
+            dialog_choice("Leave it off", 170.0).style(theme::outlined),
+        ),
+        tappable(
+            "own login accept",
+            Some(Message::OwnLoginAccept),
+            dialog_choice("Turn it on anyway", 170.0).style(theme::filled(theme::ERROR)),
+        ),
+    ]
+    .spacing(theme::SM)
+    .align_y(Alignment::Center);
+
+    dialog_card(
+        520.0,
+        column![
+            text("This could get your account suspended").size(theme::HEADING + 2.0),
+            muted(lightforge_bnet::RISK.to_owned(), theme::BODY),
+            muted("Playing through the official Battle.net client keeps working without this.".to_owned(), theme::BODY),
+            actions,
+        ]
+        .spacing(theme::LG),
+    )
+}

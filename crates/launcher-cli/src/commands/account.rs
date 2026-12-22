@@ -1,21 +1,15 @@
 //! Lightforge's own Battle.net sign-in.
 
 use lightforge_bnet::launch::{self, Handoff};
-use lightforge_bnet::site::{self, GameAccount};
-use lightforge_bnet::{keyring, LoginServer, Method, Token, Verdict};
+use lightforge_bnet::site::GameAccount;
+use lightforge_bnet::{connect, keyring, Method, RISK};
 use lightforge_core::launch::DirectLaunch;
 
 use crate::*;
 
-const RISK: &str = "\
-Blizzard has not authorised Lightforge to connect to its login server, and its
-licence agreement (section 1.C.ix) forbids programs it has not authorised. The
-server can tell it is not the official client. Your account could be suspended.
-The official Battle.net client keeps working without this.";
-
 pub(crate) async fn sign_in(window: bool, accept_risk: bool) -> Result<()> {
     if !accept_risk {
-        anyhow::bail!("{RISK}\n\nTo go ahead anyway, run this again with --accept-risk");
+        anyhow::bail!("{RISK}\n\nThe official Battle.net client keeps working without this. To go ahead anyway, run this again with --accept-risk");
     }
     println!("Sign in on Blizzard's page in the browser. Lightforge does not see your password.");
     let method = match window {
@@ -61,18 +55,6 @@ pub(crate) async fn hand_over(
     server.close().await;
     println!("signed in       {}", account.label());
     Ok(launch::sign_in(launch, helper, layout, code, account, &token)?)
-}
-
-/// Signed in to the login server, with what the account owns.
-async fn connect() -> Result<(LoginServer, Vec<GameAccount>)> {
-    let login: Token = keyring::load()?.context("not signed in: run `lightforge account-sign-in`")?;
-    let mut server = LoginServer::connect().await?;
-    match server.sign_in(&login).await? {
-        Verdict::SignedIn => {}
-        Verdict::Refused | Verdict::Checkpoint(_) => return Err(lightforge_bnet::Error::SignInExpired.into()),
-    }
-    let accounts = site::game_accounts(&server.game_token(site::SITE_PROGRAM).await?).await?;
-    Ok((server, accounts))
 }
 
 fn choose<'a>(accounts: &'a [GameAccount], wanted: Option<&str>) -> Result<&'a GameAccount> {

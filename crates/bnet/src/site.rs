@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use lightforge_core::product::WowAccount;
 use reqwest::redirect::Policy;
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
@@ -41,6 +42,11 @@ pub struct GameAccount {
 impl GameAccount {
     pub fn is_wow(&self) -> bool {
         self.program == "WoW"
+    }
+
+    /// Which World of Warcraft account this is, if it is one.
+    pub fn wow_account(&self) -> Option<WowAccount> {
+        self.is_wow().then(|| WowAccount { name: self.name.clone(), region: self.region.clone() })
     }
 
     /// `WoW1 (EU)`: the name alone repeats across regions.

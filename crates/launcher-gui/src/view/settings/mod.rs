@@ -6,6 +6,7 @@ use iced::widget::column;
 /// Why a hand-off game's Proton picker is locked.
 pub(crate) const FOLLOWS_CLIENT: &str = "Uses Battle.net's build while Seamless Battle.net Mode is on.";
 
+mod account;
 mod builds;
 mod drives;
 mod general;

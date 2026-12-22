@@ -19,6 +19,9 @@ pub enum Error {
     #[error("Battle.net no longer accepts the saved sign-in: sign in again")]
     SignInExpired,
 
+    #[error("not signed in to Battle.net")]
+    NotSignedIn,
+
     #[error("could not wait for the browser on localhost")]
     Callback(#[source] std::io::Error),
     #[error("could not open the browser")]

@@ -2611,6 +2611,7 @@ dependencies = [
  "image",
  "jpeg-decoder",
  "libc",
+ "lightforge-bnet",
  "lightforge-core",
  "open",
  "sentry",

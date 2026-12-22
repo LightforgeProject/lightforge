@@ -12,6 +12,7 @@
 //! The protocol was learned from openbnet (GPL-3.0-or-later,
 //! <https://github.com/GloriousEggroll/openbnet>); the code is our own.
 
+mod account;
 mod browser;
 mod error;
 pub mod keyring;
@@ -23,6 +24,7 @@ mod token;
 mod window;
 mod wire;
 
+pub use account::{connect, RISK};
 pub use error::{Error, Result};
 pub use server::{LoginServer, Verdict};
 pub use signin::{sign_in, Method};

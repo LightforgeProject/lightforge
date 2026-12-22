@@ -28,6 +28,12 @@ impl Portal {
     }
 }
 
+/// Whether an account of `region` can play where `portal` signs in. Only the
+/// other login region is ruled out: test realms are on neither.
+pub fn reaches(portal: Option<Portal>, region: &str) -> bool {
+    portal.is_none_or(|portal| !Portal::ALL.iter().any(|other| *other != portal && region == other.cvar()))
+}
+
 impl fmt::Display for Portal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -71,6 +77,13 @@ mod tests {
         set(&file, Portal::Us).unwrap();
         assert!(std::fs::read_to_string(&file).unwrap().contains("SET portal \"US\""));
         assert_eq!(read(&file), Some(Portal::Us));
+    }
+
+    #[test]
+    fn only_accounts_of_the_other_login_region_are_out_of_reach() {
+        assert!(reaches(Some(Portal::Eu), "EU") && reaches(Some(Portal::Eu), "PTR"));
+        assert!(!reaches(Some(Portal::Eu), "US"));
+        assert!(reaches(None, "US"));
     }
 
     #[test]

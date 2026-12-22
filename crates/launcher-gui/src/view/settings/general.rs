@@ -266,10 +266,10 @@ impl Lightforge {
             ),
         ];
 
-        column![muted(
-            "These apply to Battle.net and every game it starts.".to_owned(),
-            theme::LABEL,
-        )]
+        column![
+            self.own_login_group(),
+            muted("These apply to Battle.net and every game it starts.".to_owned(), theme::LABEL),
+        ]
         .extend(
             self.hint(
                 "They cannot be set per game, because Lightforge only gets to choose the \

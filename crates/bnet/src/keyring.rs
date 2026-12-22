@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use secret_service::blocking::SecretService;
 use secret_service::{EncryptionType, Error as ServiceError};
+use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 use crate::{Error, Result, Token};
@@ -27,6 +28,13 @@ fn attributes() -> HashMap<&'static str, &'static str> {
 /// [`Error::NoKeyring`] when no program provides one.
 pub fn available() -> Result<()> {
     connect().map(|_| ())
+}
+
+/// Whether a sign-in is kept. Never asks to unlock the keyring.
+pub fn is_saved() -> Result<bool> {
+    let service = connect()?;
+    let found = service.search_items(attributes()).map_err(failed)?;
+    Ok(!found.locked.is_empty() || !found.unlocked.is_empty())
 }
 
 pub fn load() -> Result<Option<Token>> {
@@ -74,6 +82,29 @@ pub fn delete() -> Result<bool> {
     Ok(!found.locked.is_empty() || !found.unlocked.is_empty())
 }
 
+/// On a thread of its own, not tokio's blocking pool: dropping the runtime
+/// waits for that pool, so an open unlock prompt would keep the app from
+/// closing.
+pub(crate) async fn on_thread<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    let (answer, answered) = oneshot::channel();
+    std::thread::spawn(move || drop(answer.send(work())));
+    answered.await.expect("the keyring thread panicked")
+}
+
+/// [`save`], undone if the caller stopped waiting: a sign-in cancelled at the
+/// unlock prompt must not be kept once that is answered.
+pub(crate) async fn save_unless_cancelled(login: Token) -> Result<()> {
+    let (answer, answered) = oneshot::channel();
+    std::thread::spawn(move || {
+        if let Err(Ok(())) = answer.send(save(&login)) {
+            if let Err(e) = delete() {
+                tracing::warn!("a cancelled sign-in is still in the keyring: {e}");
+            }
+        }
+    });
+    answered.await.expect("the keyring thread panicked")
+}
+
 fn connect() -> Result<SecretService<'static>> {
     // Encrypted between the two programs as well: anyone in the session can
     // watch the bus.
@@ -107,9 +138,11 @@ mod tests {
         assert!(load().unwrap().is_none());
         for text in ["US-0123456789abcdef-1", "US-0123456789abcdef-2"] {
             save(&Token::parse(text).unwrap()).unwrap();
+            assert!(is_saved().unwrap());
             assert_eq!(load().unwrap().unwrap().secret(), text);
         }
         assert!(delete().unwrap());
+        assert!(!is_saved().unwrap());
         assert!(load().unwrap().is_none());
         assert!(!delete().unwrap());
     }

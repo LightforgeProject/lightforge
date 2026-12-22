@@ -15,6 +15,7 @@ name = "lightforge-gui"
 path = "src/main.rs"
 
 [dependencies]
+lightforge-bnet.workspace = true
 lightforge-core.workspace = true
 futures-util.workspace = true
 gilrs.workspace = true

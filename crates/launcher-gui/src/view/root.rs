@@ -100,6 +100,7 @@ impl Lightforge {
             Dialog::Stop(dialog) => self.stop_card(dialog),
             Dialog::QuitClient(dialog) => self.quit_client_card(dialog),
             Dialog::ModeRestart(on) => self.mode_restart_card(on),
+            Dialog::OwnLoginRisk => super::dialogs::own_login_risk_card(),
             Dialog::Version(dialog) => self.version_card_info(dialog),
             Dialog::Modify(dialog) => self.modify_card(dialog),
             Dialog::Install(dialog) => self.install_card(dialog),

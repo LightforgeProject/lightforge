@@ -126,6 +126,9 @@ impl Lightforge {
             quitting_client: false,
             quit_client_dialog: None,
             mode_restart: None,
+            account: Account::default(),
+            account_problem: None,
+            own_login_risk: false,
             scan_rx: None,
             scan_sample: lightforge_core::tact::verify::Progress::default(),
             scanning: false,
@@ -295,6 +298,7 @@ impl Lightforge {
         // The splash is this art fetch; the wizard's first slide counts it.
         let artwork = self.open_splash();
         let client = self.warm_client();
+        let account = self.check_account();
         Task::batch([
             self.reload(self.selected.code.clone()),
             families,
@@ -305,6 +309,7 @@ impl Lightforge {
             resume,
             artwork,
             client,
+            account,
             first_run,
             iced::system::information().map(|info| Message::SystemInfo(Box::new(info))),
         ])

@@ -544,6 +544,21 @@ impl Product {
     }
 }
 
+/// One of the World of Warcraft accounts a Battle.net account can hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WowAccount {
+    /// `WoW1`.
+    pub name: String,
+    /// As Blizzard's account site labels it: `US`, `EU`, `PTR`.
+    pub region: String,
+}
+
+impl fmt::Display for WowAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.name, self.region)
+    }
+}
+
 /// Everything the user can configure per product.
 ///
 /// `None` on a field means the app-wide default.
@@ -575,6 +590,10 @@ pub struct ProductProfile {
     pub install_dir: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executable: Option<String>,
+    /// The World of Warcraft account Lightforge's own sign-in plays on.
+    /// `None` until picked, which only several accounts need.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wow_account: Option<WowAccount>,
 }
 
 /// The high-resolution texture pack's manifest tag. The launcher no longer
