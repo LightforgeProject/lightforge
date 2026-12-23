@@ -7,9 +7,8 @@ use crate::{keyring, Error, LoginServer, Result, Token, Verdict};
 pub(crate) const WOW: &str = "WoW";
 
 /// What the user has to agree to before anything here runs.
-pub const RISK: &str = "Blizzard has not authorised Lightforge to connect to its login server, and its \
-    licence agreement (section 1.C.ix) forbids programs it has not authorised. The server can tell it is \
-    not the official client. Your account could be suspended.";
+pub const RISK: &str = "Blizzard's terms only allow its own client to sign you in, so using this could get your \
+    account suspended.";
 
 /// Signed in to the login server with the saved sign-in.
 ///

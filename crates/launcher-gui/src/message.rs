@@ -384,6 +384,12 @@ pub(crate) enum Message {
     PinDefaultProton(ProtonChoice),
     /// The build Battle.net and Agent launch under.
     PinBattleNetProton(ProtonChoice),
+    /// Ask whether to remove the client Lightforge's own sign-in replaces.
+    AskUninstallClient,
+    UninstallClientDismiss,
+    UninstallClientConfirm,
+    /// The bytes it freed.
+    ClientUninstalled(Result<u64, Problem>),
     /// One product's own pin; the Proton page lists every game.
     PinProductProton(ProductCode, ProtonChoice),
     /// The download cap field changed.

@@ -90,8 +90,10 @@ impl Lightforge {
     pub(crate) fn setup_steps(&self, in_wizard: bool) -> Element<'_, Message> {
         let mut body = column![]
             .extend(self.hint(
-                "Proton, the Wine prefix and Battle.net. Each step is skipped if it is \
-                 already done.",
+                match self.config.own_login {
+                    true => "Proton and the Wine prefix. Each step is skipped if it is already done.",
+                    false => "Proton, the Wine prefix and Battle.net. Each step is skipped if it is already done.",
+                },
             ).map(Element::from))
             .spacing(theme::SM);
 
@@ -113,7 +115,7 @@ impl Lightforge {
                 // provisioned without it, and unlike the three steps it is not
                 // something Lightforge can do on the user's behalf. It leads
                 // the list for the same reason it blocks setup.
-                if !status.thirty_two_bit {
+                if !status.thirty_two_bit && status.battle_net_wanted {
                     body = body.push(Self::runtime_row());
                 }
                 self.setup_rows(status, in_wizard)
@@ -139,7 +141,7 @@ impl Lightforge {
             }
         }
 
-        if !in_wizard {
+        if !in_wizard && !self.config.own_login {
             body = body.extend(self.hint(
                 "Repair Battle.net reinstalls it, for when it no longer starts or its Agent \
                  \"is sleeping\". It keeps your games, your settings and your sign-in.",
@@ -156,7 +158,10 @@ impl Lightforge {
         let mut rows = vec![setting_group([
             setting(
                 "Install location",
-                "Battle.net and the Wine prefix go here. Games can go on any drive.",
+                match self.config.own_login {
+                    true => "The Wine prefix goes here. Games can go on any drive.",
+                    false => "Battle.net and the Wine prefix go here. Games can go on any drive.",
+                },
                 None,
                 row![
                     clickable(
@@ -177,8 +182,8 @@ impl Lightforge {
             ),
         ])];
         rows.extend(self.hint(
-            "Battle.net and the Wine prefix are installed here, and stay here whatever \
-             drives you add later. Games can go on any drive, see Storage.",
+            "What is installed here stays here, whatever drives you add later. Games can \
+             go on any drive, see Storage.",
         ).map(Element::from));
         rows
     }
@@ -235,6 +240,9 @@ impl Lightforge {
                 false => "not built, or the game link is missing".to_owned(),
             },
         ));
+        if self.config.own_login {
+            return steps;
+        }
         // Declined at setup is not the same as missing: the user was
         // told what it costs and said no, so the row offers it rather
         // than reporting it as unfinished.
@@ -332,7 +340,7 @@ impl Lightforge {
             }))
             // For a client that no longer starts: Re-run setup leaves an
             // installed one alone.
-            .extend((!in_wizard).then(|| {
+            .extend((!in_wizard && !self.config.own_login).then(|| {
                 let installed = self.setup.as_ref().is_some_and(|s| s.battle_net);
                 Element::from(
                     secondary("Repair Battle.net", Message::RepairBattleNet)

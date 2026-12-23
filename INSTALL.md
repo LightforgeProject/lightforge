@@ -281,7 +281,7 @@ but you won't have the in-game shop, the Token or the other games.
 
 ### To sign World of Warcraft in from Lightforge
 
-Only for the optional sign-in in Settings › Battle.net, which is off by
+Only for the optional sign-in in Settings › Account, which is off by
 default; [read about the risk first](DISCLAIMER.md#the-optional-battlenet-sign-in).
 It needs a **keyring**: GNOME Keyring, KWallet, or KeePassXC with its Secret
 Service integration switched on. GNOME and KDE Plasma come with one. On a bare
@@ -352,7 +352,7 @@ the program.
 `sudo pacman -R lightforge-bin`, the installer's
 [uninstall command](#steamos-bazzite-and-other-systems), or
 `make uninstall PREFIX=~/.local`. If you used the Battle.net sign-in, press
-Sign out in Settings › Battle.net before that: it's kept in your keyring, where
+Sign out in Settings › Account before that: it's kept in your keyring, where
 uninstalling doesn't reach. Then delete whichever of these you want
 gone:
 

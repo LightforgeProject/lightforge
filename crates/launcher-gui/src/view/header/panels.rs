@@ -65,16 +65,11 @@ impl Lightforge {
         }
 
         rows = rows.push(muted("Other Blizzard games".to_owned(), theme::LABEL));
-        match self.config.battle_net_declined {
+        match self.config.uses_battle_net() {
             // Nothing to hand them to. Listed anyway would be a row whose Add
             // button adds a tile that cannot do anything.
+            false => rows = rows.push(muted(self.no_hand_offs().to_owned(), theme::CAPTION)),
             true => {
-                rows = rows.push(muted(
-                    "Battle.net is not installed: add it from Settings › Setup.".to_owned(),
-                    theme::CAPTION,
-                ));
-            }
-            false => {
                 rows = rows.extend(self.hint("Installed and started through Battle.net. Lightforge only opens them.").map(Element::from));
                 for entry in self.catalog.hand_offs() {
                     rows = rows.push(row_for(entry));

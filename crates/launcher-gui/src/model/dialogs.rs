@@ -220,6 +220,15 @@ pub(crate) struct QuitClientDialog {
     pub(crate) games: Vec<String>,
 }
 
+/// The offer to remove Battle.net, once Lightforge signs in by itself.
+#[derive(Debug, Clone)]
+pub(crate) struct UninstallClientDialog {
+    /// Installed games that only start through it, by name.
+    pub(crate) games: Vec<String>,
+    /// Deleting: the buttons are held until it answers.
+    pub(crate) working: bool,
+}
+
 /// The Game Settings popup, for the game that was selected when it opened.
 #[derive(Debug, Clone)]
 pub(crate) struct GameSettings {
@@ -280,6 +289,7 @@ pub(crate) enum Dialog<'a> {
     QuitClient(&'a QuitClientDialog),
     ModeRestart(bool),
     OwnLoginRisk,
+    UninstallClient(&'a UninstallClientDialog),
     Version(&'a VersionDialog),
     Modify(&'a ModifyDialog),
     Install(&'a InstallDialog),

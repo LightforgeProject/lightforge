@@ -487,6 +487,12 @@ impl Config {
             .or_else(|| self.default_proton.version())
     }
 
+    /// Whether the official client has a part to play. Without it nothing in
+    /// the launcher offers, installs or mentions it.
+    pub fn uses_battle_net(&self) -> bool {
+        !self.battle_net_declined && !self.own_login
+    }
+
     /// Whether pre-flight leaves a running client up, for PLAY or for
     /// something the client itself is asked to do. Not beside our own
     /// sign-in: the server takes one of the two at a time.

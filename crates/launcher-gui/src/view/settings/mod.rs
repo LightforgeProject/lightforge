@@ -19,7 +19,7 @@ impl Lightforge {
     /// Rows share one width.
     pub(crate) fn settings(&self) -> Element<'_, Message> {
         let mut nav = column![].spacing(theme::XS).width(Length::Fixed(SETTINGS_NAV_WIDTH));
-        for tab in SettingsTab::ALL {
+        for tab in self.settings_tabs() {
             // Pressable while marked too: the mark follows the scrolling, so
             // the marked entry is not necessarily where its section starts.
             let entry = button(text(tab.label()).size(theme::tap_text(theme::BODY)))
@@ -39,11 +39,12 @@ impl Lightforge {
         if let Some(e) = &self.error {
             content = content.push(problem(e));
         }
-        for tab in SettingsTab::ALL {
+        for tab in self.settings_tabs() {
             let body = match tab {
                 SettingsTab::Setup => self.setup_section(),
                 SettingsTab::General => self.general_section(),
                 SettingsTab::Proton => self.proton_section(),
+                SettingsTab::Account => self.own_login_group(),
                 SettingsTab::BattleNet => self.battle_net_section(),
                 SettingsTab::Downloads => self.downloads_section(),
                 SettingsTab::Addons => self.addons_section(),
@@ -77,6 +78,12 @@ impl Lightforge {
             .padding(theme::LG),
         ]
         .into()
+    }
+
+    /// The sections there is something to say in.
+    pub(crate) fn settings_tabs(&self) -> impl Iterator<Item = SettingsTab> + use<> {
+        let own_login = self.config.own_login;
+        SettingsTab::ALL.into_iter().filter(move |tab| !(own_login && *tab == SettingsTab::BattleNet))
     }
 
     /// Where one product stands on the build the in-game shop needs.

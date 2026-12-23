@@ -88,7 +88,10 @@ impl Lightforge {
         let mut body = column![
             self.picker(
                 "report category".to_owned(),
-                report::Category::ALL.to_vec(),
+                report::Category::ALL
+                    .into_iter()
+                    .filter(|category| *category != report::Category::BattleNet || self.config.uses_battle_net())
+                    .collect(),
                 dialog.category,
                 "What is it about?",
                 Message::ReportCategory,

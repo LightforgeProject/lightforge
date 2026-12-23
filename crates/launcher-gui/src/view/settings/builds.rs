@@ -101,7 +101,10 @@ impl Lightforge {
     ///
     /// Every installed game, not the one the Play page shows.
     pub(crate) fn proton_section(&self) -> Element<'_, Message> {
-        let games = self.installed_products();
+        let mut games = self.installed_products();
+        if self.config.own_login {
+            games.retain(|(code, _)| self.kind_of(code) == Kind::Managed);
+        }
         // Two questions: which Proton each game runs, and which Protons are
         // on this machine.
         column![
@@ -214,19 +217,19 @@ impl Lightforge {
     fn fallback_pins(&self) -> Vec<Element<'_, Message>> {
         // A group of their own, because they are not games. The rows above
         // are things you launch; these two are what they fall back to.
-        vec![
-            pin_line(
-                "Default".to_owned(),
-                "Every game Lightforge starts without a pin of its own.",
-                Vec::new(),
-                self.proton_picker(
-                    "proton default".to_owned(),
-                    Unpinned::Newest,
-                    self.config.default_proton.version().map(str::to_owned),
-                    Message::PinDefaultProton,
-                ),
+        let mut pins = vec![pin_line(
+            "Default".to_owned(),
+            "Every game Lightforge starts without a pin of its own.",
+            Vec::new(),
+            self.proton_picker(
+                "proton default".to_owned(),
+                Unpinned::Newest,
+                self.config.default_proton.version().map(str::to_owned),
+                Message::PinDefaultProton,
             ),
-            pin_line(
+        )];
+        if !self.config.own_login {
+            pins.push(pin_line(
                 "Battle.net".to_owned(),
                 "Battle.net, Agent, and the games it starts without a pin.",
                 // The prefix's own build, beside the pin that will next open it.
@@ -242,8 +245,9 @@ impl Lightforge {
                     self.config.battle_net_proton.version().map(str::to_owned),
                     Message::PinBattleNetProton,
                 ),
-            ),
-        ]
+            ));
+        }
+        pins
     }
 
     /// What the pins mean, a downgrade they cause, and the shop's build.
@@ -263,12 +267,15 @@ impl Lightforge {
             .collect();
         column![]
             .spacing(theme::SM)
-            .extend(self.hint(
-                "A game with no pin of its own follows the default. Battle.net and Agent \
-                 are a different workload from the game, so they pin separately: a game \
-                 Battle.net starts for you follows the game's own pin where it has one, \
-                 and Battle.net's where it does not.",
-            ).map(Element::from))
+            .extend(self.hint(match self.config.own_login {
+                true => "A game with no pin of its own follows the default.",
+                false => {
+                    "A game with no pin of its own follows the default. Battle.net and Agent \
+                     are a different workload from the game, so they pin separately: a game \
+                     Battle.net starts for you follows the game's own pin where it has one, \
+                     and Battle.net's where it does not."
+                }
+            }).map(Element::from))
             .extend((!downgrade.is_empty()).then(|| {
                 text(format!(
                     "⚠ {} {} pinned to a build older than the {} that last upgraded the \

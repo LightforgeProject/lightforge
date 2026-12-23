@@ -60,7 +60,7 @@ impl Step {
         match self {
             Self::Welcome => "Welcome to Lightforge",
             Self::Place => "Where things go",
-            Self::Found => "Discover installed Battle.net games",
+            Self::Found => "Discover installed Blizzard games",
             Self::Install => "Setting up",
             Self::Games => "Your games",
             Self::Done => "Ready to play",

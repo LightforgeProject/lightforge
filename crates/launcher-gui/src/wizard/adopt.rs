@@ -92,7 +92,7 @@ fn adopt_one(app: &mut Lightforge, install: &WowInstall) -> Result<Vec<Note>, St
                     install.path.display()
                 )));
             }
-            if let Some(reason) = adopted.battle_net {
+            if let Some(reason) = adopted.battle_net.filter(|_| app.config.uses_battle_net()) {
                 notes.push(Note::warning(format!(
                     "Battle.net was not told about {}, so you may have to use its own \
                      Locate button for this one: {reason}",
@@ -196,7 +196,7 @@ pub(super) fn link_hand_offs(app: &mut Lightforge, pending: &[(HandOff, PathBuf)
     let Some(library) = app.config.libraries.iter().find(|l| l.is_default).cloned() else {
         return;
     };
-    if app.config.battle_net_declined {
+    if !app.config.uses_battle_net() {
         return;
     }
     let mut linked = Vec::new();

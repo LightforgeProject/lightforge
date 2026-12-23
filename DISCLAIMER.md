@@ -53,11 +53,11 @@ account, such as which games you own.
 Lightforge can sign World of Warcraft in by itself, without the Battle.net
 client. It is experimental and **off until you switch it on**, for this reason:
 
-**Your account could be suspended for using it.** Blizzard's licence agreement
-(section 1.C.ix) forbids programs Blizzard has not authorised from connecting
-to its login server. Lightforge is not authorised, and the server can tell it
-is not the official client. Lightforge shows this warning before it switches
-the sign-in on. Everything else in Lightforge works without it, and so does playing
+**Use it at your own risk: your account could be suspended.** Blizzard's licence
+agreement (section 1.C.ix) only allows programs Blizzard has authorised to
+connect to its login server. Lightforge is not one of them, and the server can
+tell it is not the official client. Lightforge says so before it switches the
+sign-in on. Everything else in Lightforge works without it, and so does playing
 through the official client.
 
 If you do switch it on, this is what happens with your account:
@@ -84,8 +84,13 @@ The rule about never going inside the game holds here too: a small program of
 Lightforge's runs in the Wine prefix, puts the token where the game looks for
 it, and starts the game. It doesn't touch the game's memory or its files.
 
+**Lightforge offers to uninstall Battle.net** once you have signed in, because
+World of Warcraft no longer needs it. It only does that if you say yes. That
+deletes the client and its Agent from the Wine prefix. Your games stay, and so
+do Battle.net's settings and its own saved sign-in, in case you install it again.
+
 **To undo it**, press Sign out or switch the setting off in Settings ›
-Battle.net. Both delete the token from the keyring. Uninstalling Lightforge
+Account. Both delete the token from the keyring. Uninstalling Lightforge
 does not, so sign out first.
 
 ## The honest bit about risk

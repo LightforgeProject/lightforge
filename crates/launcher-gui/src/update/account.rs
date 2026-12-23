@@ -19,7 +19,8 @@ impl Lightforge {
             // Off leaves nothing behind that could sign in.
             Message::OwnLogin(false) => {
                 self.config.own_login = false;
-                self.forget_account()
+                let forgotten = self.forget_account();
+                Task::batch([forgotten, self.setup_status()])
             }
 
             Message::OwnLoginAccept => {
@@ -31,7 +32,7 @@ impl Lightforge {
                     true => self.apply_mode(),
                     false => Task::none(),
                 };
-                Task::batch([close, self.check_account()])
+                Task::batch([close, self.check_account(), self.setup_status()])
             }
 
             Message::OwnLoginDecline => {
@@ -71,7 +72,13 @@ impl Lightforge {
                     return Ok(Task::none());
                 }
                 match outcome {
-                    Ok(()) => self.read_accounts(),
+                    Ok(()) => {
+                        // Only now: until a sign-in worked, the client is the way in.
+                        if self.setup.as_ref().is_some_and(|status| status.battle_net) {
+                            self.offer_client_uninstall();
+                        }
+                        self.read_accounts()
+                    }
                     Err(e) => {
                         self.account_problem = Some(e);
                         self.account = Account::SignedOut;
@@ -128,6 +135,16 @@ impl Lightforge {
 
             other => return Err(other),
         })
+    }
+
+    pub(crate) fn offer_client_uninstall(&mut self) {
+        let games = self
+            .installed_products()
+            .into_iter()
+            .filter(|(code, _)| self.kind_of(code) == Kind::HandOff)
+            .map(|(_, label)| label)
+            .collect();
+        self.uninstall_client_dialog = Some(UninstallClientDialog { games, working: false });
     }
 
     /// Ask the keyring whether there is a sign-in. Never prompts.

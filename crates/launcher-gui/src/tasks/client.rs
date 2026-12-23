@@ -360,6 +360,20 @@ pub async fn close_background_client(config: Config, layout: Layout) -> Result<S
     .map_err(|e| Problem::of(&e))?
 }
 
+/// Remove the client from the prefix, closing it first. The bytes it freed.
+pub async fn uninstall_battle_net(config: Config, layout: Layout) -> Result<u64, Problem> {
+    tokio::task::spawn_blocking(move || {
+        let _prefix = hold_prefix();
+        // With a game up the uninstall names it and refuses.
+        if !preflight::scan(&layout).is_empty() && preflight::games_running(&layout).is_empty() {
+            Live { config: &config, layout: &layout }.quit()?;
+        }
+        lightforge_core::setup::uninstall_battle_net(&layout).map_err(|e| Problem::of(&e))
+    })
+    .await
+    .map_err(|e| Problem::of(&e))?
+}
+
 /// Close what Lightforge leaves running in the prefix, as the last thing it
 /// does: everything with `close_prefix_on_exit`, else what the background mode
 /// started. Best effort: the next pre-flight clears the prefix anyway.

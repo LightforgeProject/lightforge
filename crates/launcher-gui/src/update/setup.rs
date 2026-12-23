@@ -196,6 +196,53 @@ impl Lightforge {
                 self.update(Message::SetupFinished(Ok(Box::new(repaired.status))))
             }
 
+            Message::AskUninstallClient => {
+                self.offer_client_uninstall();
+                Task::none()
+            }
+
+            Message::UninstallClientDismiss => {
+                self.uninstall_client_dialog = self.uninstall_client_dialog.take().filter(|dialog| dialog.working);
+                Task::none()
+            }
+
+            Message::UninstallClientConfirm => {
+                let held = match () {
+                    _ if self.setup_running => Some("setup"),
+                    _ if self.prefix_moving => Some("the prefix move"),
+                    _ if self.locked() => Some("the game"),
+                    _ => self.store_writer(),
+                };
+                if let Some(what) = held {
+                    self.uninstall_client_dialog = None;
+                    self.error = Some(format!("wait for {what} to finish first").into());
+                    return Ok(Task::none());
+                }
+                if let Some(dialog) = &mut self.uninstall_client_dialog {
+                    dialog.working = true;
+                }
+                Task::perform(
+                    tasks::uninstall_battle_net(self.config.clone(), self.layout.clone()),
+                    Message::ClientUninstalled,
+                )
+            }
+
+            Message::ClientUninstalled(result) => {
+                self.uninstall_client_dialog = None;
+                match result {
+                    Ok(freed) => {
+                        // Gone on purpose, so setup does not ask for it back
+                        // when the own sign-in is switched off.
+                        self.config.battle_net_declined = true;
+                        self.save_config();
+                        self.client_up = false;
+                        self.status = format!("Battle.net uninstalled, {} freed", size_of(freed));
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+                self.setup_status()
+            }
+
             Message::SetupFinished(result) => {
                 self.setup_running = false;
                 self.setup_rx = None;

@@ -10,7 +10,7 @@ use crate::*;
 
 pub(crate) async fn sign_in(window: bool, accept_risk: bool) -> Result<()> {
     if !accept_risk {
-        anyhow::bail!("{RISK}\n\nThe official Battle.net client keeps working without this. To go ahead anyway, run this again with --accept-risk");
+        anyhow::bail!("Use this at your own risk. {RISK}\n\nTo go ahead, run this again with --accept-risk");
     }
     println!("Sign in on Blizzard's page in the browser. Lightforge does not see your password.");
     let method = match window {

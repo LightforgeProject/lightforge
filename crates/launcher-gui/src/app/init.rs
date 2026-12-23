@@ -129,6 +129,7 @@ impl Lightforge {
             account: Account::default(),
             account_problem: None,
             own_login_risk: false,
+            uninstall_client_dialog: None,
             scan_rx: None,
             scan_sample: lightforge_core::tact::verify::Progress::default(),
             scanning: false,

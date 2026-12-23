@@ -121,10 +121,9 @@ impl Lightforge {
             .size(theme::LABEL)
             .color(theme::UPDATE),
             muted(
-                "Every game here shares that one prefix, along with the Battle.net install \
-                 and its login. Proton migrates a prefix forward and never back, so an older \
+                "Every game here shares that one prefix. Proton migrates a prefix forward and never back, so an older \
                  build can leave it in a state the newer one did not expect, which shows up \
-                 as a game or the client failing to start, not as an error here. If this \
+                 as a game failing to start, not as an error here. If this \
                  build is the one the game needs, go ahead; if it is not, pin it back under \
                  Settings › Proton."
                     .to_owned(),
@@ -293,9 +292,14 @@ impl Lightforge {
                     body = body.push(muted(line, theme::LABEL));
                 }
                 body = body.push(muted(
-                    "Its addons and settings (Interface, WTF) are deleted with it. Battle.net \
-                     stops listing it too."
-                        .to_owned(),
+                    match self.config.own_login {
+                        true => "Its addons and settings (Interface, WTF) are deleted with it.",
+                        false => {
+                            "Its addons and settings (Interface, WTF) are deleted with it. Battle.net \
+                             stops listing it too."
+                        }
+                    }
+                    .to_owned(),
                     theme::LABEL,
                 ));
             }

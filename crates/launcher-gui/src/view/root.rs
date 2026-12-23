@@ -3,7 +3,7 @@
 use crate::*;
 use iced::widget::column;
 
-use super::dialogs::own_login_risk_card;
+use super::dialogs::{own_login_risk_card, uninstall_client_card};
 
 impl Lightforge {
     /// The wizard's card, on the backdrop the rest of the app is drawn on.
@@ -17,11 +17,14 @@ impl Lightforge {
             false => card,
         });
         let card = container(card).width(Length::Fill).height(Length::Fill).style(theme::backdrop);
-        // The one dialog the wizard's own controls open.
-        match self.own_login_risk {
-            true => stack![card, modal(own_login_risk_card(false), Message::MenuClick)].into(),
-            false => card.into(),
-        }
+        // The dialogs the wizard's own controls open.
+        let dialog = match self.top_dialog() {
+            Some(Dialog::OwnLoginRisk) => own_login_risk_card(self.config.battle_net_in_background),
+            Some(Dialog::UninstallClient(dialog)) => uninstall_client_card(dialog),
+            Some(Dialog::QuitClient(dialog)) => self.quit_client_card(dialog),
+            _ => return card.into(),
+        };
+        stack![card, modal(dialog, Message::MenuClick)].into()
     }
 
     /// The screen being shown, with the download manager hanging off its
@@ -101,6 +104,7 @@ impl Lightforge {
             Dialog::QuitClient(dialog) => self.quit_client_card(dialog),
             Dialog::ModeRestart(on) => self.mode_restart_card(on),
             Dialog::OwnLoginRisk => own_login_risk_card(self.config.battle_net_in_background),
+            Dialog::UninstallClient(dialog) => uninstall_client_card(dialog),
             Dialog::Version(dialog) => self.version_card_info(dialog),
             Dialog::Modify(dialog) => self.modify_card(dialog),
             Dialog::Install(dialog) => self.install_card(dialog),

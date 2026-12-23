@@ -5,6 +5,14 @@ use iced::widget::{column, Column};
 use lightforge_core::portal::Portal;
 
 impl Lightforge {
+    /// Why the games that need the client cannot be started without it.
+    pub(crate) fn no_hand_offs(&self) -> &'static str {
+        match self.config.own_login {
+            true => "Lightforge only installs and starts World of Warcraft so far.",
+            false => "Battle.net is not installed: add it from Settings › Setup.",
+        }
+    }
+
     /// The action panel for a game Battle.net installs and starts.
     ///
     /// Bare: no Install, no Update, no Play, not even greyed out.
@@ -34,6 +42,12 @@ impl Lightforge {
             // Said out loud, because the button changing word for word is
             // easy to miss on a screen that is mostly key art.
             None => left = left.push(muted("not installed".to_owned(), theme::LABEL)),
+        }
+
+        // One already running keeps its STOP.
+        if !self.config.uses_battle_net() && self.session(&self.selected.code).is_none() {
+            left = left.push(text(self.no_hand_offs()).size(theme::BODY));
+            return container(left).padding(theme::LG).style(theme::floating).into();
         }
 
         let act = self.handoff_act();
@@ -489,21 +503,24 @@ impl Lightforge {
         // asks for a login.
         let clients = self.sessions(&self.selected.code).count();
         let adds_client = clients > 0 && self.multibox(&self.selected.code).is_some();
-        let (second_label, second_press) = match (adds_client, self.plays_via_battle_net(&self.selected.code)) {
-            (true, _) => (
+        let second = match (adds_client, self.plays_via_battle_net(&self.selected.code)) {
+            (true, _) => Some((
                 "Launch additional client",
                 (clients < usize::from(lightforge_core::multibox::MAX_CLIENTS)).then_some(Message::LaunchAdditionalClient),
-            ),
-            (false, true) => ("Launch via Lightforge", matches!(action, ActionState::Play).then_some(Message::LaunchViaLightforge)),
-            (false, false) => ("Launch via Battle.net", Some(Message::BattleNet)),
+            )),
+            (false, true) => {
+                Some(("Launch via Lightforge", matches!(action, ActionState::Play).then_some(Message::LaunchViaLightforge)))
+            }
+            (false, false) => self.config.uses_battle_net().then_some(("Launch via Battle.net", Some(Message::BattleNet))),
         };
-        let second_press = second_press.filter(|_| !self.busy && (adds_client || session.is_none()));
-        let battle_net = button(
-            container(text(second_label).size(theme::tap_text(theme::LABEL))).center_x(Length::Fill),
-        )
-        .style(theme::outlined)
-        .padding(theme::tap([theme::SM, theme::MD]))
-        .width(Length::Fixed(240.0));
+        let second = second.map(|(label, press)| {
+            let press = press.filter(|_| !self.busy && (adds_client || session.is_none()));
+            let launch = button(container(text(label).size(theme::tap_text(theme::LABEL))).center_x(Length::Fill))
+                .style(theme::outlined)
+                .padding(theme::tap([theme::SM, theme::MD]))
+                .width(Length::Fixed(240.0));
+            self.ring(focus::Target::SecondLaunch, press.clone(), launch.on_press_maybe(press))
+        });
 
         // A split button, as Battle.net's. The cog is an image: the font has no U+2699.
         let gear = button(
@@ -542,10 +559,8 @@ impl Lightforge {
             self.gear_open.then(|| self.gear_menu()),
         );
 
-        column![
-            control,
-            self.ring(focus::Target::SecondLaunch, second_press.clone(), battle_net.on_press_maybe(second_press)),
-        ]
+        column![control]
+        .extend(second)
         .push(release_date.map(|date| muted(servers_open(date), theme::CAPTION)))
         .spacing(theme::SM)
         .align_x(Alignment::Center)

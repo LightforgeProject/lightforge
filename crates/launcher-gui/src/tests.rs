@@ -2941,3 +2941,73 @@ fn a_game_that_could_not_be_signed_in_still_runs_and_says_why() {
     assert!(app.session(&ProductCode::Retail).is_some());
     assert!(app.error.as_ref().unwrap().message.contains("the keyring is locked"));
 }
+
+#[test]
+fn a_first_sign_in_offers_to_uninstall_the_client() {
+    let (mut app, _scratch) = test_app();
+    app.config.own_login = true;
+    app.setup = Some(setup_status(&app, true, true));
+    let _ = app.update(Message::AccountSignIn(lightforge_bnet::Method::DefaultBrowser));
+    let _ = app.update(Message::AccountSignedIn(Err("cancelled".into())));
+    assert!(app.uninstall_client_dialog.is_none(), "a failed sign-in still needs the client");
+
+    let _ = app.update(Message::AccountSignIn(lightforge_bnet::Method::DefaultBrowser));
+    let _ = app.update(Message::AccountSignedIn(Ok(())));
+    assert!(matches!(app.top_dialog(), Some(Dialog::UninstallClient(_))));
+    let _ = app.update(Message::UninstallClientDismiss);
+    assert!(app.top_dialog().is_none() && !app.config.battle_net_declined);
+}
+
+#[test]
+fn no_client_means_no_question_about_it() {
+    let (mut app, _scratch) = test_app();
+    app.config.own_login = true;
+    app.setup = Some(setup_status(&app, true, false));
+    let _ = app.update(Message::AccountSignIn(lightforge_bnet::Method::DefaultBrowser));
+    let _ = app.update(Message::AccountSignedIn(Ok(())));
+    assert!(app.uninstall_client_dialog.is_none());
+}
+
+#[test]
+fn the_uninstall_offer_names_the_games_it_strands() {
+    let (mut app, _scratch) = signed_in_app();
+    app.config.products.push(lightforge_core::Product::new("hsb".to_owned().into(), "Hearthstone"));
+    for code in ["hsb", "wow"] {
+        app.installed_versions.insert(code.to_owned(), "1.0".to_owned());
+    }
+    let _ = app.update(Message::AskUninstallClient);
+    assert_eq!(app.uninstall_client_dialog.as_ref().unwrap().games, ["Hearthstone"]);
+}
+
+#[test]
+fn an_uninstall_under_way_cannot_be_dismissed_and_holds_the_store() {
+    let (mut app, _scratch) = signed_in_app();
+    let _ = app.update(Message::AskUninstallClient);
+    let _ = app.update(Message::UninstallClientConfirm);
+    let _ = app.update(Message::UninstallClientDismiss);
+    assert!(app.uninstall_client_dialog.is_some());
+    assert!(app.store_writer().is_some());
+
+    let _ = app.update(Message::ClientUninstalled(Ok(2_000_000_000)));
+    assert!(app.uninstall_client_dialog.is_none());
+    assert!(app.config.battle_net_declined, "setup does not ask for it back");
+}
+
+#[test]
+fn a_failed_uninstall_keeps_the_client_wanted() {
+    let (mut app, _scratch) = signed_in_app();
+    let _ = app.update(Message::AskUninstallClient);
+    let _ = app.update(Message::UninstallClientConfirm);
+    let _ = app.update(Message::ClientUninstalled(Err("Wow.exe is running".into())));
+    assert!(app.uninstall_client_dialog.is_none() && app.error.is_some());
+    assert!(!app.config.battle_net_declined);
+}
+
+#[test]
+fn the_clients_settings_go_while_the_own_sign_in_is_on() {
+    let (mut app, _scratch) = test_app();
+    assert!(app.settings_tabs().any(|tab| tab == SettingsTab::BattleNet));
+    app.config.own_login = true;
+    assert!(app.settings_tabs().all(|tab| tab != SettingsTab::BattleNet));
+    assert!(app.settings_tabs().any(|tab| tab == SettingsTab::Account));
+}

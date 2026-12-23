@@ -325,6 +325,7 @@ struct Lightforge {
     account_problem: Option<Problem>,
     /// The warning in front of the own sign-in is up.
     own_login_risk: bool,
+    uninstall_client_dialog: Option<UninstallClientDialog>,
     /// Whether the cog menu beside the primary button is open.
     gear_open: bool,
     /// Live progress of a store scan, and whether one is running.

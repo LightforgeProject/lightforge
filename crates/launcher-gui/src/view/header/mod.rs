@@ -167,7 +167,7 @@ impl Lightforge {
             self.ring(
                 focus::Target::Shop,
                 Some(Message::OpenLink(SHOP_URL)),
-                outbound("Battle.net Shop", SHOP_URL),
+                outbound(if self.config.own_login { "Shop" } else { "Battle.net Shop" }, SHOP_URL),
             ),
         ]
         .spacing(TAB_GAP)
@@ -214,8 +214,7 @@ impl Lightforge {
                     .align_y(Alignment::Center),
                     responsive(|space| self.strip(space.width)),
                 ]
-                // Not when Battle.net was declined.
-                .extend((!self.config.battle_net_declined).then(|| {
+                .extend(self.config.uses_battle_net().then(|| {
                     Element::from(
                         container(self.battle_net_button())
                             .height(Length::Fill)

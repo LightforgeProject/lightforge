@@ -188,6 +188,7 @@ impl Lightforge {
             Dialog::QuitClient(_) => Message::QuitBattleNetDismiss,
             Dialog::ModeRestart(_) => Message::ModeRestartLater,
             Dialog::OwnLoginRisk => Message::OwnLoginDecline,
+            Dialog::UninstallClient(_) => Message::UninstallClientDismiss,
             Dialog::Version(_) => Message::CloseGameVersion,
             Dialog::Modify(_) => Message::ModifyCancel,
             Dialog::Install(_) => Message::InstallCancel,
@@ -215,6 +216,7 @@ impl Lightforge {
             .or(self.quit_client_dialog.as_ref().map(Dialog::QuitClient))
             .or(self.mode_restart.map(Dialog::ModeRestart))
             .or(self.own_login_risk.then_some(Dialog::OwnLoginRisk))
+            .or(self.uninstall_client_dialog.as_ref().map(Dialog::UninstallClient))
             .or(self.version_dialog.as_ref().map(Dialog::Version))
             .or(self.modify_dialog.as_ref().map(Dialog::Modify))
             .or(self.install_dialog.as_ref().map(Dialog::Install))

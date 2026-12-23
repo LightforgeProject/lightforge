@@ -14,6 +14,10 @@ use crate::proton::{self, ProtonRelease};
 use crate::runtime;
 use crate::tact::productdb;
 
+/// Agent's list of installed games, in its own folder.
+const REGISTRY: &str = "product.db";
+const REGISTRY_ASIDE: &str = "product.db.lightforge";
+
 /// What provisioning still has to do on this machine.
 #[derive(Debug, Clone)]
 pub struct Status {
@@ -23,7 +27,8 @@ pub struct Status {
     pub installed: Vec<ProtonRelease>,
     pub prefix: PrefixStatus,
     pub battle_net: bool,
-    /// Whether Battle.net is wanted at all; declining it still finishes setup.
+    /// Whether Battle.net is wanted at all ([`Config::uses_battle_net`]);
+    /// going without it still finishes setup.
     pub battle_net_wanted: bool,
     /// Whether this machine has a 32-bit runtime: the cheap
     /// [`runtime::check_loader`]. [`run`] does the deeper check.
@@ -42,7 +47,7 @@ impl Status {
             installed,
             prefix: PrefixStatus::inspect(layout),
             battle_net: battlenet::Installer::new(layout, PathBuf::new()).is_installed(),
-            battle_net_wanted: !config.battle_net_declined,
+            battle_net_wanted: config.uses_battle_net(),
             thirty_two_bit: runtime::has_32bit_loader(),
         }
     }
@@ -182,7 +187,7 @@ pub async fn run(
 
     // 3. Battle.net, unless declined. Needs a working 32-bit wine; this check
     //    names a missing library the loader check cannot see.
-    if !status.battle_net && !status.battle_net_wanted {
+    if !status.battle_net_wanted {
         status.proton = Some(build);
         return Ok(status);
     }
@@ -206,9 +211,12 @@ pub async fn run(
         });
     } else {
         on_event(Event::Started(Step::BattleNet));
-        let report =
-            install_battle_net(&http, layout, dirs, config, &runner, container.as_deref(), &mut on_event)
-                .await?;
+        let agent_dir = layout.agent_dir();
+        set_registry_aside(&agent_dir)?;
+        let installed =
+            install_battle_net(&http, layout, dirs, config, &runner, container.as_deref(), &mut on_event).await;
+        restore_registry(&agent_dir)?;
+        let report = installed?;
         on_event(Event::Finished {
             step: Step::BattleNet,
             skipped: false,
@@ -248,7 +256,7 @@ pub async fn repair_battle_net(
     proton_version: Option<&str>,
     on_event: impl FnMut(Event),
 ) -> Result<Repaired, SetupError> {
-    if config.battle_net_declined {
+    if !config.uses_battle_net() {
         return Err(SetupError::BattleNetDeclined);
     }
     let running = crate::preflight::scan(layout);
@@ -257,7 +265,7 @@ pub async fn repair_battle_net(
     }
 
     let agent_dir = layout.agent_dir();
-    let registry = agent_dir.join("product.db");
+    let registry = agent_dir.join(REGISTRY);
     let games = match std::fs::read(&registry) {
         Ok(bytes) => game_records(&bytes),
         // An Agent that never ran knows no games.
@@ -265,14 +273,8 @@ pub async fn repair_battle_net(
         // Going on would reinstall without them: every game would need a Locate.
         Err(e) => return Err(io(&registry)(e)),
     };
-    let program_data = layout.drive_c().join("ProgramData");
-    let program = [
-        layout.battle_net_dir(),
-        agent_dir.clone(),
-        program_data.join("Battle.net").join("Setup"),
-        program_data.join("Battle.net").join("bdk"),
-        program_data.join("Battle.net_components"),
-    ];
+    let mut program = client_dirs(layout);
+    program.push(agent_dir.clone());
     // In `drive_c`, so every move is a rename.
     let drive_c = layout.drive_c();
     let aside = crate::staging::create_in(&drive_c).map_err(io(&drive_c))?;
@@ -302,6 +304,115 @@ pub async fn repair_battle_net(
         tracing::warn!("the new Battle.net registry could not be read, so {names:?} need a Locate");
     }
     Ok(Repaired { status, games: names })
+}
+
+/// Where the client's program is, Agent aside: that folder also holds the
+/// registry of installed games.
+fn client_dirs(layout: &Layout) -> Vec<PathBuf> {
+    let program_data = layout.drive_c().join("ProgramData");
+    vec![
+        layout.battle_net_dir(),
+        program_data.join("Battle.net").join("Setup"),
+        program_data.join("Battle.net").join("bdk"),
+        program_data.join("Battle.net_components"),
+    ]
+}
+
+/// Remove the Battle.net client from the prefix and return the bytes freed.
+///
+/// Every game stays, and so does Agent's `product.db`, which says where each
+/// one is and what Lightforge reads their versions from. The settings and
+/// sign-in under `AppData` stay for a later install.
+///
+/// # Errors
+/// When something runs in the prefix, or a game is installed inside one of
+/// the folders that would go.
+pub fn uninstall_battle_net(layout: &Layout) -> Result<u64, SetupError> {
+    let running = crate::preflight::scan(layout);
+    if !running.is_empty() {
+        return Err(SetupError::Busy(running.into_iter().map(|p| p.name).collect()));
+    }
+
+    let agent_dir = layout.agent_dir();
+    let mut program = client_dirs(layout);
+    program.push(layout.drive_c().join("ProgramData/Microsoft/Windows/Start Menu/Programs/Battle.net"));
+    match std::fs::read_dir(&agent_dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(io(&agent_dir))?;
+                if entry.file_name() != REGISTRY {
+                    program.push(entry.path());
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io(&agent_dir)(e)),
+    }
+    if let Some((game, dir)) = game_inside(layout, &program)? {
+        return Err(SetupError::GameInside { game, dir });
+    }
+
+    let bytes = program.iter().map(|dir| crate::fsutil::dir_size(dir)).sum();
+    // Renamed away together first, so a failure part-way leaves no half client.
+    let drive_c = layout.drive_c();
+    let aside = crate::staging::create_in(&drive_c).map_err(io(&drive_c))?;
+    set_aside(&program, aside.path())?;
+    let leftover = aside.path().to_path_buf();
+    if let Err(e) = aside.close() {
+        tracing::warn!("could not delete all of the old Battle.net at {}: {e}", leftover.display());
+    }
+    tracing::info!("uninstalled Battle.net: {bytes} B");
+    Ok(bytes)
+}
+
+/// A game, or a whole library, that lives inside one of `dirs`.
+fn game_inside(layout: &Layout, dirs: &[PathBuf]) -> Result<Option<(String, PathBuf)>, SetupError> {
+    let registry = layout.agent_dir().join(REGISTRY);
+    let records = match std::fs::read(&registry) {
+        Ok(bytes) => productdb::decode(&bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(io(&registry)(e)),
+    };
+    let games = records
+        .into_iter()
+        .filter(|record| !record.is_infrastructure())
+        .filter_map(|record| Some((record.product, layout.resolve_windows(&record.install_path)?)));
+    let libraries =
+        layout.libraries().all().iter().map(|library| (library.label.clone(), library.games().to_path_buf()));
+    // Windows paths ignore case, so the registry's may differ from the disk's.
+    let folded = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    let dirs: Vec<PathBuf> = dirs.iter().map(|dir| folded(dir)).collect();
+    Ok(games.chain(libraries).find(|(_, path)| dirs.iter().any(|dir| folded(path).starts_with(dir))))
+}
+
+/// Move the registry an uninstall left out of the installer's way. Its own
+/// records in there would claim a client that is gone.
+fn set_registry_aside(agent_dir: &Path) -> Result<(), SetupError> {
+    let registry = agent_dir.join(REGISTRY);
+    if !registry.is_file() || agent_dir.join("Agent.exe").is_file() {
+        return Ok(());
+    }
+    std::fs::rename(&registry, agent_dir.join(REGISTRY_ASIDE)).map_err(io(&registry))
+}
+
+/// Undo [`set_registry_aside`]: the games go into the new client's registry,
+/// or the old file goes back when there is none.
+fn restore_registry(agent_dir: &Path) -> Result<(), SetupError> {
+    let (registry, aside) = (agent_dir.join(REGISTRY), agent_dir.join(REGISTRY_ASIDE));
+    let games = match std::fs::read(&aside) {
+        Ok(bytes) => game_records(&bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io(&aside)(e)),
+    };
+    if !registry.is_file() {
+        return std::fs::rename(&aside, &registry).map_err(io(&aside));
+    }
+    if !games.is_empty() && !productdb::graft(agent_dir, &games)? {
+        // Kept, so that the games in it are not lost with it.
+        tracing::warn!("the new Battle.net registry could not be read; the old one is at {}", aside.display());
+        return Ok(());
+    }
+    std::fs::remove_file(&aside).map_err(io(&aside))
 }
 
 /// The records of every game in a registry, not Battle.net's own.
@@ -476,6 +587,9 @@ pub enum SetupError {
     #[error("close these first, they are running in the prefix: {}", .0.join(", "))]
     Busy(Vec<String>),
 
+    #[error("{game} is installed inside Battle.net's own folder, at {}: move it first", dir.display())]
+    GameInside { game: String, dir: PathBuf },
+
     #[error(transparent)]
     ProductDb(#[from] productdb::ProductDbError),
 
@@ -555,8 +669,8 @@ mod tests {
         assert_eq!(steps, vec![Step::Prefix, Step::BattleNet]);
     }
 
-    fn registry(products: &[&str]) -> Vec<u8> {
-        let install = |product: &str| productdb::ProductInstall {
+    fn install(product: &str) -> productdb::ProductInstall {
+        productdb::ProductInstall {
             product: product.into(),
             install_path: "E:/Hearthstone".into(),
             region: "eu".into(),
@@ -570,13 +684,16 @@ mod tests {
             key_ring: None,
             family: String::new(),
             installed_at_ms: 0,
-        };
+        }
+    }
+
+    fn registry_of(products: &[&str]) -> Vec<u8> {
         productdb::encode(&products.iter().map(|p| install(p)).collect::<Vec<_>>())
     }
 
     #[test]
     fn a_repair_keeps_every_game_and_none_of_battle_nets_own_records() {
-        let old = registry(&["agent", "battle.net", "hs_beta", "wowf"]);
+        let old = registry_of(&["agent", "battle.net", "hs_beta", "wowf"]);
         let kept: Vec<String> = game_records(&old).into_iter().map(|r| r.product).collect();
         assert_eq!(kept, ["hs_beta", "wowf"]);
     }
@@ -584,9 +701,9 @@ mod tests {
     #[test]
     fn the_kept_games_land_in_the_new_registry_beside_its_own() {
         let dir = tempfile::tempdir().unwrap();
-        let games = game_records(&registry(&["agent", "hs_beta", "wowf"]));
+        let games = game_records(&registry_of(&["agent", "hs_beta", "wowf"]));
         // What a fresh install's Agent writes: only itself.
-        std::fs::write(dir.path().join("product.db"), registry(&["agent", "battle.net"])).unwrap();
+        std::fs::write(dir.path().join("product.db"), registry_of(&["agent", "battle.net"])).unwrap();
 
         assert!(productdb::graft(dir.path(), &games).unwrap());
         let now: Vec<String> = productdb::read(&dir.path().join("product.db")).unwrap().into_iter().map(|i| i.product).collect();
@@ -617,6 +734,100 @@ mod tests {
         assert!(!client.join("partial").exists());
         assert_eq!(std::fs::read_to_string(agent.join("product.db")).unwrap(), "registry");
         assert!(!missing.exists());
+    }
+
+    /// A prefix with a client in it, and Hearthstone installed at `hearthstone`.
+    fn prefix_with_client(root: &Path, hearthstone: &str) -> Layout {
+        let layout = Layout::with_root(root.join("Blizzard"));
+        let dosdevices = layout.prefix().join("dosdevices");
+        std::fs::create_dir_all(&dosdevices).unwrap();
+        std::os::unix::fs::symlink("../drive_c", dosdevices.join("c:")).unwrap();
+        for dir in client_dirs(&layout) {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("program"), "client").unwrap();
+        }
+        let agent_dir = layout.agent_dir();
+        std::fs::create_dir_all(agent_dir.join("Agent.9922")).unwrap();
+        std::fs::write(agent_dir.join("Agent.exe"), "agent").unwrap();
+        let mut game = install("hs_beta");
+        game.install_path = hearthstone.into();
+        std::fs::write(agent_dir.join(REGISTRY), productdb::encode(&[install("agent"), game])).unwrap();
+        layout
+    }
+
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn an_uninstall_leaves_the_games_and_their_registry() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = prefix_with_client(dir.path(), "C:/Program Files (x86)/Hearthstone");
+        let game = layout.drive_c().join("Program Files (x86)/Hearthstone");
+        std::fs::create_dir_all(&game).unwrap();
+        let settings = layout.battle_net_config("steamuser");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(&settings, "{}").unwrap();
+        let registry = std::fs::read(layout.agent_dir().join(REGISTRY)).unwrap();
+
+        assert!(uninstall_battle_net(&layout).unwrap() > 0);
+
+        assert!(client_dirs(&layout).iter().all(|dir| !dir.exists()));
+        assert_eq!(entries(&layout.agent_dir()), [REGISTRY]);
+        assert_eq!(std::fs::read(layout.agent_dir().join(REGISTRY)).unwrap(), registry);
+        assert!(game.is_dir() && settings.is_file());
+        assert_eq!(entries(&layout.drive_c()), ["Program Files (x86)", "ProgramData", "users"], "nothing left aside");
+    }
+
+    #[test]
+    fn a_game_inside_the_clients_folder_stops_the_uninstall() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = prefix_with_client(dir.path(), "C:/program files (x86)/battle.net/Games/Hearthstone");
+
+        let refused = uninstall_battle_net(&layout);
+        assert!(matches!(&refused, Err(SetupError::GameInside { game, .. }) if game == "hs_beta"), "{refused:?}");
+        assert!(client_dirs(&layout).iter().all(|dir| dir.join("program").is_file()));
+        assert!(layout.agent_dir().join("Agent.exe").is_file());
+    }
+
+    #[test]
+    fn a_client_installed_again_knows_the_games_from_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = dir.path().join(REGISTRY);
+        std::fs::write(&registry, registry_of(&["agent", "hs_beta"])).unwrap();
+
+        set_registry_aside(dir.path()).unwrap();
+        assert!(!registry.exists(), "the installer starts without the old records");
+        std::fs::write(&registry, registry_of(&["agent", "battle.net"])).unwrap();
+        restore_registry(dir.path()).unwrap();
+
+        let now: Vec<String> = productdb::read(&registry).unwrap().into_iter().map(|i| i.product).collect();
+        assert_eq!(now, ["agent", "battle.net", "hs_beta"]);
+        assert_eq!(entries(dir.path()), [REGISTRY]);
+    }
+
+    #[test]
+    fn a_failed_install_gives_the_old_registry_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = dir.path().join(REGISTRY);
+        std::fs::write(&registry, registry_of(&["agent", "hs_beta"])).unwrap();
+        let before = std::fs::read(&registry).unwrap();
+
+        set_registry_aside(dir.path()).unwrap();
+        restore_registry(dir.path()).unwrap();
+        assert_eq!(std::fs::read(&registry).unwrap(), before);
+    }
+
+    #[test]
+    fn our_own_sign_in_leaves_battle_net_out_of_setup() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::with_root(dir.path().join("Blizzard"));
+        let dirs = AppDirs::with_dirs(dir.path().join("c"), dir.path().join("k"), dir.path().join("d"));
+        let config = Config { own_login: true, ..Config::with_default_products() };
+        assert!(!Status::inspect(&layout, &dirs, &config).outstanding().contains(&Step::BattleNet));
     }
 
     #[tokio::test]

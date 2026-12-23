@@ -64,7 +64,11 @@ fn check(name: impl Into<String>, status: Status, detail: impl Into<String>, hin
 }
 
 pub fn run(config: &Config, layout: &Layout, proton_dir: &Path) -> Vec<Check> {
-    let mut checks = vec![open_files(), ntsync(), vulkan(), loader(), battle_net_libraries()];
+    let mut checks = vec![open_files(), ntsync(), vulkan()];
+    // Only the client is 32-bit.
+    if config.uses_battle_net() {
+        checks.extend([loader(), battle_net_libraries()]);
+    }
     checks.extend(libraries(layout));
     checks.push(proton(config, proton_dir));
     checks.push(python());

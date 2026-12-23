@@ -554,7 +554,9 @@ impl Lightforge {
             Some("the repair")
         } else if self.unused.values().any(|u| matches!(u, UnusedData::Freeing { .. })) {
             Some("freeing unused game data")
-        } else if self.uninstall_dialog.as_ref().is_some_and(|d| d.working) {
+        } else if self.uninstall_dialog.as_ref().is_some_and(|d| d.working)
+            || self.uninstall_client_dialog.as_ref().is_some_and(|d| d.working)
+        {
             Some("the uninstall")
         } else if self.discarding.is_some() {
             Some("removing the cancelled download")

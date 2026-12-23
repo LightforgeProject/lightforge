@@ -194,7 +194,7 @@ It only takes folders that no managed addon already owns.
 
 ## The Battle.net sign-in
 
-This is about the optional sign-in in **Settings › Battle.net**. When it fails,
+This is about the optional sign-in in **Settings › Account**. When it fails,
 the game still starts and shows its normal login screen.
 
 ### "no keyring is running"
@@ -223,6 +223,14 @@ Only a build from source says this;
 
 On purpose: Battle.net allows only one of the two to be signed in. Seamless
 Battle.net Mode is off while the sign-in is on for the same reason.
+
+### Battle.net and my other games are gone from Lightforge
+
+While the sign-in is on, Lightforge works without Battle.net and hides it. It
+only installs and starts World of Warcraft that way so far. To play other
+Blizzard games, switch the sign-in off in **Settings › Account**. If you had
+Battle.net uninstalled, **Settings › Setup** installs it again, and it still
+knows your games.
 
 ## The launcher itself
 

@@ -169,8 +169,8 @@ Steam, Lutris or a system Wine.
 - **Sets Battle.net up for you**, then launches its games with one press. The
   in-game shop works too ([how](TECHDOC.md#the-in-game-shop)).
 - **Signs World of Warcraft in for you** when you press Play, without the
-  Battle.net client. Experimental and off by default, because Blizzard's terms
-  don't allow it and your account could be suspended:
+  Battle.net client. Experimental, off by default and at your own risk:
+  Blizzard's terms don't allow it, and your account could be suspended;
   [read this first](DISCLAIMER.md#the-optional-battlenet-sign-in).
 - **Plays well on a controller**, with a handheld mode for the Steam Deck and
   similar devices.

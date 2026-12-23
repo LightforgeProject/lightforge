@@ -293,10 +293,13 @@ impl Lightforge {
             body = body.push(text("Not used: it needs %command% where the game goes").size(theme::LABEL).color(theme::ERROR));
         }
         body = body.extend(
-            self.hint(
-                "As on Steam, %command% is the game. Runs through sh on this computer; when Battle.net starts \
-                 the game, the line runs once it is up. Keep %command% in the foreground.",
-            )
+            self.hint(match self.config.own_login {
+                true => "As on Steam, %command% is the game. Runs through sh on this computer. Keep %command% in the foreground.",
+                false => {
+                    "As on Steam, %command% is the game. Runs through sh on this computer; when Battle.net starts \
+                     the game, the line runs once it is up. Keep %command% in the foreground."
+                }
+            })
             .map(Element::from),
         );
 
@@ -319,7 +322,10 @@ impl Lightforge {
         if count.is_some() {
             rows.push(setting(
                 "Clients on PLAY",
-                "How many start together. The first goes through Battle.net in Seamless mode.",
+                match self.config.battle_net_in_background {
+                    true => "How many start together. The first goes through Battle.net in Seamless mode.",
+                    false => "How many start together.",
+                },
                 None,
                 self.picker(
                     "multibox clients".to_owned(),
