@@ -168,6 +168,10 @@ Steam, Lutris or a system Wine.
   Wayland backend and your own environment variables.
 - **Sets Battle.net up for you**, then launches its games with one press. The
   in-game shop works too ([how](TECHDOC.md#the-in-game-shop)).
+- **Signs World of Warcraft in for you** when you press Play, without the
+  Battle.net client. Experimental and off by default, because Blizzard's terms
+  don't allow it and your account could be suspended:
+  [read this first](DISCLAIMER.md#the-optional-battlenet-sign-in).
 - **Plays well on a controller**, with a handheld mode for the Steam Deck and
   similar devices.
 - **Runs only while it's open:** one native binary, no background service,
@@ -176,11 +180,11 @@ Steam, Lutris or a system Wine.
 ## What it doesn't do
 
 - **It never sees your password.** You type it into Blizzard's own sign-in
-  page.
+  page, with the optional sign-in too.
 - **It never touches the running game.** No memory reads, no injection.
   Lightforge manages the prefix, the files and the process around `Wow.exe`,
   never inside it.
-- **No tracking.** No analytics, no crash pings, no account. It talks to
+- **No tracking.** No analytics, no crash pings, no Lightforge account. It talks to
   Blizzard's CDN for the game, to GitHub for updates, and to Lightforge's
   own server for artwork and CurseForge lookups (CurseForge's API needs a
   key that can't live in a public repo). Bug reports only go out when you

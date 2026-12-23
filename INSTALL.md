@@ -185,6 +185,22 @@ sudo make install                     # or system-wide, into /usr/local
 installed. Every icon and the window decorations are compiled into the
 binaries, so there's no data directory either way.
 
+A plain build can't sign World of Warcraft in by itself. That needs
+`lightforge-gamelogin.exe`, a small Windows program that runs inside the Wine
+prefix. With `podman`, this builds it and puts it beside your binaries:
+
+```bash
+make gamelogin
+```
+
+To compile it into them instead, as every package does, set
+`LIGHTFORGE_GAMELOGIN_EXE` to its full path while building. `make install` only
+copies the two binaries, so build that way before installing:
+
+```bash
+LIGHTFORGE_GAMELOGIN_EXE="$PWD/target/release/lightforge-gamelogin.exe" cargo build --release --locked
+```
+
 Use `--locked`: it builds with the exact dependency versions the project was
 tested with, instead of whatever is newest today.
 
@@ -263,6 +279,14 @@ it isn't.
 **You can skip Battle.net.** Decline it during setup. WoW works without it,
 but you won't have the in-game shop, the Token or the other games.
 
+### To sign World of Warcraft in from Lightforge
+
+Only for the optional sign-in in Settings › Battle.net, which is off by
+default; [read about the risk first](DISCLAIMER.md#the-optional-battlenet-sign-in).
+It needs a **keyring**: GNOME Keyring, KWallet, or KeePassXC with its Secret
+Service integration switched on. GNOME and KDE Plasma come with one. On a bare
+window manager, install and start one yourself.
+
 ## A binary that runs on other machines
 
 If you want to give a build to someone else, don't use one built on your own
@@ -327,7 +351,9 @@ the program.
 `sudo apt remove lightforge`, `sudo dnf remove lightforge`,
 `sudo pacman -R lightforge-bin`, the installer's
 [uninstall command](#steamos-bazzite-and-other-systems), or
-`make uninstall PREFIX=~/.local`. Then delete whichever of these you want
+`make uninstall PREFIX=~/.local`. If you used the Battle.net sign-in, press
+Sign out in Settings › Battle.net before that: it's kept in your keyring, where
+uninstalling doesn't reach. Then delete whichever of these you want
 gone:
 
 ```text

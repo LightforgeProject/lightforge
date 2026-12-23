@@ -47,11 +47,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           components: clippy
+          targets: x86_64-pc-windows-gnu
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Clippy
         run: cargo clippy --workspace --locked --all-targets
+
+      # lightforge-gamelogin.exe, whose Windows half no other job compiles.
+      - name: Clippy, Windows helper
+        run: cargo clippy --package lightforge-gamelogin --locked --target x86_64-pc-windows-gnu
 
   msrv:
     name: Minimum supported Rust version

@@ -162,7 +162,7 @@ pub async fn start_game(
         let exe = planned.exe.clone();
         // Held until the game is up, by when the helper has read it.
         let (_handoff, not_signed_in) = match login.map(|(account, token)| {
-            launch::sign_in(&mut planned, launch::helper()?, &layout, &code, &account, &token?)
+            launch::sign_in(&mut planned, launch::helper(dirs.data_dir())?, &layout, &code, &account, &token?)
         }) {
             None => (None, None),
             Some(Ok(handoff)) => (Some(handoff), None),

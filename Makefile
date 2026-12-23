@@ -49,13 +49,19 @@ GLIBC_MAX ?= 2.35
 
 BINARIES := lightforge lightforge-gui
 
-.PHONY: release gamelogin image check-glibc clean-release cli-doc check-cli-doc \
+# Runs inside the Wine prefix and signs a game in. Compiled into both binaries
+# (crates/bnet/build.rs), and published for the source PKGBUILD: Arch has no
+# Rust that builds for Windows.
+GAMELOGIN := target/container/x86_64-pc-windows-gnu/release/lightforge-gamelogin.exe
+
+.PHONY: release gamelogin gamelogin-exe image check-glibc clean-release cli-doc check-cli-doc \
 	packages deb rpm tarball appimage installer checksums github-names check-binaries \
-	check-spec clean-packages install uninstall
+	check-spec clean-packages gamelogin-asset install uninstall
 
 ## Build release binaries against an old glibc, and verify they are portable.
-release: image
-	$(IN_IMAGE) sh -c 'cargo build --release --locked \
+release: gamelogin-exe
+	$(IN_IMAGE) sh -c 'export LIGHTFORGE_GAMELOGIN_EXE=/src/$(GAMELOGIN) \
+	  && cargo build --release --locked \
 	  && cargo build --release --locked --target aarch64-unknown-linux-gnu \
 	  && aarch64-linux-gnu-strip $(addprefix $(OUT_aarch64)/,$(BINARIES))'
 	strip $(addprefix $(OUT)/,$(BINARIES))
@@ -64,12 +70,15 @@ release: image
 	@echo "Release binaries:"
 	@ls -lh $(foreach arch,$(ARCHES),$(addprefix $(OUT_$(arch))/,$(BINARIES))) | awk '{print "  " $$9 "  " $$5}'
 
-## The Windows program that signs a game in, beside the host builds, where they
-## look for it. No package carries it yet.
-gamelogin: image
-	$(IN_IMAGE) cargo build --release --locked --package lightforge-gamelogin --target x86_64-pc-windows-gnu
+gamelogin-exe: image
+	$(IN_IMAGE) cargo build --release --locked --config profile.release.strip=true \
+	  --package lightforge-gamelogin --target x86_64-pc-windows-gnu
+
+## The Windows program that signs a game in, beside the host builds: a plain
+## `cargo build` has none compiled in and looks for it there.
+gamelogin: gamelogin-exe
 	for build in debug release; do \
-	  install -Dm644 target/container/x86_64-pc-windows-gnu/release/lightforge-gamelogin.exe target/$$build/lightforge-gamelogin.exe; \
+	  install -Dm644 $(GAMELOGIN) target/$$build/lightforge-gamelogin.exe; \
 	done
 
 image:
@@ -155,7 +164,7 @@ uninstall:
 ## rebuilding the GUI once per format to package the same two binaries is
 ## time nobody needs to spend. Run `make release` first; each target checks
 ## the binaries are there.
-packages: check-spec tarball appimage deb rpm installer checksums
+packages: check-spec tarball appimage deb rpm installer gamelogin-asset checksums
 	@echo
 	@echo "Release artifacts in $(DIST):"
 	@ls -lh $(DIST) | awk 'NR>1 {print "  " $$9 "  " $$5}'
@@ -223,6 +232,10 @@ installer:
 	@cp packaging/installer/lightforge-installer.desktop $(DIST)/
 	@echo "ok   $(DIST)/lightforge-installer.desktop"
 
+gamelogin-asset:
+	@install -Dm644 $(GAMELOGIN) $(DIST)/lightforge-gamelogin.exe
+	@echo "ok   $(DIST)/lightforge-gamelogin.exe"
+
 ## A .deb, written natively, no `dpkg` on this machine.
 ##
 ## `CARGO_TARGET_DIR` is what points the asset paths in the manifest at the
@@ -281,6 +294,7 @@ check-binaries-%:
 	  got=$$(timeout 60 $(RUN_$*) "$$bin" --version 2>/dev/null); \
 	  want="$$(basename "$$bin") $(VERSION)"; \
 	  [ "$$got" = "$$want" ] || { echo "$$bin reports '$$got', expected '$$want': run \`make release\`"; exit 1; }; \
+	  grep -aqF 'Battle.net\Launch Options' "$$bin" || { echo "$$bin has no lightforge-gamelogin.exe in it: run \`make release\`"; exit 1; }; \
 	done
 	@echo "ok   $* binaries are $(VERSION)"
 

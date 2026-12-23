@@ -26,7 +26,7 @@ pub mod discover;
 pub mod doctor;
 pub mod error;
 pub mod families;
-pub(crate) mod fsutil;
+pub mod fsutil;
 #[cfg(fuzzing)]
 pub mod fuzzing;
 pub mod launch;

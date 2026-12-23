@@ -192,6 +192,38 @@ lightforge addon-adopt
 
 It only takes folders that no managed addon already owns.
 
+## The Battle.net sign-in
+
+This is about the optional sign-in in **Settings › Battle.net**. When it fails,
+the game still starts and shows its normal login screen.
+
+### "no keyring is running"
+
+The sign-in is only ever kept in a keyring, so without one it can't be saved.
+Start GNOME Keyring or KWallet, or in KeePassXC switch on **Settings › Secret
+Service Integration** and open a database.
+
+### The browser signed me in, but Lightforge is still waiting
+
+The page has to get back to Lightforge on this computer. That fails when the
+browser runs somewhere else, or when an extension blocks `localhost`. Press
+Cancel and use the sign-in window instead, which needs Chrome, Chromium, Brave
+or Vivaldi installed.
+
+### "Battle.net no longer accepts the saved sign-in"
+
+It has expired, or you ended the session on Blizzard's site. Sign in again.
+
+### "this Lightforge was built without lightforge-gamelogin.exe"
+
+Only a build from source says this;
+[INSTALL.md](INSTALL.md#build-it-yourself) has the one command it needs.
+
+### Battle.net closes when I press Play
+
+On purpose: Battle.net allows only one of the two to be signed in. Seamless
+Battle.net Mode is off while the sign-in is on for the same reason.
+
 ## The launcher itself
 
 ### Blank text, or it won't start at all

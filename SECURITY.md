@@ -35,6 +35,8 @@ through its package manager.
 - The launcher and the CLI.
 - The services they talk to, which I run: the asset host, the addon proxy and
   the screenshot endpoint behind `lightforge.tuxcore.pro`.
+- The optional Battle.net sign-in: anything that lets another website, another
+  user on the machine or a log file get at a token.
 - Anything that lets a third party put code or files on a user's machine
   through Lightforge.
 
@@ -66,6 +68,10 @@ Worth stating so nobody spends an evening on them:
   See [DISCLAIMER.md](DISCLAIMER.md#what-leaves-your-machine).
 - **Lightforge never sees your password.** You type it into Blizzard's own
   sign-in page.
+- **Another program running as you can use the Battle.net sign-in.** The login
+  token is in your keyring, and an unlocked keyring answers any program in
+  your session. That's how the Secret Service works on Linux, and how browsers
+  keep their secrets there too.
 
 ## How downloads are trusted
 
@@ -85,6 +91,28 @@ look, here's the model, and it doesn't depend on the network being honest:
   Blizzard's older protocol used.
 
 If you can break one of those, that's exactly the report I want.
+
+## How the Battle.net sign-in is kept
+
+The sign-in is optional and off by default; what it does is in
+[DISCLAIMER.md](DISCLAIMER.md#the-optional-battlenet-sign-in). It handles two
+tokens, and both are as good as a password while they last:
+
+- **The login token** exists in memory and in the keyring. There is no file
+  fallback, and the exchange with the keyring is encrypted on the bus.
+- **The browser hands it over on `localhost`**, on a random port and a path
+  with 128 random bits, so another web page can't slip in a token of its own.
+  Requests for any other host name are refused.
+- **The sign-in window**, the fallback, is Chrome or Chromium with a throw-away
+  profile. It's driven over a pipe, not a debugging port other programs could
+  connect to, and the profile is deleted afterwards.
+- **The game's token works once.** It crosses into Wine as a file only you can
+  read, in `$XDG_RUNTIME_DIR`, which `lightforge-gamelogin.exe` deletes as it
+  reads it. In the registry it's encrypted with Windows' own DPAPI, as the
+  official client does, and removed when the game exits.
+- **Tokens never go into logs or bug reports**, nor do addresses that hold one.
+- **Every connection is TLS**, and a redirect away from `battle.net` or
+  `blizzard.com` ends the exchange.
 
 ## No warranty
 

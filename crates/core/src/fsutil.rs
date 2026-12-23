@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// rename, so a crash leaves the old file or the new one, never a torn one.
 ///
 /// An existing file keeps its mode. A new one gets 0644, not tempfile's 0600.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mode = match std::fs::metadata(path) {
         Ok(meta) => meta.permissions().mode() & 0o7777,
         Err(_) => 0o644,

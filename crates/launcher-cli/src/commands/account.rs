@@ -47,10 +47,11 @@ pub(crate) fn sign_out() -> Result<()> {
 pub(crate) async fn hand_over(
     launch: &mut DirectLaunch,
     layout: &Layout,
+    dirs: &AppDirs,
     code: &ProductCode,
     wanted: Option<&str>,
 ) -> Result<Handoff> {
-    let helper = launch::helper()?;
+    let helper = launch::helper(dirs.data_dir())?;
     let mut server = connect().await?;
     let account = choose(&game_accounts(&mut server).await?, wanted)?;
     let token = wow_token(&mut server).await?;

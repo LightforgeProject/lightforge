@@ -61,7 +61,7 @@ pub(crate) async fn play(
     let picked = config.product(&code).and_then(|p| p.profile.wow_account.as_ref()).map(ToString::to_string);
     let wow_account = wow_account.or(picked);
     let handoff = match signed_in {
-        true => Some(super::account::hand_over(&mut launch, &layout, &code, wow_account.as_deref()).await?),
+        true => Some(super::account::hand_over(&mut launch, &layout, &dirs, &code, wow_account.as_deref()).await?),
         false => None,
     };
     let started = std::time::SystemTime::now();

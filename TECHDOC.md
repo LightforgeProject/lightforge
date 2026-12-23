@@ -63,15 +63,17 @@ of that code was wrong, and a real test showed it.
 
 ## The shape of it
 
-A Cargo workspace with three crates, depending in one direction:
+A Cargo workspace with five crates, depending in one direction:
 
 | Crate | Lines | What it is |
 | --- | --- | --- |
 | `lightforge-core` | ~47,000 | All the domain logic. Knows nothing about any UI. |
+| `lightforge-bnet` | ~1,800 | The optional Battle.net sign-in: login server, keyring, game hand-off. |
+| `lightforge-gamelogin` | ~250 | The Windows program that signs a game in from inside the prefix, and the request the two sides share. |
 | `lightforge-gui` | ~32,000 | The iced application. |
-| `lightforge-cli` | ~4,000 | A thin `clap` front end over the same core. |
+| `lightforge-cli` | ~4,000 | A thin `clap` front end over the same crates. |
 
-Both front ends use `core`. `core` depends on neither, and never on iced or
+Both front ends use `core` and `bnet`, and `bnet` uses `core`. `core` depends on none of them, and never on iced or
 clap. That rule is what makes the CLI possible, and the CLI made most of this
 debuggable: a protocol bug is much easier to chase from a terminal than
 through a UI.
@@ -354,6 +356,46 @@ It only changes a label and a caption; it never blocks anything. PLAY stays
 enabled: Blizzard's servers decide whether you get in, the cache only
 refreshes when the client runs, and starting the game early lets you check the
 install works before the servers open.
+
+## The Battle.net sign-in
+
+Optional, off by default, and against Blizzard's terms;
+[DISCLAIMER.md](DISCLAIMER.md#the-optional-battlenet-sign-in) has the risk and
+[SECURITY.md](SECURITY.md#how-the-battlenet-sign-in-is-kept) how the tokens are
+kept. `lightforge-bnet` does it in three steps:
+
+1. **Sign in, once.** Blizzard's own login page takes an address to return to.
+   Lightforge gives it one on `localhost`, and the page comes back with a login
+   token (`?ST=…`). The fallback is a Chromium window whose address is watched
+   over a pipe. The token is tried against the login server
+   (`us.actual.battle.net:1119`, protobuf messages in a WebSocket) and kept in
+   the keyring only if it was accepted.
+2. **A token for the game, on every Play.** The login server trades the login
+   token for one that signs a single program (`WoW`) in, once. Another one,
+   for `App`, opens the account site for the list of World of Warcraft
+   accounts.
+3. **The hand-over.** The game takes a sign-in only from the Windows registry,
+   DPAPI-encrypted for the user of that prefix, so something has to run in
+   there. `lightforge-gamelogin.exe` is started in the game's place, writes
+   `WEB_TOKEN` and the chosen account under `Battle.net\Launch Options\WoW`,
+   starts the game with `-launcherlogin -uid <product>`, and removes the token
+   when the game exits.
+
+A sign-in that fails anywhere along the way never stops the game: it starts
+with its own login screen, and the launcher says why.
+
+**The official client and Lightforge sign in as the same program**, and the
+later one ends the other's session. So Play closes Battle.net first, and
+Seamless Battle.net Mode is off while this is on.
+
+**The helper is compiled into both binaries** (`crates/bnet/build.rs`) and
+written to `~/.local/share/lightforge/` when a game needs it. A file of its own
+would not reach everyone: the in-place update up to beta.15 takes only the two
+binaries out of a release.
+
+The protocol was learned from [openbnet](https://github.com/GloriousEggroll/openbnet)
+(GPL-3.0-or-later). The code is Lightforge's own, except the 16 constant bytes
+the games expect as DPAPI's second input.
 
 ## Storage libraries
 

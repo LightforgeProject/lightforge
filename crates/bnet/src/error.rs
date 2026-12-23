@@ -49,8 +49,10 @@ pub enum Error {
     #[error("could not read the account's games: {0}")]
     SiteAnswer(&'static str),
 
-    #[error("lightforge-gamelogin.exe is missing from this install")]
+    #[error("this Lightforge was built without lightforge-gamelogin.exe; INSTALL.md says how to add it")]
     NoHelper,
+    #[error("could not write lightforge-gamelogin.exe")]
+    Helper(#[source] std::io::Error),
     #[error("XDG_RUNTIME_DIR is not set: the game's token is only handed over in memory-backed storage")]
     NoRuntimeDir,
     #[error("could not write the sign-in request for the game")]

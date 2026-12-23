@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use lightforge_core::launch::DirectLaunch;
 use lightforge_core::paths::Layout;
 use lightforge_core::product::WowAccount;
-use lightforge_core::{clientlocale, ProductCode};
+use lightforge_core::{clientlocale, fsutil, ProductCode};
 use lightforge_gamelogin::Request;
 use tempfile::NamedTempFile;
 
@@ -17,20 +17,36 @@ use crate::account::WOW;
 use crate::{Error, Result, Token};
 
 const HELPER: &str = "lightforge-gamelogin.exe";
-/// Points at a helper elsewhere, for running from the source tree.
-const HELPER_VAR: &str = "LIGHTFORGE_GAMELOGIN";
 
-/// Beside our own binary, or where a package keeps what is not for `PATH`.
-pub fn helper() -> Result<PathBuf> {
-    if let Some(named) = std::env::var_os(HELPER_VAR) {
-        return Some(PathBuf::from(named)).filter(|path| path.is_file()).ok_or(Error::NoHelper);
+/// `None` in a build from source that was not given one; see `build.rs`.
+#[cfg(gamelogin_built_in)]
+const BUILT_IN: Option<&[u8]> = Some(include_bytes!(env!("LIGHTFORGE_GAMELOGIN_EXE")));
+#[cfg(not(gamelogin_built_in))]
+const BUILT_IN: Option<&[u8]> = None;
+
+/// The helper as a file Wine can start: the one compiled in, written to
+/// `data_dir`, or the one `make gamelogin` leaves beside our own binary.
+///
+/// Compiled in rather than packaged as a file: the in-place update up to
+/// beta.15 takes only the two binaries out of a release.
+pub fn helper(data_dir: &Path) -> Result<PathBuf> {
+    if let Some(exe) = BUILT_IN {
+        return written(exe, data_dir).map_err(Error::Helper);
     }
-    let exe = std::env::current_exe().map_err(|_| Error::NoHelper)?;
-    let dir = exe.parent().ok_or(Error::NoHelper)?;
-    [dir.join(HELPER), dir.join("../lib/lightforge").join(HELPER)]
-        .into_iter()
-        .find(|path| path.is_file())
+    std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name(HELPER))
+        .filter(|path| path.is_file())
         .ok_or(Error::NoHelper)
+}
+
+/// Only when it differs: a running game may still have the old one open.
+fn written(exe: &[u8], data_dir: &Path) -> std::io::Result<PathBuf> {
+    let path = data_dir.join(HELPER);
+    if std::fs::read(&path).map_or(true, |old| old != exe) {
+        fsutil::write_atomic(&path, exe)?;
+    }
+    Ok(path)
 }
 
 /// The request on disk, deleted by the helper, or with this if it never ran.
@@ -119,6 +135,17 @@ mod tests {
         let eu = settings(&account("EU"), "deDE");
         assert_eq!((eu["GAME_ACCOUNT"].as_str(), eu["REGION"].as_str(), eu["LOCALE"].as_str()), ("WoW2", "EU", "deDE"));
         assert_eq!(settings(&account("PTR"), "enUS")["REGION"], "XX");
+    }
+
+    #[test]
+    fn a_helper_from_another_version_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = written(b"MZ old", dir.path()).unwrap();
+        let inode = |path: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(path).unwrap());
+        let before = inode(&path);
+        assert_eq!(inode(&written(b"MZ old", dir.path()).unwrap()), before);
+        written(b"MZ new", dir.path()).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"MZ new");
     }
 
     #[test]
