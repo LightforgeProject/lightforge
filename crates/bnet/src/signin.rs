@@ -21,9 +21,30 @@ pub enum Method {
     Window,
 }
 
+/// How long a game waits for its user to sign in again before it starts
+/// without.
+const RENEWAL_PATIENCE: Duration = Duration::from_secs(3 * 60);
+
 /// Let the user sign in, check the result with the login server and keep it
 /// in the keyring. Nothing is kept that the server did not accept.
 pub async fn sign_in(method: Method) -> Result<()> {
+    keyring::save_unless_cancelled(accepted_login(method).await?).await
+}
+
+/// Replace a saved sign-in the server turned down. A browser that is still
+/// signed in to Battle.net may need nothing from the user.
+pub(crate) async fn renew() -> Result<()> {
+    let login = tokio::time::timeout(RENEWAL_PATIENCE, accepted_login(Method::DefaultBrowser))
+        .await
+        .map_err(|_| Error::SignInTimeout)??;
+    // Signed out while the browser was open.
+    if !keyring::on_thread(keyring::is_saved).await? {
+        return Err(Error::NotSignedIn);
+    }
+    keyring::save_unless_cancelled(login).await
+}
+
+async fn accepted_login(method: Method) -> Result<Token> {
     // Before the user types a password for nothing.
     keyring::on_thread(keyring::available).await?;
 
@@ -40,7 +61,7 @@ pub async fn sign_in(method: Method) -> Result<()> {
     }
     server.close().await;
     match verdict {
-        Verdict::SignedIn => keyring::save_unless_cancelled(login).await,
+        Verdict::SignedIn => Ok(login),
         Verdict::Refused | Verdict::Checkpoint(_) => Err(Error::SignInExpired),
     }
 }

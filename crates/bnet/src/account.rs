@@ -1,7 +1,7 @@
 //! The saved sign-in, put to use.
 
 use crate::site::{self, GameAccount};
-use crate::{keyring, Error, LoginServer, Result, Token, Verdict};
+use crate::{keyring, signin, Error, LoginServer, Result, Token, Verdict};
 
 /// Every World of Warcraft version, test realms included.
 pub(crate) const WOW: &str = "WoW";
@@ -19,9 +19,26 @@ pub async fn connect() -> Result<LoginServer> {
     let login = keyring::on_thread(keyring::load).await?.ok_or(Error::NotSignedIn)?;
     let mut server = LoginServer::connect().await?;
     match server.sign_in(&login).await? {
-        Verdict::SignedIn => Ok(server),
-        Verdict::Refused | Verdict::Checkpoint(_) => Err(Error::SignInExpired),
+        Verdict::SignedIn => return Ok(server),
+        Verdict::Refused => tracing::info!("the login server refused the saved sign-in"),
+        Verdict::Checkpoint(_) => tracing::info!("the login server wants a page seen before it takes the saved sign-in"),
     }
+    server.close().await;
+    Err(Error::SignInExpired)
+}
+
+/// [`connect`], with the user's browser opened for a new sign-in when the
+/// saved one is turned down.
+///
+/// Not at the checkpoint's own page: that returns to an address of
+/// Blizzard's, where only the official client can pick the token up.
+pub async fn connect_or_renew() -> Result<LoginServer> {
+    match connect().await {
+        Err(Error::SignInExpired) => {}
+        connected => return connected,
+    }
+    signin::renew().await?;
+    connect().await
 }
 
 /// Every game account of whoever is signed in.

@@ -24,7 +24,7 @@ mod token;
 mod window;
 mod wire;
 
-pub use account::{connect, game_accounts, wow_token, RISK};
+pub use account::{connect, connect_or_renew, game_accounts, wow_token, RISK};
 pub use error::{Error, Result};
 pub use server::{LoginServer, Verdict};
 pub use signin::{sign_in, Method};

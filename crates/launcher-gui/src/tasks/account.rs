@@ -28,9 +28,9 @@ pub(crate) async fn wow_accounts() -> Result<Option<Vec<WowAccount>>, Problem> {
     }
 }
 
-/// What one start of World of Warcraft signs in with.
+/// What one start of World of Warcraft signs in with. May open the browser.
 pub(crate) async fn wow_token() -> Result<Token, Error> {
-    let mut server = lightforge_bnet::connect().await?;
+    let mut server = lightforge_bnet::connect_or_renew().await?;
     let token = lightforge_bnet::wow_token(&mut server).await;
     server.close().await;
     token
