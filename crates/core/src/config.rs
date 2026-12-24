@@ -106,6 +106,10 @@ pub struct Config {
     /// The World of Warcraft accounts of whoever is signed in, for the picker.
     #[serde(default)]
     pub wow_accounts: Vec<crate::product::WowAccount>,
+    /// Program codes of the games that account owns, e.g. `Fen`. `None` until
+    /// read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned_games: Option<Vec<String>>,
     /// How Battle.net and every game it launches are started. Shared: a
     /// running client takes launches over IPC, so games cannot differ. Only
     /// the host and runtime half of [`crate::tweaks::Tweaks`] applies.
@@ -218,6 +222,7 @@ impl Default for Config {
             close_prefix_on_exit: false,
             own_login: false,
             wow_accounts: Vec::new(),
+            owned_games: None,
             battle_net_tweaks: crate::tweaks::Tweaks::default(),
             region: crate::tact::version::Region::default(),
             locale: default_locale(),

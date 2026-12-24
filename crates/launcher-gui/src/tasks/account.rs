@@ -1,6 +1,6 @@
 //! Lightforge's own Battle.net sign-in: the keyring, the browser, the accounts.
 
-use lightforge_bnet::site::GameAccount;
+use lightforge_bnet::site::{GameAccount, TEST_REALMS};
 use lightforge_bnet::{keyring, Error, Method, Token};
 use lightforge_core::paths::Layout;
 use lightforge_core::product::WowAccount;
@@ -15,14 +15,33 @@ pub(crate) async fn account_sign_in(method: Method) -> Result<(), Problem> {
     lightforge_bnet::sign_in(method).await.map_err(|e| Problem::of(&e))
 }
 
+/// What the signed-in account can play.
+#[derive(Debug, Clone)]
+pub(crate) struct AccountGames {
+    pub(crate) wow_accounts: Vec<WowAccount>,
+    /// Program codes, each once.
+    pub(crate) owned: Vec<String>,
+}
+
+impl AccountGames {
+    fn of(accounts: &[GameAccount]) -> Self {
+        // A test realm account is handed out without the game being bought.
+        let mut owned: Vec<String> =
+            accounts.iter().filter(|a| a.region != TEST_REALMS).map(|a| a.program.clone()).collect();
+        owned.sort();
+        owned.dedup();
+        Self { wow_accounts: accounts.iter().filter_map(GameAccount::wow_account).collect(), owned }
+    }
+}
+
 /// `None` when Battle.net no longer takes the saved sign-in.
-pub(crate) async fn wow_accounts() -> Result<Option<Vec<WowAccount>>, Problem> {
+pub(crate) async fn account_games() -> Result<Option<AccountGames>, Problem> {
     match lightforge_bnet::connect().await {
         Ok(mut server) => {
             let accounts = lightforge_bnet::game_accounts(&mut server).await;
             server.close().await;
             let accounts = accounts.map_err(|e| Problem::of(&e))?;
-            Ok(Some(accounts.iter().filter_map(GameAccount::wow_account).collect()))
+            Ok(Some(AccountGames::of(&accounts)))
         }
         Err(Error::NotSignedIn | Error::SignInExpired) => Ok(None),
         Err(e) => Err(Problem::of(&e)),
@@ -51,4 +70,28 @@ pub(crate) async fn refresh_sign_in(layout: Layout) {
 
 pub(crate) async fn account_sign_out() -> Result<(), Problem> {
     off_runtime("keyring", keyring::delete).await?.map(drop).map_err(|e| Problem::of(&e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_counts_once_and_not_for_its_test_realm() {
+        let account = |program: &str, region: &str| GameAccount {
+            program: program.into(),
+            name: String::new(),
+            region: region.into(),
+            game: String::new(),
+            status: String::new(),
+        };
+        let games = AccountGames::of(&[
+            account("WoW", "EU"),
+            account("WoW", "US"),
+            account("Fen", "PTR"),
+            account("D3", "EU"),
+        ]);
+        assert_eq!(games.owned, ["D3", "WoW"]);
+        assert_eq!(games.wow_accounts.len(), 2);
+    }
 }

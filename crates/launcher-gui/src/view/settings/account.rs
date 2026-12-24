@@ -39,11 +39,12 @@ impl Lightforge {
         let about = match &self.account {
             Account::Checking => "Asking the keyring.".to_owned(),
             Account::SigningIn(_) => "Finish signing in on Blizzard's page.".to_owned(),
-            Account::Reading(_) => "Reading your World of Warcraft accounts.".to_owned(),
+            Account::Reading(_) => "Reading your games.".to_owned(),
             Account::SignedOut | Account::SignedIn if !free => "Quit Battle.net first: only one of the two can be signed in.".to_owned(),
             Account::SignedOut => "Not signed in.".to_owned(),
             Account::SignedIn => match self.config.wow_accounts.as_slice() {
-                [] => "Signed in. Refresh to list your World of Warcraft accounts.".to_owned(),
+                [] if self.config.owned_games.is_none() => "Signed in. Refresh to list your games.".to_owned(),
+                [] => "Signed in. There is no World of Warcraft on this account.".to_owned(),
                 accounts => {
                     let names: Vec<String> = accounts.iter().map(ToString::to_string).collect();
                     format!("Signed in: {}", names.join(", "))

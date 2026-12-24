@@ -13,6 +13,22 @@ impl Lightforge {
         self.catalog = catalog;
     }
 
+    /// Blizzard's games besides World of Warcraft, each once. The manifest has
+    /// Hearthstone under two codes, and only a Battle.net install says which
+    /// is right ([`Catalog::reconcile`]).
+    pub(crate) fn other_games(&self) -> Vec<&CatalogEntry> {
+        let tracked = |entry: &CatalogEntry| self.choices.iter().any(|c| c.code == entry.code);
+        let mut games: Vec<&CatalogEntry> = Vec::new();
+        for entry in self.catalog.hand_offs() {
+            match games.iter_mut().find(|known| known.label == entry.label) {
+                Some(known) if tracked(entry) => *known = entry,
+                Some(_) => {}
+                None => games.push(entry),
+            }
+        }
+        games
+    }
+
     /// Every branch of the selected line, configured or not.
     ///
     /// `None` when the line has one branch.

@@ -1,12 +1,10 @@
 //! Lightforge's own Battle.net sign-in: agreeing to it, signing in and out,
 //! and which World of Warcraft account a game plays on.
 
+use lightforge_bnet::site::TEST_REALMS;
 use lightforge_core::portal::{self, Portal};
 
 use crate::*;
-
-/// What Blizzard's account site calls the region of every test realm.
-const TEST_REALMS: &str = "PTR";
 
 impl Lightforge {
     pub(crate) fn update_account(&mut self, message: Message) -> Result<Task<Message>, Message> {
@@ -54,7 +52,7 @@ impl Lightforge {
                     }
                 };
                 // Either way it is renewed: every connection does that.
-                match self.config.wow_accounts.is_empty() {
+                match self.config.owned_games.is_none() {
                     true => self.read_missing_accounts(),
                     false => self.refresh_sign_in(),
                 }
@@ -101,8 +99,9 @@ impl Lightforge {
                 }
                 self.account = Account::SignedIn;
                 match answer {
-                    Ok(Some(accounts)) => {
-                        self.config.wow_accounts = accounts;
+                    Ok(Some(games)) => {
+                        self.config.wow_accounts = games.wow_accounts;
+                        self.config.owned_games = Some(games.owned);
                         self.save_config();
                     }
                     Ok(None) => {
@@ -163,11 +162,11 @@ impl Lightforge {
         Task::perform(tasks::account_saved(), Message::AccountChecked)
     }
 
-    /// Read the accounts of a sign-in that has none listed yet, one made in
-    /// the terminal or while Battle.net was still up.
+    /// Read the games of a sign-in that has none listed yet, one made in the
+    /// terminal, while Battle.net was still up, or before they were kept.
     pub(crate) fn read_missing_accounts(&mut self) -> Task<Message> {
         match &self.account {
-            Account::SignedIn if self.config.wow_accounts.is_empty() && !self.client_up && !self.in_play() => {
+            Account::SignedIn if self.config.owned_games.is_none() && !self.client_up && !self.in_play() => {
                 self.read_accounts()
             }
             _ => Task::none(),
@@ -184,7 +183,7 @@ impl Lightforge {
 
     fn read_accounts(&mut self) -> Task<Message> {
         self.account_problem = None;
-        let (task, handle) = Task::perform(tasks::wow_accounts(), Message::AccountsRead).abortable();
+        let (task, handle) = Task::perform(tasks::account_games(), Message::AccountsRead).abortable();
         self.account = Account::Reading(handle.abort_on_drop());
         task
     }
@@ -193,6 +192,7 @@ impl Lightforge {
         self.account_problem = None;
         self.account = Account::SignedOut;
         self.config.wow_accounts.clear();
+        self.config.owned_games = None;
         for product in &mut self.config.products {
             product.profile.wow_account = None;
         }

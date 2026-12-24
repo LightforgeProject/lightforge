@@ -61,7 +61,7 @@ use lightforge_core::debug::DebugInfo;
 use lightforge_core::library;
 use lightforge_core::net::Http;
 use lightforge_core::paths::{AppDirs, Layout};
-use lightforge_core::product::{Branch, Catalog, Kind, Product, ProductCode, ProductLine, WowAccount};
+use lightforge_core::product::{Branch, Catalog, CatalogEntry, Kind, Product, ProductCode, ProductLine, WowAccount};
 use lightforge_core::state::{self, ActionState, Local};
 use lightforge_core::proton::{self, ProtonPin};
 use lightforge_core::setup::Status as SetupStatus;

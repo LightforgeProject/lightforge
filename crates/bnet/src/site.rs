@@ -23,6 +23,9 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 10;
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 
+/// What the site calls the region of every test realm.
+pub const TEST_REALMS: &str = "PTR";
+
 /// One licence to play one game in one region. A Battle.net account can hold
 /// several for World of Warcraft, each with a name.
 #[derive(Debug, Clone, PartialEq, Eq)]

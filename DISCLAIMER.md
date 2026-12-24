@@ -77,9 +77,10 @@ If you do switch it on, this is what happens with your account:
   registry, where the official client leaves it too, encrypted the same way. It
   is removed when the game closes.
 - **It reads the list of games on your account** from Blizzard's account site,
-  to know your World of Warcraft accounts and let you pick one. The name and
-  region of each (`WoW1`, `EU`) are saved in `config.toml`; the rest of the
-  list is dropped.
+  to let you pick a World of Warcraft account and to mark the games you own.
+  The name and region of each World of Warcraft account (`WoW1`, `EU`) and a
+  short code for each game are saved in `config.toml`, until you sign out; the
+  rest of the list is dropped. It does not read your purchases.
 - **None of it reaches me or anyone else.** The sign-in talks to Blizzard and
   to nobody in between.
 
@@ -148,7 +149,7 @@ and a list is more useful:
 | Who it talks to | When | What they see |
 | --- | --- | --- |
 | `*.version.battle.net`, `level3.blizzard.com` | installing, updating, checking for patches | Blizzard's own CDN, same as their client |
-| `us.account.battle.net`, `account.battle.net`, `us.actual.battle.net` and the Blizzard addresses they redirect to | **only with the Battle.net sign-in on**: signing in, reading your World of Warcraft accounts, pressing Play | your account, your IP address, and that the program asking is not the official client |
+| `us.account.battle.net`, `account.battle.net`, `us.actual.battle.net` and the Blizzard addresses they redirect to | **only with the Battle.net sign-in on**: signing in, reading the games on your account, pressing Play | your account, your IP address, and that the program asking is not the official client |
 | `lightforge.tuxcore.pro` | artwork, addon search and updates, matching addons you already have | your IP address, what you searched for, and which addons you have (their ids, or the fingerprints of their folders) |
 | `api.mmoui.com`, `cdn.wowinterface.com`, `api.tukui.org`, `api.github.com`, `edge.forgecdn.net` | installing or updating addons | your IP address, by those providers |
 | `api.github.com` | checking for new Proton-GE builds | a public release listing |

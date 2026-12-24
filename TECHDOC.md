@@ -350,7 +350,7 @@ it; the release-date message is the only signal. Two rules apply:
   region is checked, against the configured region; fragments with any other
   condition are skipped. The licence condition is why: it gives the Forever
   beta "Available November 4" for accounts that don't own Forever, and
-  Lightforge doesn't look at what an account owns.
+  Lightforge doesn't compare those licences with an account.
 
 It only changes a label and a caption; it never blocks anything. PLAY stays
 enabled: Blizzard's servers decide whether you get in, the cache only
@@ -372,8 +372,8 @@ kept. `lightforge-bnet` does it in three steps:
    the keyring only if it was accepted.
 2. **A token for the game, on every Play.** The login server trades the login
    token for one that signs a single program (`WoW`) in, once. Another one,
-   for `App`, opens the account site for the list of World of Warcraft
-   accounts.
+   for `App`, opens the account site for the list of games: the
+   World of Warcraft accounts to pick from, and what else is owned.
 3. **The hand-over.** The game takes a sign-in only from the Windows registry,
    DPAPI-encrypted for the user of that prefix, so something has to run in
    there. `lightforge-gamelogin.exe` is started in the game's place, writes

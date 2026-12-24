@@ -422,10 +422,10 @@ pub(crate) enum Message {
     AccountSignedIn(Result<(), Problem>),
     /// Time to renew the saved sign-in.
     AccountRefresh,
-    /// Read the World of Warcraft accounts again.
+    /// Read the games and World of Warcraft accounts again.
     AccountRead,
     /// `None` when Battle.net no longer takes the saved sign-in.
-    AccountsRead(Result<Option<Vec<WowAccount>>, Problem>),
+    AccountsRead(Result<Option<tasks::AccountGames>, Problem>),
     AccountSignOut,
     AccountSignedOut(Result<(), Problem>),
     /// The play card's account dropdown.

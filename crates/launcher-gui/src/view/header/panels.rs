@@ -8,8 +8,12 @@ impl Lightforge {
     ///
     /// Two halves: the WoW family, and Battle.net's games.
     pub(crate) fn browse(&self) -> Element<'_, Message> {
-        use lightforge_core::product::CatalogEntry;
+        use lightforge_core::product::Ownership;
 
+        let ownership = |entry: &CatalogEntry| {
+            let owned = self.config.owned_games.as_ref().filter(|_| self.config.own_login)?;
+            Ownership::of(&entry.code, owned)
+        };
         let tracked = |code: &ProductCode| self.choices.iter().any(|c| &c.code == code);
         let mut rows = column![text("All Games").size(theme::HEADING)]
             .spacing(theme::SM)
@@ -18,8 +22,10 @@ impl Lightforge {
         let row_for = |entry: &CatalogEntry| -> Element<Message> {
             let mut facts = column![text(entry.label.clone()).size(theme::BODY)];
             // Installed or not; the version belongs to the game's panel.
-            if self.installed_versions.contains_key(entry.code.as_str()) {
-                facts = facts.push(muted("installed".to_owned(), theme::CAPTION));
+            let installed = self.installed_versions.contains_key(entry.code.as_str()).then_some("installed");
+            let known: Vec<&str> = installed.into_iter().chain(ownership(entry).map(Ownership::label)).collect();
+            if !known.is_empty() {
+                facts = facts.push(muted(known.join(", "), theme::CAPTION));
             }
             let action: Element<Message> = match tracked(&entry.code) {
                 true => secondary("Remove", Message::RemoveProduct(entry.code.clone()))
@@ -66,9 +72,22 @@ impl Lightforge {
 
         rows = rows.push(muted("Other Blizzard games".to_owned(), theme::LABEL));
         match self.config.uses_battle_net() {
-            // Nothing to hand them to. Listed anyway would be a row whose Add
-            // button adds a tile that cannot do anything.
-            false => rows = rows.push(muted(self.no_hand_offs().to_owned(), theme::CAPTION)),
+            false => {
+                rows = rows.push(muted(self.no_hand_offs().to_owned(), theme::CAPTION));
+                // Without the sign-in there is nothing to say about them, and
+                // Add would make a tile that cannot do anything.
+                if self.config.own_login {
+                    if self.config.owned_games.is_none() {
+                        rows = rows.push(muted(
+                            "Sign in under Settings › Account to see which ones you own.".to_owned(),
+                            theme::CAPTION,
+                        ));
+                    }
+                    let mut games = self.other_games();
+                    games.sort_by_key(|entry| ownership(entry).unwrap_or(Ownership::NotOwned));
+                    rows = rows.extend(games.into_iter().map(row_for));
+                }
+            }
             true => {
                 rows = rows.extend(self.hint("Installed and started through Battle.net. Lightforge only opens them.").map(Element::from));
                 for entry in self.catalog.hand_offs() {

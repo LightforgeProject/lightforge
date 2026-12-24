@@ -3022,3 +3022,37 @@ fn the_clients_settings_go_while_the_own_sign_in_is_on() {
     assert!(app.settings_tabs().all(|tab| tab != SettingsTab::BattleNet));
     assert!(app.settings_tabs().any(|tab| tab == SettingsTab::Account));
 }
+
+#[test]
+fn the_games_read_from_the_account_are_kept_until_sign_out() {
+    let (mut app, _scratch) = signed_in_app();
+    let _ = app.update(Message::AccountRead);
+    let games = tasks::AccountGames { wow_accounts: Vec::new(), owned: vec!["Fen".into()] };
+    let _ = app.update(Message::AccountsRead(Ok(Some(games))));
+    assert_eq!(app.config.owned_games, Some(vec!["Fen".to_owned()]));
+
+    let _ = app.update(Message::AccountSignOut);
+    assert_eq!(app.config.owned_games, None);
+}
+
+#[test]
+fn a_game_under_two_codes_is_listed_once_as_the_one_already_added() {
+    let (mut app, _scratch) = test_app();
+    let entry = |code: &str| {
+        let code = ProductCode::from(code.to_owned());
+        CatalogEntry {
+            label: "Hearthstone".into(),
+            line: code.line(),
+            branch: code.branch(),
+            kind: Kind::HandOff,
+            code,
+        }
+    };
+    app.catalog = Catalog::with(["hsb", "hs_beta"].map(entry));
+    let listed = |app: &Lightforge| -> Vec<String> {
+        app.other_games().iter().filter(|e| e.label == "Hearthstone").map(|e| e.code.to_string()).collect()
+    };
+    assert_eq!(listed(&app), ["hsb"]);
+    let _ = app.update(Message::AddProduct(ProductCode::from("hs_beta".to_owned())));
+    assert_eq!(listed(&app), ["hs_beta"]);
+}

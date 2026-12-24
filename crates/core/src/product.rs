@@ -384,6 +384,55 @@ impl Kind {
     }
 }
 
+/// Blizzard's other games: product code, the program code an account's licences
+/// name it by, and whether it can be played without buying anything.
+/// After openbnet's catalog.
+const OTHER_GAMES: &[(&str, &str, bool)] = &[
+    ("osi", "OSI", false),
+    ("d3", "D3", false),
+    ("fenris", "Fen", false),
+    ("anbs", "ANBS", true),
+    ("hsb", "WTCG", true),
+    ("hs_beta", "WTCG", true),
+    ("w1r", "W1R", false),
+    ("w2r", "W2R", false),
+    ("w3", "W3", false),
+    ("s1", "S1", true),
+    ("s2", "S2", true),
+    ("pro", "Pro", true),
+    ("hero", "Hero", true),
+];
+
+/// Whether an account can play a game, best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ownership {
+    Owned,
+    /// Missing from the account until first played, so its absence says little.
+    FreeToPlay,
+    NotOwned,
+}
+
+impl Ownership {
+    /// What an account with licences for `owned` has of `code`. `None` for a
+    /// game whose program code is not known.
+    pub fn of(code: &ProductCode, owned: &[String]) -> Option<Self> {
+        let (_, program, free) = OTHER_GAMES.iter().find(|(known, ..)| *known == code.as_str())?;
+        Some(match (owned.iter().any(|have| have == program), free) {
+            (true, _) => Self::Owned,
+            (false, true) => Self::FreeToPlay,
+            (false, false) => Self::NotOwned,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Owned => "owned",
+            Self::FreeToPlay => "free to play",
+            Self::NotOwned => "not on this account",
+        }
+    }
+}
+
 /// One product in the catalog: what it is, and where it sits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogEntry {
@@ -703,6 +752,24 @@ mod tests {
             catalog.hand_offs().filter(|e| e.label == "Hearthstone").collect();
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].code, ProductCode::from("hs_beta".to_owned()));
+    }
+
+    #[test]
+    fn ownership_tells_owned_free_and_unbought_games_apart() {
+        let owned = ["WoW".to_owned(), "Fen".to_owned(), "WTCG".to_owned()];
+        let of = |code: &str| Ownership::of(&ProductCode::from(code.to_owned()), &owned);
+        assert_eq!(of("fenris"), Some(Ownership::Owned));
+        assert_eq!(of("hs_beta"), Some(Ownership::Owned));
+        assert_eq!(of("pro"), Some(Ownership::FreeToPlay));
+        assert_eq!(of("d3"), Some(Ownership::NotOwned));
+        assert_eq!(of("rtro"), None);
+    }
+
+    #[test]
+    fn every_builtin_hand_off_has_a_known_ownership() {
+        for entry in Catalog::builtin().hand_offs() {
+            assert!(Ownership::of(&entry.code, &[]).is_some(), "{}", entry.code);
+        }
     }
 
     #[test]
