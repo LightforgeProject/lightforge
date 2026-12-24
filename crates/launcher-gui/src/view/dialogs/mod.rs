@@ -213,8 +213,9 @@ pub(crate) fn own_login_risk_card<'a>(seamless: bool) -> Element<'a, Message> {
             text("Use at your own risk").size(theme::HEADING + 2.0),
             muted(lightforge_bnet::RISK.to_owned(), theme::BODY),
             muted(
-                "While it is on, Lightforge works without Battle.net and hides it. World of Warcraft is the \
-                 only game it can start that way so far. You can switch it off at any time."
+                "While it is on, Lightforge works without Battle.net and hides it. World of Warcraft, \
+                 Hearthstone, Warcraft I: Remastered and Diablo II: Resurrected are the only games it can start that \
+                 way so far. You can switch it off at any time."
                     .to_owned(),
                 theme::BODY,
             ),

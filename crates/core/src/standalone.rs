@@ -32,6 +32,10 @@ use crate::tact::version::{self, Region};
 #[derive(Debug, PartialEq, Eq)]
 pub struct Standalone {
     code: &'static str,
+    /// Battle.net's name for the install, which the game is told with `-uid`.
+    pub uid: &'static str,
+    /// What Blizzard starts it with, before that.
+    pub arguments: &'static [&'static str],
     /// Its folder in a library.
     pub folder: &'static str,
     /// Below that folder.
@@ -49,6 +53,8 @@ pub struct Standalone {
 const GAMES: &[Standalone] = &[
     Standalone {
         code: "w1r",
+        uid: "w1r",
+        arguments: &[],
         folder: "Warcraft I Remastered",
         executable: "x86/Warcraft.exe",
         owned: &["Data", "x86"],
@@ -56,7 +62,35 @@ const GAMES: &[Standalone] = &[
         regional: false,
     },
     Standalone {
+        code: "hsb",
+        uid: "hs_beta",
+        arguments: &["-launch"],
+        folder: "Hearthstone",
+        executable: "Hearthstone.exe",
+        owned: &[
+            "Data", "DBF", "Hearthstone_Data", "Logs", "Mono", "MonoBleedingEdge", "Update", "Updates",
+            "Strings", "webviewsupport.cef904430", "token_fetcher", "Imprint", ".agent.db", ".build.db",
+            ".patch.result", "battle.net.dll", "bnet_client.log", "client.config", "ConnectLog.txt",
+            "Hearthstone Beta Launcher.exe", "Hearthstone Launcher.exe", "Hearthstone.exe", "Hearthstone.mfil",
+            "Hearthstone.tfil", "Launcher.db", "manifest-achieves.csv", "manifest-cards.csv", "metadata.blob",
+            "msvcp100.dll", "msvcp140.dll", "msvcr100.dll", "streaming.config", "UnityPlayer.dll",
+            "UnityPlayer_Symbols.pdb", "ucrtbase.dll", "api-ms-win-crt-utility-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll", "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll", "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-locale-l1-1-0.dll", "api-ms-win-crt-string-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll", "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-environment-l1-1-0.dll", "api-ms-win-crt-heap-l1-1-0.dll",
+            "vcruntime140_clr0400.dll", "vcruntime140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
+            // Installed since, and missing from the config's own list.
+            "D3D12", "vcruntime140_1.dll",
+        ],
+        store: false,
+        regional: false,
+    },
+    Standalone {
         code: "osi",
+        uid: "osi",
+        arguments: &[],
         folder: "Diablo II Resurrected",
         executable: "D2R.exe",
         owned: &[
@@ -81,6 +115,17 @@ pub fn of(code: &ProductCode) -> Option<&'static Standalone> {
     GAMES.iter().find(|game| game.code == code.as_str())
 }
 
+/// The product codes of the standalone games.
+pub fn codes() -> Vec<String> {
+    GAMES.iter().map(|game| game.code.to_owned()).collect()
+}
+
+/// The CDN's code for a standalone game that Battle.net has under another.
+pub fn cdn_code(code: &ProductCode) -> Option<ProductCode> {
+    let game = GAMES.iter().find(|game| game.uid == code.as_str() && game.uid != game.code)?;
+    Some(ProductCode::from(game.code.to_owned()))
+}
+
 /// Whether `code` is a standalone game without a CASC store.
 pub fn is_plain_files(code: &ProductCode) -> bool {
     of(code).is_some_and(|game| !game.store)
@@ -95,6 +140,10 @@ pub fn folders_in(library: &Library) -> Vec<(&'static Standalone, PathBuf)> {
         .collect()
 }
 
+/// The `.build.info` of the build an unfinished update replaces, kept for
+/// which files that one had.
+const REPLACED: &str = ".lightforge-replaced";
+
 /// A build on the CDN, and where each of its files is.
 pub struct Build {
     pub remote: version::Version,
@@ -102,6 +151,7 @@ pub struct Build {
     pub bytes: u64,
     client: Client,
     located: Vec<InstallFile>,
+    paths: HashSet<PathBuf>,
     cdn: version::Cdn,
     tag_column: String,
 }
@@ -165,6 +215,7 @@ pub async fn latest(http: &Http, code: &ProductCode, region: Region, locale: &st
     Ok(Build {
         files: entries.len(),
         bytes: entries.iter().map(|entry| u64::from(entry.size)).sum(),
+        paths: entries.iter().filter_map(|entry| entry.relative_path()).collect(),
         located: download::locate_install(
             &entries,
             Catalog { encoding: &encoding, locations: &locations, loose: &loose },
@@ -205,13 +256,21 @@ pub async fn install(
     let info_path = dest.join(".build.info");
     let other_build = BuildInfo::load(&info_path)
         .is_ok_and(|info| info.get(code, buildinfo::COL_BUILD_KEY).is_ok_and(|key| key != build.remote.build_config));
+    let replaced = dest.join(REPLACED);
     if other_build {
-        std::fs::remove_file(&info_path).map_err(|source| InstallError::Io { path: info_path, source })?;
+        std::fs::rename(&info_path, &replaced).map_err(|source| InstallError::Io { path: info_path, source })?;
     }
     let source = Source { http, client: &build.client };
     let report = download::extract_install(source, &build.located, dest, options, cancel, on_file).await?;
     if report.is_complete() {
         record(dest, code, build).map_err(|source| InstallError::Metadata { what: ".build.info", source })?;
+        if replaced.is_file() {
+            // The game is up to date without it: only disk space is lost.
+            if let Err(e) = drop_leftovers(http, dest, code, build, &replaced).await {
+                tracing::warn!("{code}: files of the replaced build stay: {}", crate::error::chain(&e));
+            }
+            let _ = std::fs::remove_file(&replaced);
+        }
     }
     tracing::info!(
         "{code} {} into {}: {} files fetched, {} already right, {} failed, cancelled={}",
@@ -223,6 +282,28 @@ pub async fn install(
         report.cancelled,
     );
     Ok(report)
+}
+
+/// Delete the files that came with the build in `replaced` and are not in
+/// `build`.
+async fn drop_leftovers(
+    http: &Http,
+    dest: &Path,
+    code: &ProductCode,
+    build: &Build,
+    replaced: &Path,
+) -> Result<(), InstallError> {
+    let info = BuildInfo::load(replaced)?;
+    let config = BuildConfig::parse(&build.client.fetch_config(http, info.get(code, buildinfo::COL_BUILD_KEY)?).await?)?;
+    let manifest = install_manifest(http, &build.client, &config).await?;
+    let gone = leftovers(&manifest, &TagSet::parse(info.get(code, "Tags")?), &build.paths);
+    let deleted = gone.iter().filter(|path| std::fs::remove_file(dest.join(path)).is_ok()).count();
+    tracing::info!("{code}: {deleted} files of the replaced build deleted");
+    Ok(())
+}
+
+fn leftovers(old: &InstallManifest, tags: &TagSet, kept: &HashSet<PathBuf>) -> Vec<PathBuf> {
+    old.select(tags).into_iter().filter_map(|entry| entry.relative_path()).filter(|path| !kept.contains(path)).collect()
 }
 
 fn record(dest: &Path, code: &ProductCode, build: &Build) -> Result<(), BuildInfoError> {
@@ -283,6 +364,15 @@ fn check(dest: &Path, manifest: &InstallManifest, tags: &TagSet) -> Check {
     check
 }
 
+/// A region as the games write it. Korea's servers are all of Asia's.
+pub fn region_name(region: Region) -> &'static str {
+    match region {
+        Region::Us => "US",
+        Region::Eu => "EU",
+        Region::Kr | Region::Cn | Region::Tw | Region::Sg => "KR",
+    }
+}
+
 /// What removing the game from `dest` deletes, and how much that frees.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Removal {
@@ -291,14 +381,9 @@ pub struct Removal {
 }
 
 impl Standalone {
-    /// The region to sign in to, as the game writes it: `None` for the
-    /// account's own. Korea's servers are all of Asia's.
+    /// The region to sign in to, `None` for the account's own.
     pub fn play_region(&self, configured: Region) -> Option<&'static str> {
-        self.regional.then_some(match configured {
-            Region::Us => "US",
-            Region::Eu => "EU",
-            Region::Kr | Region::Cn | Region::Tw | Region::Sg => "KR",
-        })
+        self.regional.then(|| region_name(configured))
     }
 
     /// Touches nothing. An unfinished download has no `.build.info`, so the
@@ -307,7 +392,7 @@ impl Standalone {
         let paths: Vec<PathBuf> = self
             .owned
             .iter()
-            .chain(&[".build.info", crate::tact::staged::FILE])
+            .chain(&[".build.info", REPLACED, crate::tact::staged::FILE])
             .map(|name| dest.join(name))
             .filter(|path| path.symlink_metadata().is_ok())
             .collect();
@@ -378,12 +463,54 @@ mod tests {
         }
     }
 
+    /// `hsb` as the EU CDN served it on 2026-12-24.
+    #[test]
+    fn hearthstone_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("hsb".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/hsb.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "containerless ngdp");
+        assert_eq!(text("/all/config/register_game_info/uid_format_string"), game.uid);
+        assert_eq!(text("/all/config/form/game_dir/dirname"), game.folder);
+        assert_eq!(text("/platform/win/config/binaries/game/relative_path"), game.executable);
+        let arguments = config.pointer("/platform/win/config/binaries/game/launch_arguments").unwrap();
+        assert_eq!(arguments, &serde_json::json!(game.arguments));
+
+        let steps = config.pointer("/platform/win/config/uninstall").and_then(Value::as_array).unwrap();
+        let in_game = |list: &str| -> Vec<&str> {
+            let step = steps.iter().filter_map(|step| step.get(list)).find(|step| step["root"] == "%game%").unwrap();
+            step["relative_paths"].as_array().unwrap().iter().map(|path| path.as_str().unwrap()).collect()
+        };
+        for path in in_game("delete_folder").into_iter().chain(in_game("delete_file")) {
+            // MPQ archives have not been shipped for years.
+            let old = path.to_ascii_lowercase().ends_with(".mpq");
+            assert!(old || path == ".build.info" || game.owned.contains(&path), "{path}");
+        }
+    }
+
+    #[test]
+    fn hearthstone_goes_by_the_cdns_code() {
+        let code = |code: &str| ProductCode::from(code.to_owned());
+        assert_eq!(cdn_code(&code("hs_beta")), Some(code("hsb")));
+        assert_eq!(cdn_code(&code("hsb")), None);
+        assert_eq!(cdn_code(&code("w1r")), None);
+    }
+
+    #[test]
+    fn an_update_leaves_behind_only_what_the_new_build_lacks() {
+        let old = manifest(&[("Data\\Win\\cards1.unity3d", b"a"), ("Data\\Win\\cards2.unity3d", b"b")]);
+        let kept = HashSet::from([PathBuf::from("Data/Win/cards2.unity3d")]);
+        let gone = leftovers(&old, &TagSet::parse("Windows"), &kept);
+        assert_eq!(gone, [PathBuf::from("Data/Win/cards1.unity3d")]);
+    }
+
     #[test]
     fn only_diablo_2_is_told_where_to_play() {
         let region = |code: &str, region| of(&ProductCode::from(code.to_owned())).unwrap().play_region(region);
         assert_eq!(region("osi", Region::Us), Some("US"));
         assert_eq!(region("osi", Region::Tw), Some("KR"));
         assert_eq!(region("w1r", Region::Us), None);
+        assert_eq!(region("hsb", Region::Us), None);
     }
 
     #[test]
@@ -428,6 +555,7 @@ mod tests {
         Build {
             files: 1,
             bytes: 6,
+            paths: HashSet::from([PathBuf::from("x86/Warcraft.exe")]),
             client: Client::from_cdn(&cdn).unwrap(),
             located: download::locate_install(
                 &entries,

@@ -24,6 +24,10 @@ impl Lightforge {
             Message::OwnLoginAccept => {
                 self.own_login_risk = false;
                 self.config.own_login = true;
+                self.config.use_cdn_codes();
+                if let Some(code) = lightforge_core::standalone::cdn_code(&self.selected.code) {
+                    self.selected.code = code;
+                }
                 let seamless = std::mem::take(&mut self.config.battle_net_in_background);
                 self.save_config();
                 let close = match seamless {
@@ -144,6 +148,8 @@ impl Lightforge {
 
     /// A standalone game changes hands with the switch.
     fn way_in_changed(&mut self) -> Task<Message> {
+        self.refresh_catalog();
+        self.sync_choices();
         Task::batch([self.read_installed_versions(), self.reload(self.selected.code.clone())])
     }
 

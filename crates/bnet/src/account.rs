@@ -1,6 +1,6 @@
 //! The saved sign-in, put to use.
 
-use lightforge_core::product::{self, ProductCode};
+use lightforge_core::product::{self, Ownership, ProductCode};
 use lightforge_core::standalone;
 use lightforge_core::tact::version::Region;
 
@@ -90,16 +90,65 @@ pub async fn game_accounts(server: &mut LoginServer) -> Result<Vec<GameAccount>>
 /// # Errors
 /// [`Error::NotOwned`] when the account does not have the game.
 pub async fn game_login(server: &mut LoginServer, code: &ProductCode, region: Region) -> Result<(GameAccount, Token)> {
-    let program = product::program(code).ok_or(Error::NotOwned)?;
-    let account = game_accounts(server).await?.into_iter().find(|account| account.program == program);
-    let mut account = account.ok_or(Error::NotOwned)?;
+    let mut account = account_for(code, region, game_accounts(server).await?).ok_or(Error::NotOwned)?;
     if let Some(region) = standalone::of(code).and_then(|game| game.play_region(region)) {
         account.region = region.to_owned();
     }
-    Ok((account, server.game_token(program).await?))
+    let token = server.game_token(&account.program).await?;
+    Ok((account, token))
+}
+
+/// The one in `region` if there are several. A free game has none until it is
+/// first played, and makes it then.
+fn account_for(code: &ProductCode, region: Region, accounts: Vec<GameAccount>) -> Option<GameAccount> {
+    let program = product::program(code)?;
+    let here = standalone::region_name(region);
+    let mut own: Vec<GameAccount> = accounts.into_iter().filter(|account| account.program == program).collect();
+    own.sort_by_key(|account| account.region != here);
+    let unplayed = || {
+        (Ownership::of(code, &[]) == Some(Ownership::FreeToPlay)).then(|| GameAccount {
+            program: program.to_owned(),
+            name: String::new(),
+            region: here.to_owned(),
+            game: String::new(),
+            status: String::new(),
+        })
+    };
+    own.into_iter().next().or_else(unplayed)
 }
 
 /// A token World of Warcraft signs in with, once.
 pub async fn wow_token(server: &mut LoginServer) -> Result<Token> {
     server.game_token(WOW).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(program: &str, region: &str) -> GameAccount {
+        GameAccount {
+            program: program.to_owned(),
+            name: String::new(),
+            region: region.to_owned(),
+            game: String::new(),
+            status: "Good".to_owned(),
+        }
+    }
+
+    fn region(code: &str, accounts: &[GameAccount]) -> Option<String> {
+        account_for(&ProductCode::from(code.to_owned()), Region::Eu, accounts.to_vec()).map(|account| account.region)
+    }
+
+    #[test]
+    fn hearthstone_is_played_where_the_account_is_and_in_the_chosen_region_if_it_has_both() {
+        assert_eq!(region("hsb", &[account("W3", "EU"), account("WTCG", "US")]).as_deref(), Some("US"));
+        assert_eq!(region("hsb", &[account("WTCG", "US"), account("WTCG", "EU")]).as_deref(), Some("EU"));
+    }
+
+    #[test]
+    fn a_free_game_starts_without_an_account_and_a_bought_one_does_not() {
+        assert_eq!(region("hsb", &[]).as_deref(), Some("EU"));
+        assert_eq!(region("w1r", &[]), None);
+    }
 }

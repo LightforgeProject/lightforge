@@ -554,6 +554,7 @@ impl Catalog {
             });
             if let Some(code) = theirs {
                 entry.code = ProductCode::from(code.clone());
+                entry.line = entry.code.line();
             }
         }
         // The asset manifest names Hearthstone under both codes; keep the first.

@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use lightforge_core::launch::DirectLaunch;
 use lightforge_core::paths::Layout;
 use lightforge_core::product::WowAccount;
-use lightforge_core::{clientlocale, fsutil, ProductCode};
+use lightforge_core::{clientlocale, fsutil, standalone, ProductCode};
 use lightforge_gamelogin::Request;
 use tempfile::NamedTempFile;
 
@@ -91,12 +91,15 @@ pub fn sign_in_other(
 }
 
 fn other_request(exe: String, code: &ProductCode, account: &GameAccount, locale: &str, token: &Token) -> Request {
+    let game = standalone::of(code);
+    let own = game.map_or(&[][..], |game| game.arguments);
+    let uid = game.map_or(code.as_str(), |game| game.uid);
     Request {
         program: account.program.clone(),
         token: token.secret().to_owned(),
         settings: settings(&account.region, &account.name, locale),
         exe,
-        args: ["-uid", code.as_str()].map(str::to_owned).into(),
+        args: own.iter().chain(&["-uid", uid]).map(|&argument| argument.to_owned()).collect(),
     }
 }
 
@@ -175,6 +178,10 @@ mod tests {
         assert_eq!(request.args, ["-uid", "w1r"]);
         let setting = |name: &str| request.settings[name].as_str();
         assert_eq!((setting("REGION"), setting("GAME_ACCOUNT"), setting("LOCALE")), ("GLOBAL", "", "deDE"));
+
+        let hearthstone = ProductCode::from("hsb".to_owned());
+        let request = other_request(r"E:\Hearthstone.exe".into(), &hearthstone, &account, "deDE", &token);
+        assert_eq!(request.args, ["-launch", "-uid", "hs_beta"]);
     }
 
     #[test]

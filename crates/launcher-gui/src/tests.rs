@@ -2985,12 +2985,12 @@ fn no_client_means_no_question_about_it() {
 #[test]
 fn the_uninstall_offer_names_the_games_it_strands() {
     let (mut app, _scratch) = signed_in_app();
-    app.config.products.push(lightforge_core::Product::new("hsb".to_owned().into(), "Hearthstone"));
-    for code in ["hsb", "wow"] {
+    app.config.products.push(lightforge_core::Product::new("fenris".to_owned().into(), "Diablo IV"));
+    for code in ["fenris", "wow"] {
         app.installed_versions.insert(code.to_owned(), "1.0".to_owned());
     }
     let _ = app.update(Message::AskUninstallClient);
-    assert_eq!(app.uninstall_client_dialog.as_ref().unwrap().games, ["Hearthstone"]);
+    assert_eq!(app.uninstall_client_dialog.as_ref().unwrap().games, ["Diablo IV"]);
 }
 
 #[test]
@@ -3076,6 +3076,26 @@ fn warcraft_1_is_ours_only_while_lightforge_signs_in_itself() {
     assert_eq!(app.kind_of(&w1r()), Kind::HandOff);
     app.config.own_login = true;
     assert_eq!(app.kind_of(&ProductCode::Retail), Kind::Managed);
+}
+
+#[test]
+fn a_hearthstone_tile_from_battle_net_becomes_ours_with_the_switch() {
+    let (mut app, _scratch) = signed_in_app();
+    let code = |code: &str| ProductCode::from(code.to_owned());
+    app.config.own_login = false;
+    app.known_codes = vec!["hs_beta".into()];
+    let json = r#"{"schema": 2, "products": {"hs_beta": {"label": "Hearthstone"}, "hsb": {"label": "Hearthstone"}}}"#;
+    app.manifest = Some(Arc::new(Manifest::parse(json.as_bytes()).unwrap()));
+    app.refresh_catalog();
+    let _ = app.update(Message::AddProduct(code("hs_beta")));
+    app.selected = Choice { code: code("hs_beta"), label: "Hearthstone".into() };
+
+    let _ = app.update(Message::OwnLoginAccept);
+    assert_eq!(app.selected.code, code("hsb"));
+    assert_eq!(app.kind_of(&app.selected.code), Kind::Standalone);
+    assert!(app.choices.iter().any(|c| c.code == code("hsb")) && !app.choices.iter().any(|c| c.code == code("hs_beta")));
+    assert!(app.catalog.get(&code("hsb")).is_some() && app.catalog.get(&code("hs_beta")).is_none());
+    assert_eq!(app.catalog.line_of(&code("hsb")), code("hsb").line(), "the tile's icon is looked up by its line");
 }
 
 #[test]

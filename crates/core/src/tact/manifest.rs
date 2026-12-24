@@ -159,10 +159,13 @@ impl TagSet {
         // category named nowhere become gates: they must *not* cover an
         // entry unless opted in, or a 37 GiB texture pack slips in.
         //
-        // Except a tag covering the whole manifest, which separates nothing:
-        // Warcraft I Remastered tags all 746 entries `Debug` and `Release`.
+        // Except a category whose tags cover the whole manifest between them.
+        // That is a choice, not an extra: Warcraft I Remastered tags all 746
+        // entries `Debug` and `Release`, Hearthstone each by app store.
         let named = |name: &str| self.groups.iter().flatten().any(|n| n == name);
-        let covers_everything = |tag: &Tag| entries > 0 && (0..entries).all(|i| tag.covers(i));
+        let is_choice = |kind: u16| {
+            entries > 0 && (0..entries).all(|i| tags.iter().any(|tag| tag.kind == kind && tag.covers(i)))
+        };
         let gates = tags
             .iter()
             .enumerate()
@@ -170,7 +173,7 @@ impl TagSet {
                 !named(&tag.name)
                     && !self.allow.iter().any(|a| a == &tag.name)
                     && !tags.iter().any(|t| t.kind == tag.kind && named(&t.name))
-                    && !covers_everything(tag)
+                    && !is_choice(tag.kind)
             })
             .map(|(i, _)| i)
             .collect();
@@ -754,6 +757,26 @@ mod tests {
             "a category that covers everything is not on offer either: there is \
              nothing to offer, and listing it invites opting in to the install itself"
         );
+    }
+
+    #[test]
+    fn a_category_nobody_names_is_a_choice_when_every_entry_has_one_of_it() {
+        // Hearthstone, reduced: entries for some app stores only, and the
+        // expression of a PC install names no store.
+        let bytes = download(
+            &[
+                ("Windows", 1, &[0, 1]),
+                ("Android", 1, &[2]),
+                ("enUS", 3, &[0, 1, 2]),
+                ("Google", 7, &[0, 1]),
+                ("CN_Huawei", 7, &[1, 2]),
+            ],
+            &[(1, 100, 0), (2, 200, 0), (3, 300, 0)],
+        );
+        let manifest = DownloadManifest::parse(&bytes).unwrap();
+        let tags = TagSet::parse("Windows enUS");
+        assert_eq!(manifest.selected_size(&tags), 300);
+        assert!(manifest.optional_names(&tags).is_empty());
     }
 
     #[test]

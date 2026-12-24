@@ -9,7 +9,10 @@ impl Lightforge {
             Some(manifest) => manifest.catalog(),
             None => Catalog::builtin(),
         };
-        catalog.reconcile(&self.known_codes);
+        match self.config.own_login {
+            true => catalog.reconcile(&lightforge_core::standalone::codes()),
+            false => catalog.reconcile(&self.known_codes),
+        }
         self.catalog = catalog;
     }
 

@@ -285,7 +285,22 @@ impl Config {
             }
             keep
         });
+        if config.own_login {
+            config.use_cdn_codes();
+        }
         Ok(config)
+    }
+
+    /// Put every standalone game under the code it is downloaded by. A tile
+    /// from Battle.net's days can have the client's: Hearthstone's `hs_beta`.
+    pub fn use_cdn_codes(&mut self) {
+        for i in (0..self.products.len()).rev() {
+            let Some(code) = crate::standalone::cdn_code(&self.products[i].code) else { continue };
+            match self.product(&code).is_some() {
+                true => drop(self.products.remove(i)),
+                false => self.products[i].code = code,
+            }
+        }
     }
 
     /// Write `config.toml` atomically: settings save on every change.
@@ -644,6 +659,19 @@ mod tests {
     fn a_config_without_a_battle_net_profile_still_loads() {
         let config: Config = toml::from_str("blizzard_root = \"/games/Blizzard\"").unwrap();
         assert_eq!(config.battle_net_tweaks, crate::tweaks::Tweaks::default());
+    }
+
+    #[test]
+    fn hearthstones_tile_takes_the_cdns_code_only_without_battle_net() {
+        let codes = |own_login: bool, tiles: &[&str]| -> Vec<String> {
+            let tiles = tiles.iter().map(|code| Product::new(ProductCode::from((*code).to_owned()), "x"));
+            let config = Config { own_login, products: tiles.collect(), ..Config::default() };
+            let read = Config::from_toml(&config.to_toml().unwrap()).unwrap();
+            read.products.iter().map(|p| p.code.to_string()).collect()
+        };
+        assert_eq!(codes(true, &["wow", "hs_beta"]), ["wow", "hsb"]);
+        assert_eq!(codes(true, &["hsb", "hs_beta"]), ["hsb"]);
+        assert_eq!(codes(false, &["hs_beta"]), ["hs_beta"]);
     }
 
     // Written as a word a person could type, and absent until answered.
