@@ -238,6 +238,9 @@ pub(crate) async fn move_game(ctx: Ctx, code: ProductCode, to: String, yes: bool
 }
 
 pub(crate) async fn uninstall(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, yes: bool) -> Result<()> {
+    if let Some(game) = lightforge_core::standalone::of(&code) {
+        return super::standalone::uninstall(&ctx, game, path, &code, yes);
+    }
     let Ctx { layout, dirs, .. } = ctx;
     use lightforge_core::net::Http;
     use lightforge_core::removal;

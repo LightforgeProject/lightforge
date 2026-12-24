@@ -11,6 +11,14 @@ pub(crate) async fn download(ctx: Ctx, dest: Option<PathBuf>, code: ProductCode,
     use lightforge_core::tact::install::{self, Event, Options as InstallOptions};
     use std::time::Instant;
 
+    if let Some(game) = lightforge_core::standalone::of(&code) {
+        if stage || cancel_after.is_some() || show_install {
+            anyhow::bail!("--stage, --cancel-after and --show-install are for World of Warcraft only");
+        }
+        let locale = locale.unwrap_or_else(|| ctx.config.locale_for(&code).to_owned());
+        return super::standalone::download(&ctx, game, dest, &code, region, &locale, concurrency, dry_run).await;
+    }
+
     let gib = |b: u64| b as f64 / 1024f64.powi(3);
 
     let Ctx { layout, config, .. } = ctx;

@@ -48,6 +48,7 @@ pub mod removal;
 pub mod runtime;
 pub mod setup;
 mod staging;
+pub mod standalone;
 pub mod state;
 pub mod steam;
 pub mod steam_shortcut;

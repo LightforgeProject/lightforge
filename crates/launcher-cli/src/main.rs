@@ -173,7 +173,25 @@ async fn run() -> Result<()> {
         Command::BackupRestore { backup: which, product, account } => commands::addons::backup_restore(ctx, which, product, account),
         Command::AddonRemove { id, provider, product } => commands::addons::addon_remove(ctx, id, provider, product),
         Command::AddonToken { token } => commands::addons::addon_token(token),
-        Command::Verify { path, deep, repair, all } => commands::storage::verify(ctx, path, deep, repair, all),
+        Command::Verify { path, product: Some(code), repair, all, .. } => {
+            let Some(game) = lightforge_core::standalone::of(&code) else {
+                anyhow::bail!("{code} shares one store with the other World of Warcraft games: leave --product out");
+            };
+            let region = ctx.region_for(&code, None);
+            let broken = commands::standalone::verify(&ctx, path.clone(), &code, region, all).await?;
+            match (broken, repair) {
+                (false, _) => Ok(()),
+                (true, false) => {
+                    println!("\nRun again with --repair to fetch these again.");
+                    Ok(())
+                }
+                (true, true) => {
+                    let locale = ctx.config.locale_for(&code).to_owned();
+                    commands::standalone::download(&ctx, game, path, &code, region, &locale, 32, false).await
+                }
+            }
+        }
+        Command::Verify { path, product: None, deep, repair, all } => commands::storage::verify(ctx, path, deep, repair, all),
         Command::Reindex { path } => commands::storage::reindex(ctx, path),
         Command::Move { product, to, yes } => commands::storage::move_game(ctx, product, to, yes).await,
         Command::Uninstall { product, path, yes } => commands::storage::uninstall(ctx, product, path, yes).await,

@@ -1,4 +1,9 @@
-use super::{Cancel, DownloadError, Source};
+use std::pin::pin;
+
+use futures_util::future::{self, Either};
+use futures_util::{stream, StreamExt};
+
+use super::{cancelled, Cancel, DownloadError, Options, Source};
 use crate::text::hex;
 
 /// The three lookups that turn a content key into a fetch: what it encodes
@@ -24,6 +29,8 @@ pub struct InstallReport {
     /// Already on disk with the right content, so left as they were.
     pub unchanged: usize,
     pub failed: Vec<(String, String)>,
+    /// Stopped before every file was looked at.
+    pub cancelled: bool,
 }
 
 impl InstallReport {
@@ -32,7 +39,7 @@ impl InstallReport {
     }
 
     pub fn is_complete(&self) -> bool {
-        self.failed.is_empty()
+        self.failed.is_empty() && !self.cancelled
     }
 }
 
@@ -74,86 +81,105 @@ pub fn locate_install(entries: &[&crate::tact::manifest::InstallEntry], catalog:
     entries.iter().map(|entry| InstallFile { entry: (*entry).clone(), from: locate(entry) }).collect()
 }
 
+/// What is at `entry`'s place below `dest`, if anything readable is.
+pub(crate) fn on_disk(dest: &std::path::Path, entry: &crate::tact::manifest::InstallEntry) -> Option<Vec<u8>> {
+    std::fs::read(resolve_windows_path(dest, &entry.relative_path()?)).ok()
+}
+
 /// Write the install manifest's files (`Wow.exe`, `wow_loader.dll`, CEF) as
-/// plain files into `dest`, the flavor directory (`<install>/_retail_`),
-/// each verified against its content key.
+/// plain files into `dest`, the flavor directory (`<install>/_retail_`) or a
+/// standalone game's own, each verified against its content key. One already
+/// right is left alone.
 pub async fn extract_install(
     source: Source<'_>,
     files: &[InstallFile],
     dest: &std::path::Path,
+    options: &Options,
     cancel: &Cancel,
     mut progress: impl FnMut(&Extracted),
 ) -> Result<InstallReport, DownloadError> {
-    let Source { http, client } = source;
     let mut report = InstallReport::default();
+    let mut to_fetch = Vec::new();
 
     for InstallFile { entry, from } in files {
         if cancel.is_cancelled() {
-            break;
+            report.cancelled = true;
+            return Ok(report);
         }
-
-        let fail = |report: &mut InstallReport, reason: String| {
-            report.failed.push((entry.path.clone(), reason));
-        };
-
         let Some(relative) = entry.relative_path() else {
-            fail(&mut report, "the install manifest names a path outside the install".into());
+            report.failed.push((entry.path.clone(), "the install manifest names a path outside the install".into()));
             continue;
         };
         let path = resolve_windows_path(dest, &relative);
-        // Otherwise every repair and update fetches them all again, one at a
-        // time: 275 files, 340 MB, three minutes for wowf (2026-11-10).
+        // Otherwise every repair and update fetches them all again: 275
+        // files, 340 MB for wowf (2026-11-10).
         if std::fs::read(&path).is_ok_and(|on_disk| *md5::compute(&on_disk) == entry.ckey) {
             report.unchanged += 1;
             continue;
         }
-
-        let encoded = match from {
-            Ok(OnCdn::Archive { archive, range }) => client.fetch_range(http, archive, range).await,
-            Ok(OnCdn::Loose(ekey)) => client.fetch(http, crate::tact::cdn::Kind::Data, &hex(ekey)).await,
-            Err(reason) => {
-                fail(&mut report, reason.clone());
-                continue;
+        match from {
+            Ok(from) => {
+                // Now, so that the next file finds this spelling of the folder.
+                if let Some(Err(e)) = path.parent().map(std::fs::create_dir_all) {
+                    report.failed.push((entry.path.clone(), e.to_string()));
+                    continue;
+                }
+                to_fetch.push((entry, from, path));
             }
-        };
-
-        let encoded = match encoded {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                fail(&mut report, e.to_string());
-                continue;
-            }
-        };
-
-        let decoded = match crate::tact::blte::decode(&encoded) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                fail(&mut report, e.to_string());
-                continue;
-            }
-        };
-
-        // Never written unverified: these are executables.
-        let actual = *md5::compute(&decoded);
-        if actual != entry.ckey {
-            fail(
-                &mut report,
-                format!("decoded to {} but the build says {}", hex(&actual), hex(&entry.ckey)),
-            );
-            continue;
-        }
-
-        match crate::fsutil::write_atomic_with_mode(&path, &decoded, 0o644) {
-            Ok(()) => {
-                let written = Extracted { path, bytes: decoded.len() as u64 };
-                progress(&written);
-                report.written.push(written);
-            }
-            Err(e) => fail(&mut report, e.to_string()),
+            Err(reason) => report.failed.push((entry.path.clone(), reason.clone())),
         }
     }
 
+    // In order: where two entries share a path, the later one stays.
+    let mut fetches = stream::iter(to_fetch)
+        .map(|(entry, from, path)| async move {
+            options.limit.acquire(entry.size.into()).await;
+            (entry, path, fetch_install_file(source, entry, from).await)
+        })
+        .buffered(options.concurrency.max(1));
+
+    loop {
+        // Raced against the pause, as the store's download is.
+        let fetched = match future::select(fetches.next(), pin!(cancelled(cancel))).await {
+            Either::Left((fetched, _)) => fetched,
+            Either::Right(_) => {
+                report.cancelled = true;
+                break;
+            }
+        };
+        let Some((entry, path, content)) = fetched else { break };
+        let written = content.and_then(|content| {
+            crate::fsutil::write_atomic_with_mode(&path, &content, 0o644).map_err(|e| e.to_string())?;
+            Ok(Extracted { path, bytes: content.len() as u64 })
+        });
+        match written {
+            Ok(written) => {
+                progress(&written);
+                report.written.push(written);
+            }
+            Err(reason) => report.failed.push((entry.path.clone(), reason)),
+        }
+    }
     Ok(report)
+}
+
+async fn fetch_install_file(
+    Source { http, client }: Source<'_>,
+    entry: &crate::tact::manifest::InstallEntry,
+    from: &OnCdn,
+) -> Result<Vec<u8>, String> {
+    let encoded = match from {
+        OnCdn::Archive { archive, range } => client.fetch_range(http, archive, range).await,
+        OnCdn::Loose(ekey) => client.fetch(http, crate::tact::cdn::Kind::Data, &hex(ekey)).await,
+    }
+    .map_err(|e| e.to_string())?;
+    let decoded = crate::tact::blte::decode(&encoded).map_err(|e| e.to_string())?;
+    // Never written unverified: these are executables.
+    let actual = *md5::compute(&decoded);
+    match actual == entry.ckey {
+        true => Ok(decoded),
+        false => Err(format!("decoded to {} but the build says {}", hex(&actual), hex(&entry.ckey))),
+    }
 }
 
 /// The `.flavor.info` line a client reads to know which product it is.

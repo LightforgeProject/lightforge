@@ -9,6 +9,7 @@ pub(crate) mod play;
 pub(crate) mod download;
 pub(crate) mod account;
 pub(crate) mod addons;
+pub(crate) mod standalone;
 pub(crate) mod storage;
 pub(crate) mod inspect;
 

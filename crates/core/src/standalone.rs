@@ -1,0 +1,387 @@
+//! Blizzard's games that are plain files in a folder of their own: no CASC
+//! store, no flavour folders, nothing shared with another game.
+//!
+//! The install manifest is the whole game. A file is right when its MD5 is
+//! the manifest's, so a stopped download goes on, a repair and an update are
+//! all the same run: [`install`].
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use crate::buildinfo::{self, BuildInfo, BuildInfoError};
+use crate::net::Http;
+use crate::product::ProductCode;
+use crate::tact::archive::FileIndex;
+use crate::tact::cdn::Client;
+use crate::tact::config::{BuildConfig, CdnConfig};
+use crate::tact::download::{self, Cancel, Catalog, Extracted, InstallFile, InstallReport, Source};
+use crate::tact::encoding::Encoding;
+use crate::tact::indices::{IndexCache, Locations};
+use crate::tact::install::{Cpu, InstallError};
+use crate::tact::manifest::{InstallManifest, TagSet};
+use crate::tact::productdb::agent_tags;
+use crate::tact::storage::EKey;
+use crate::tact::version::{self, Region};
+
+/// What a game's product config says about it, kept here so that starting and
+/// removing it needs no network. The config is held to this by a test.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Standalone {
+    code: &'static str,
+    /// Its folder in a library.
+    pub folder: &'static str,
+    /// Below that folder.
+    pub executable: &'static str,
+    /// What an uninstall deletes there. The rest is the player's.
+    owned: &'static [&'static str],
+}
+
+/// Only games that were tried: another one's config can ask for more.
+const GAMES: &[Standalone] = &[Standalone {
+    code: "w1r",
+    folder: "Warcraft I Remastered",
+    executable: "x86/Warcraft.exe",
+    owned: &["Data", "x86"],
+}];
+
+pub fn of(code: &ProductCode) -> Option<&'static Standalone> {
+    GAMES.iter().find(|game| game.code == code.as_str())
+}
+
+/// A build on the CDN, and where each of its files is.
+pub struct Build {
+    pub version: String,
+    pub files: usize,
+    pub bytes: u64,
+    client: Client,
+    located: Vec<InstallFile>,
+    remote: version::Version,
+    cdn: version::Cdn,
+    tag_column: String,
+}
+
+/// Ask what `region` serves now. Fetches manifests only.
+pub async fn latest(http: &Http, code: &ProductCode, region: Region, locale: &str) -> Result<Build, InstallError> {
+    let versions = version::versions(http, region, code.as_str()).await?;
+    let remote =
+        version::for_region(&versions, region, |v| &v.region).cloned().ok_or(InstallError::EmptyTable("versions"))?;
+    let cdn = cdn(http, code, region).await?;
+    let client = Client::from_cdn(&cdn)?;
+
+    let build = BuildConfig::parse(&client.fetch_config(http, &remote.build_config).await?)?;
+    let cdn_config = CdnConfig::parse(&client.fetch_config(http, &remote.cdn_config).await?)?;
+    let encoding_key = build.encoding.ekey.ok_or(InstallError::MissingManifest("encoding"))?;
+    let encoding = Encoding::parse(&client.fetch_loose(http, &encoding_key, &build.encoding.ckey).await?)?;
+    let manifest = install_manifest(http, &client, &build).await?;
+
+    let tag_column = agent_tags(Cpu::X86_64.tag(), region.as_str(), locale, "", "");
+    let entries = manifest.select(&TagSet::parse(&tag_column));
+    let wanted: HashSet<EKey> = entries.iter().filter_map(|entry| encoding.ekey_for(&entry.ckey)).collect();
+
+    // Two small indices: not worth a cache beside the game.
+    let dir = tempfile::tempdir().map_err(|source| InstallError::Io { path: std::env::temp_dir(), source })?;
+    let mut locations = Locations::default();
+    IndexCache::new(dir.path())
+        .ensure(http, &client, &cdn_config.archive_indices(), 8, |_| {}, |index| {
+            locations.absorb(&index, &wanted);
+        })
+        .await?;
+    let loose = match &cdn_config.file_index {
+        Some(hash) => client.fetch_index(http, hash, cdn_config.file_index_size, FileIndex::parse).await?.1,
+        None => FileIndex::default(),
+    };
+
+    Ok(Build {
+        version: remote.versions_name.clone(),
+        files: entries.len(),
+        bytes: entries.iter().map(|entry| u64::from(entry.size)).sum(),
+        located: download::locate_install(
+            &entries,
+            Catalog { encoding: &encoding, locations: &locations, loose: &loose },
+        ),
+        client,
+        remote,
+        cdn,
+        tag_column,
+    })
+}
+
+async fn cdn(http: &Http, code: &ProductCode, region: Region) -> Result<version::Cdn, InstallError> {
+    let cdns = version::cdns(http, region, code.as_str()).await?;
+    version::for_region(&cdns, region, |c| &c.name).cloned().ok_or(InstallError::EmptyTable("cdns"))
+}
+
+async fn install_manifest(http: &Http, client: &Client, build: &BuildConfig) -> Result<InstallManifest, InstallError> {
+    let pair = build.install.ok_or(InstallError::MissingManifest("install"))?;
+    let ekey = pair.ekey.ok_or(InstallError::MissingManifest("install"))?;
+    Ok(InstallManifest::parse(&client.fetch_loose(http, &ekey, &pair.ckey).await?)?)
+}
+
+/// Make `dest` hold `build`, fetching only what is missing or different.
+/// `.build.info` is written last, and only when every file is there.
+pub async fn install(
+    http: &Http,
+    dest: &Path,
+    code: &ProductCode,
+    build: &Build,
+    options: &download::Options,
+    cancel: &Cancel,
+    on_file: impl FnMut(&Extracted),
+) -> Result<InstallReport, InstallError> {
+    crate::paths::ensure_writable(dest)
+        .map_err(|source| InstallError::Unwritable { dir: dest.to_path_buf(), source })?;
+    // A half-updated game must not read as installed: its files are of two builds.
+    let info_path = dest.join(".build.info");
+    let other_build = BuildInfo::load(&info_path)
+        .is_ok_and(|info| info.get(code, buildinfo::COL_BUILD_KEY).is_ok_and(|key| key != build.remote.build_config));
+    if other_build {
+        std::fs::remove_file(&info_path).map_err(|source| InstallError::Io { path: info_path, source })?;
+    }
+    let source = Source { http, client: &build.client };
+    let report = download::extract_install(source, &build.located, dest, options, cancel, on_file).await?;
+    if report.is_complete() {
+        record(dest, code, build).map_err(|source| InstallError::Metadata { what: ".build.info", source })?;
+    }
+    tracing::info!(
+        "{code} {} into {}: {} files fetched, {} already right, {} failed, cancelled={}",
+        build.version,
+        dest.display(),
+        report.written.len(),
+        report.unchanged,
+        report.failed.len(),
+        report.cancelled,
+    );
+    Ok(report)
+}
+
+fn record(dest: &Path, code: &ProductCode, build: &Build) -> Result<(), BuildInfoError> {
+    // Always afresh: no other product has a row here.
+    let mut info = BuildInfo::with_default_schema();
+    info.set_product(
+        code,
+        &[
+            ("Branch", &build.remote.region),
+            ("Active", "1"),
+            ("Build Key", &build.remote.build_config),
+            ("CDN Key", &build.remote.cdn_config),
+            ("CDN Path", &build.cdn.path),
+            ("CDN Hosts", &build.cdn.hosts.join(" ")),
+            ("CDN Servers", &build.cdn.servers.join(" ")),
+            ("Tags", &build.tag_column),
+            ("Version", &build.remote.versions_name),
+        ],
+    )?;
+    info.save(dest.join(".build.info"))
+}
+
+/// What a check of an install against its own build found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Check {
+    pub files: usize,
+    pub missing: Vec<String>,
+    pub damaged: Vec<String>,
+}
+
+impl Check {
+    pub fn is_healthy(&self) -> bool {
+        self.missing.is_empty() && self.damaged.is_empty()
+    }
+}
+
+/// Hash every file of the build `.build.info` names, which can be older than
+/// the latest.
+pub async fn verify(http: &Http, dest: &Path, code: &ProductCode, region: Region) -> Result<Check, InstallError> {
+    let info = BuildInfo::load(dest.join(".build.info"))?;
+    let client = Client::from_cdn(&cdn(http, code, region).await?)?;
+    let build_key = info.get(code, buildinfo::COL_BUILD_KEY)?;
+    let build = BuildConfig::parse(&client.fetch_config(http, build_key).await?)?;
+    let manifest = install_manifest(http, &client, &build).await?;
+    Ok(check(dest, &manifest, &TagSet::parse(info.get(code, "Tags")?)))
+}
+
+fn check(dest: &Path, manifest: &InstallManifest, tags: &TagSet) -> Check {
+    let mut check = Check::default();
+    for entry in manifest.select(tags) {
+        check.files += 1;
+        match download::on_disk(dest, entry) {
+            Some(bytes) if *md5::compute(&bytes) == entry.ckey => {}
+            Some(_) => check.damaged.push(entry.path.clone()),
+            None => check.missing.push(entry.path.clone()),
+        }
+    }
+    check
+}
+
+/// What removing the game from `dest` deletes, and how much that frees.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Removal {
+    pub paths: Vec<PathBuf>,
+    pub bytes: u64,
+}
+
+impl Standalone {
+    /// Touches nothing. An unfinished download has no `.build.info`, so the
+    /// caller vouches for `dest` being this game's.
+    pub fn plan_removal(&self, dest: &Path) -> Removal {
+        let paths: Vec<PathBuf> = self
+            .owned
+            .iter()
+            .chain(&[".build.info"])
+            .map(|name| dest.join(name))
+            .filter(|path| path.symlink_metadata().is_ok())
+            .collect();
+        let bytes = paths.iter().map(|path| crate::fsutil::dir_size(path)).sum();
+        Removal { paths, bytes }
+    }
+}
+
+/// Delete what `removal` lists, then `dest` itself if that leaves it empty.
+pub fn remove(dest: &Path, removal: &Removal) -> Result<(), InstallError> {
+    for path in &removal.paths {
+        let deleted = match path.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+            _ => std::fs::remove_file(path),
+        };
+        deleted.map_err(|source| InstallError::Io { path: path.clone(), source })?;
+    }
+    // Fails on a folder with something of the player's in it, as it should.
+    let _ = std::fs::remove_dir(dest);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn w1r() -> &'static Standalone {
+        of(&ProductCode::from("w1r".to_owned())).unwrap()
+    }
+
+    /// `w1r` as the EU CDN served it on 2026-12-24.
+    #[test]
+    fn warcraft_1_is_what_its_product_config_says() {
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/w1r.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "containerless ngdp");
+        assert_eq!(text("/all/config/form/game_dir/dirname"), w1r().folder);
+        assert_eq!(text("/platform/win/config/binaries/game/relative_path"), w1r().executable);
+        let deleted = config
+            .pointer("/platform/win/config/uninstall")
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .find_map(|step| step.pointer("/delete_folder/relative_paths"))
+            .unwrap();
+        assert_eq!(deleted, &serde_json::json!(w1r().owned));
+    }
+
+    #[test]
+    fn world_of_warcraft_and_untried_games_are_not_standalone() {
+        for code in ["wow", "wowf", "osi", "w2r"] {
+            assert_eq!(of(&ProductCode::from(code.to_owned())), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_removal_keeps_what_the_game_did_not_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(w1r().folder);
+        std::fs::create_dir_all(dest.join("x86/data")).unwrap();
+        std::fs::write(dest.join("x86/data/a.bin"), b"1234").unwrap();
+        std::fs::write(dest.join(".build.info"), b"x").unwrap();
+        std::fs::write(dest.join("notes.txt"), b"mine").unwrap();
+
+        let removal = w1r().plan_removal(&dest);
+        assert_eq!(removal.paths, [dest.join("x86"), dest.join(".build.info")]);
+        assert_eq!(removal.bytes, 4);
+        remove(&dest, &removal).unwrap();
+        assert!(!dest.join("x86").exists() && dest.join("notes.txt").exists());
+
+        std::fs::remove_file(dest.join("notes.txt")).unwrap();
+        remove(&dest, &w1r().plan_removal(&dest)).unwrap();
+        assert!(!dest.exists());
+    }
+
+    /// `build_config` with one file that is nowhere on the CDN.
+    fn unfetchable(build_config: &str) -> Build {
+        let cdn = version::Cdn {
+            name: "eu".into(),
+            path: "tpr/w1r-live".into(),
+            hosts: vec!["127.0.0.1:9".into()],
+            servers: Vec::new(),
+            config_path: String::new(),
+        };
+        let manifest = manifest(&[("x86\\Warcraft.exe", b"client")]);
+        let (encoding, locations, loose) = (Encoding::default(), Locations::default(), FileIndex::default());
+        let entries: Vec<_> = manifest.entries().iter().collect();
+        Build {
+            version: "1.0.0.2762".into(),
+            files: 1,
+            bytes: 6,
+            client: Client::from_cdn(&cdn).unwrap(),
+            located: download::locate_install(
+                &entries,
+                Catalog { encoding: &encoding, locations: &locations, loose: &loose },
+            ),
+            remote: version::Version {
+                region: "eu".into(),
+                build_config: build_config.into(),
+                cdn_config: "2615dd6d742014a24ec31ba8835bddd8".into(),
+                key_ring: None,
+                build_id: 2762,
+                versions_name: "1.0.0.2762".into(),
+                product_config: String::new(),
+            },
+            cdn,
+            tag_column: "Windows".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_update_no_longer_reads_as_installed_and_a_failed_repair_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let code = ProductCode::from("w1r".to_owned());
+        let http = Http::new().unwrap();
+        let old = unfetchable("31a3f666d19c9bcfecb16e353c3aa9ec");
+        let new = unfetchable("00000000000000000000000000000001");
+        record(dir.path(), &code, &old).unwrap();
+
+        for (build, still_installed) in [(&old, true), (&new, false)] {
+            let options = download::Options::default();
+            let report =
+                install(&http, dir.path(), &code, build, &options, &Cancel::new(), |_| {}).await.unwrap();
+            assert!(!report.is_complete());
+            assert_eq!(dir.path().join(".build.info").exists(), still_installed);
+        }
+    }
+
+    /// One tag covering every entry, as in `w1r`'s own manifest.
+    fn manifest(files: &[(&str, &[u8])]) -> InstallManifest {
+        let mut out = b"IN\x01\x10\x00\x01".to_vec();
+        out.extend(u32::try_from(files.len()).unwrap().to_be_bytes());
+        out.extend(b"Windows\0\x00\x02");
+        out.extend(vec![0xff; files.len().div_ceil(8)]);
+        for (path, content) in files {
+            out.extend(path.as_bytes());
+            out.push(0);
+            out.extend(*md5::compute(content));
+            out.extend(u32::try_from(content.len()).unwrap().to_be_bytes());
+        }
+        InstallManifest::parse(&out).unwrap()
+    }
+
+    #[test]
+    fn a_check_tells_missing_files_from_damaged_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("x86")).unwrap();
+        std::fs::write(dir.path().join("x86/right"), b"right").unwrap();
+        std::fs::write(dir.path().join("x86/wrong"), b"wr0ng").unwrap();
+        let manifest = manifest(&[("x86\\right", b"right"), ("x86\\wrong", b"wrong"), ("x86\\gone", b"gone")]);
+
+        let check = check(dir.path(), &manifest, &TagSet::parse("Windows"));
+        assert_eq!(check.files, 3);
+        assert_eq!(check.damaged, ["x86\\wrong"]);
+        assert_eq!(check.missing, ["x86\\gone"]);
+    }
+}

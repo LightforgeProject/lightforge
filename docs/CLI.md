@@ -363,11 +363,12 @@ Arguments:
   [PATH]  Install to check. Defaults to the configured one
 
 Options:
-      --deep         Also hash every stored byte against its chunk table and key. Reads the whole store, minutes rather than seconds, and is safe while the game runs
-      --root <ROOT>  Override the Blizzard root (default: ~/Games/Blizzard)
-      --repair       Remove damaged entries from the indices. Requires a closed client
-      --all          List every damaged entry rather than the first few
-  -h, --help         Print help
+      --product <PRODUCT>  A game with a folder of its own, e.g. `w1r`: every file is hashed, and `--repair` brings it up to date. Default: World of Warcraft
+      --root <ROOT>        Override the Blizzard root (default: ~/Games/Blizzard)
+      --deep               Also hash every stored byte against its chunk table and key. Reads the whole store, minutes rather than seconds, and is safe while the game runs
+      --repair             Remove damaged entries from the indices. Requires a closed client
+      --all                List every damaged entry rather than the first few
+  -h, --help               Print help
 ```
 
 ### `lightforge reindex`

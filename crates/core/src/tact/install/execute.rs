@@ -76,11 +76,12 @@ pub async fn execute(
     // 141 MB for wowf, not to be held through an hours-long download.
     drop(encoding_blte);
     let source = Source { http, client: &client };
-    let downloader = Downloader::new(DownloadOptions {
+    let download_options = DownloadOptions {
         concurrency: options.concurrency,
         limit: options.limit.clone(),
         checkpoint_bytes: options.checkpoint_bytes,
-    });
+    };
+    let downloader = Downloader::new(download_options.clone());
 
     let outcome = downloader
         .run(source, &plan, &mut writer, cancel, |p| on_event(Event::Progress(p)))
@@ -93,6 +94,7 @@ pub async fn execute(
             source,
             &to_extract,
             &dest.join(&flavor),
+            &download_options,
             cancel,
             |e| on_event(Event::InstallFile { path: e.path.clone(), bytes: e.bytes }),
         )

@@ -451,6 +451,10 @@ pub(crate) enum Command {
     Verify {
         /// Install to check. Defaults to the configured one.
         path: Option<PathBuf>,
+        /// A game with a folder of its own, e.g. `w1r`: every file is hashed,
+        /// and `--repair` brings it up to date. Default: World of Warcraft.
+        #[arg(long, value_parser = commands::product_code)]
+        product: Option<ProductCode>,
         /// Also hash every stored byte against its chunk table and key. Reads
         /// the whole store, minutes rather than seconds, and is safe while
         /// the game runs.

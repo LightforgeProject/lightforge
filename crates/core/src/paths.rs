@@ -313,6 +313,13 @@ impl Layout {
         library.games().join(WOW_DIR)
     }
 
+    /// A standalone game's own folder ([`crate::standalone`]).
+    pub fn standalone_install(&self, code: &ProductCode) -> Option<PathBuf> {
+        let game = crate::standalone::of(code)?;
+        let games = self.library(code).map_or_else(|| self.games_root(), |library| library.games().to_path_buf());
+        Some(games.join(game.folder))
+    }
+
     /// How Battle.net addresses a product's install, which depends on the
     /// library it is in; see [`Library::windows_wow_path`].
     pub fn windows_wow_path(&self, code: &ProductCode) -> String {

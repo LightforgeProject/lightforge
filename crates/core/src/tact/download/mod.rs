@@ -32,6 +32,7 @@ pub use guard::Downloads;
 pub use install_files::{
     extract_install, locate_install, write_flavor_info, Catalog, Extracted, InstallFile, InstallReport,
 };
+pub(crate) use install_files::on_disk;
 pub use rate::RateLimit;
 
 use std::sync::atomic::{AtomicBool, Ordering};

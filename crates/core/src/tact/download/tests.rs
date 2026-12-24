@@ -529,7 +529,7 @@ mod extracting {
 
     /// Extract one entry for `Wow.exe` whose content is `wanted`, over a
     /// catalog that knows nothing: any fetch it tried fails, without a request.
-    async fn extract_over(dest: &std::path::Path, wanted: &[u8]) -> InstallReport {
+    async fn extract_over(dest: &std::path::Path, wanted: &[u8], cancel: &Cancel) -> InstallReport {
         let http = Http::new().unwrap();
         let client = Client::new(vec![Endpoint { origin: "http://127.0.0.1:9".into(), path: "tpr/wow".into() }]).unwrap();
         let entry = InstallEntry { path: "Wow.exe".into(), ckey: *md5::compute(wanted), size: wanted.len() as u32 };
@@ -539,7 +539,8 @@ mod extracting {
             Source { http: &http, client: &client },
             &files,
             dest,
-            &Cancel::new(),
+            &Options::default(),
+            cancel,
             |_| {},
         )
         .await
@@ -551,10 +552,19 @@ mod extracting {
         let dest = tempfile::tempdir().unwrap();
         std::fs::write(dest.path().join("Wow.exe"), b"this build's client").unwrap();
 
-        let report = extract_over(dest.path(), b"this build's client").await;
+        let report = extract_over(dest.path(), b"this build's client", &Cancel::new()).await;
         assert_eq!(report.unchanged, 1);
         assert!(report.written.is_empty());
         assert!(report.failed.is_empty(), "{:?}", report.failed);
+    }
+
+    /// `.build.info` is written on a complete report, and that offers PLAY.
+    #[tokio::test]
+    async fn an_extraction_that_was_paused_is_not_complete() {
+        let dest = tempfile::tempdir().unwrap();
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert!(!extract_over(dest.path(), b"this build's client", &cancel).await.is_complete());
     }
 
     #[tokio::test]
@@ -562,7 +572,7 @@ mod extracting {
         let dest = tempfile::tempdir().unwrap();
         std::fs::write(dest.path().join("Wow.exe"), b"last build's client").unwrap();
 
-        let report = extract_over(dest.path(), b"this build's client").await;
+        let report = extract_over(dest.path(), b"this build's client", &Cancel::new()).await;
         assert_eq!(report.unchanged, 0);
         assert_eq!(report.failed.len(), 1, "it went looking for the new one");
     }
