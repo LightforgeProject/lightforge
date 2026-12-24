@@ -70,6 +70,22 @@ pub(crate) async fn hand_over(
     Ok(launch::sign_in(launch, helper, layout, code, &account, &token)?)
 }
 
+/// [`hand_over`] for a game of its own, which has one account per person.
+pub(crate) async fn hand_over_other(launch: &mut DirectLaunch, layout: &Layout, config: &Config, dirs: &AppDirs, code: &ProductCode) -> Result<Handoff> {
+    let program = product::program(code).with_context(|| format!("no program code known for {code}"))?;
+    let helper = launch::helper(dirs.data_dir())?;
+    let mut server = connect().await?;
+    let account = game_accounts(&mut server)
+        .await?
+        .into_iter()
+        .find(|account| account.program == program)
+        .with_context(|| format!("this Battle.net account does not have {code}"))?;
+    let token = server.game_token(program).await?;
+    server.close().await;
+    println!("signed in       {} ({})", account.program, account.label());
+    Ok(launch::sign_in_other(launch, helper, layout, code, &account, config.locale_for(code), &token)?)
+}
+
 fn choose(accounts: &[GameAccount], wanted: Option<&str>) -> Result<WowAccount> {
     let wow: Vec<WowAccount> = accounts.iter().filter_map(GameAccount::wow_account).collect();
     let matching: Vec<&WowAccount> = wow

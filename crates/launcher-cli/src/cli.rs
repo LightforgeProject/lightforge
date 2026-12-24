@@ -110,7 +110,7 @@ pub(crate) enum Command {
         /// Print what would run and exit.
         #[arg(long)]
         dry_run: bool,
-        /// Start World of Warcraft signed in, after `account-sign-in`.
+        /// Start the game signed in, after `account-sign-in`.
         #[arg(long, hide = true, conflicts_with = "dry_run")]
         signed_in: bool,
         /// Which World of Warcraft account to play on, e.g. `WoW1` or

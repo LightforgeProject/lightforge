@@ -1,4 +1,4 @@
-//! Starting World of Warcraft signed in: `lightforge-gamelogin.exe` runs in
+//! Starting a game signed in: `lightforge-gamelogin.exe` runs in
 //! the game's place, leaves its sign-in in the registry and starts it.
 
 use std::collections::BTreeMap;
@@ -14,6 +14,7 @@ use lightforge_gamelogin::Request;
 use tempfile::NamedTempFile;
 
 use crate::account::WOW;
+use crate::site::GameAccount;
 use crate::{Error, Result, Token};
 
 const HELPER: &str = "lightforge-gamelogin.exe";
@@ -53,7 +54,7 @@ fn written(exe: &[u8], data_dir: &Path) -> std::io::Result<PathBuf> {
 #[must_use = "dropping it deletes the request before the game has read it"]
 pub struct Handoff(#[allow(dead_code, reason = "held for its Drop")] NamedTempFile);
 
-/// Turn `launch` into one that starts signed in as `account`. `token` must be
+/// Turn a World of Warcraft `launch` into one that starts signed in as `account`. `token` must be
 /// from [`crate::wow_token`], and is spent.
 pub fn sign_in(
     launch: &mut DirectLaunch,
@@ -67,15 +68,40 @@ pub fn sign_in(
     let request = Request {
         program: WOW.to_owned(),
         token: token.secret().to_owned(),
-        settings: settings(account, locale.as_deref().unwrap_or("enUS")),
+        settings: settings(&account.region, &account.name, locale.as_deref().unwrap_or("enUS")),
         exe: layout.windows_path(&launch.exe),
         // What the official client starts the game with.
-        args: ["-launcherlogin", "-uid", code.as_str()]
-            .map(str::to_owned)
-            .into_iter()
-            .chain(std::mem::take(&mut launch.args))
-            .collect(),
+        args: ["-launcherlogin", "-uid", code.as_str()].map(str::to_owned).into(),
     };
+    hand_over(launch, helper, layout, request)
+}
+
+/// [`sign_in`] for any other game. `token` must be one for `account`'s program.
+pub fn sign_in_other(
+    launch: &mut DirectLaunch,
+    helper: PathBuf,
+    layout: &Layout,
+    code: &ProductCode,
+    account: &GameAccount,
+    locale: &str,
+    token: &Token,
+) -> Result<Handoff> {
+    let request = other_request(layout.windows_path(&launch.exe), code, account, locale, token);
+    hand_over(launch, helper, layout, request)
+}
+
+fn other_request(exe: String, code: &ProductCode, account: &GameAccount, locale: &str, token: &Token) -> Request {
+    Request {
+        program: account.program.clone(),
+        token: token.secret().to_owned(),
+        settings: settings(&account.region, &account.name, locale),
+        exe,
+        args: ["-uid", code.as_str()].map(str::to_owned).into(),
+    }
+}
+
+fn hand_over(launch: &mut DirectLaunch, helper: PathBuf, layout: &Layout, mut request: Request) -> Result<Handoff> {
+    request.args.append(&mut launch.args);
     // A tmpfs, so the token never reaches a disk.
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).ok_or(Error::NoRuntimeDir)?;
     let file = write(&dir, &request).map_err(Error::Request)?;
@@ -93,16 +119,16 @@ fn write(dir: &Path, request: &Request) -> std::io::Result<NamedTempFile> {
 }
 
 /// The values the official client leaves beside the token.
-fn settings(account: &WowAccount, locale: &str) -> BTreeMap<String, String> {
+fn settings(region: &str, account: &str, locale: &str) -> BTreeMap<String, String> {
     // Test realms are `XX` to the game.
-    let region = match account.region.as_str() {
+    let region = match region {
         "PTR" => "XX",
         region => region,
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     [
         ("REGION", region),
-        ("GAME_ACCOUNT", &account.name),
+        ("GAME_ACCOUNT", account),
         ("LOCALE", locale),
         ("LOCALE_AUDIO", locale),
         ("LAUNCH_64BIT", "false"),
@@ -126,15 +152,29 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn account(region: &str) -> WowAccount {
-        WowAccount { name: "WoW2".into(), region: region.into() }
+    #[test]
+    fn the_game_is_told_which_account_to_play_on() {
+        let eu = settings("EU", "WoW2", "deDE");
+        assert_eq!((eu["GAME_ACCOUNT"].as_str(), eu["REGION"].as_str(), eu["LOCALE"].as_str()), ("WoW2", "EU", "deDE"));
+        assert_eq!(settings("PTR", "WoW2", "enUS")["REGION"], "XX");
     }
 
     #[test]
-    fn the_game_is_told_which_account_to_play_on() {
-        let eu = settings(&account("EU"), "deDE");
-        assert_eq!((eu["GAME_ACCOUNT"].as_str(), eu["REGION"].as_str(), eu["LOCALE"].as_str()), ("WoW2", "EU", "deDE"));
-        assert_eq!(settings(&account("PTR"), "enUS")["REGION"], "XX");
+    fn another_game_is_signed_in_under_its_own_program() {
+        let account = GameAccount {
+            program: "W1R".into(),
+            name: String::new(),
+            region: "GLOBAL".into(),
+            game: String::new(),
+            status: String::new(),
+        };
+        let code = ProductCode::from("w1r".to_owned());
+        let token = Token::parse("US-0123456789abcdef").unwrap();
+        let request = other_request(r"E:\x86\Warcraft.exe".into(), &code, &account, "deDE", &token);
+        assert_eq!(request.program, "W1R");
+        assert_eq!(request.args, ["-uid", "w1r"]);
+        let setting = |name: &str| request.settings[name].as_str();
+        assert_eq!((setting("REGION"), setting("GAME_ACCOUNT"), setting("LOCALE")), ("GLOBAL", "", "deDE"));
     }
 
     #[test]

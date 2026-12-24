@@ -320,6 +320,14 @@ impl Layout {
         Some(games.join(game.folder))
     }
 
+    /// What PLAY starts: [`Layout::wow_exe`], or a standalone game's own.
+    pub fn game_exe(&self, code: &ProductCode) -> PathBuf {
+        match (self.standalone_install(code), crate::standalone::of(code)) {
+            (Some(install), Some(game)) => install.join(game.executable),
+            _ => self.wow_exe(code),
+        }
+    }
+
     /// How Battle.net addresses a product's install, which depends on the
     /// library it is in; see [`Library::windows_wow_path`].
     pub fn windows_wow_path(&self, code: &ProductCode) -> String {

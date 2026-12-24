@@ -15,10 +15,20 @@ pub(crate) async fn play(
     use lightforge_core::launch::{DirectLaunch, LaunchError};
     use lightforge_core::preflight::{NoDownloads, Preflight};
 
+    let standalone = lightforge_core::standalone::of(&code);
+    if let Some(game) = standalone {
+        if wow_account.is_some() {
+            anyhow::bail!("--wow-account is for World of Warcraft only");
+        }
+        if ctx.config.update_on_play && !dry_run {
+            super::standalone::update_before_play(&ctx, game, &code).await?;
+        }
+    }
+
     let Ctx { layout, config, dirs } = ctx;
     let config = beside_gui(config, &dirs);
     // Before the plan: it picks the build the update leaves behind.
-    if config.update_on_play && !dry_run {
+    if config.update_on_play && !dry_run && standalone.is_none() {
         update_game(&config, &layout, &code).await?;
         if config.addon_manager {
             super::addons::addon_pass_before_play(&config, &layout, &dirs, &code).await;
@@ -50,10 +60,13 @@ pub(crate) async fn play(
     owe_gui_client(&config, &dirs, &report);
 
     // Never fatal, as in the GUI: the first launch on a new build gets one.
-    match backup::Plan::for_product(&layout, &dirs, &code, config.backup_keep).before_launch() {
-        Ok(Some(taken)) => println!("backup          {}", taken.path.display()),
-        Ok(None) => {}
-        Err(e) => eprintln!("warning: settings not backed up: {}", lightforge_core::error::chain(&e)),
+    // Only World of Warcraft keeps its settings where a backup looks.
+    if standalone.is_none() {
+        match backup::Plan::for_product(&layout, &dirs, &code, config.backup_keep).before_launch() {
+            Ok(Some(taken)) => println!("backup          {}", taken.path.display()),
+            Ok(None) => {}
+            Err(e) => eprintln!("warning: settings not backed up: {}", lightforge_core::error::chain(&e)),
+        }
     }
 
     let game = launch.exe.clone();
@@ -61,6 +74,9 @@ pub(crate) async fn play(
     let picked = config.product(&code).and_then(|p| p.profile.wow_account.as_ref()).map(ToString::to_string);
     let wow_account = wow_account.or(picked);
     let handoff = match signed_in {
+        true if standalone.is_some() => {
+            Some(super::account::hand_over_other(&mut launch, &layout, &config, &dirs, &code).await?)
+        }
         true => Some(super::account::hand_over(&mut launch, &layout, &dirs, &code, wow_account.as_deref()).await?),
         false => None,
     };

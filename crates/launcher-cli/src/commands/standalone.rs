@@ -6,6 +6,8 @@ use std::time::Instant;
 
 use lightforge_core::net::Http;
 use lightforge_core::standalone::{self, Standalone};
+use lightforge_core::buildinfo::COL_BUILD_KEY;
+use lightforge_core::tact::version;
 use lightforge_core::tact::download::{Cancel, Options, RateLimit};
 use lightforge_core::{preflight, storage};
 
@@ -66,6 +68,28 @@ pub(crate) async fn download(ctx: &Ctx, game: &Standalone, dest: Option<PathBuf>
     }
     println!("\ninstalled       {} {}", game.folder, build.version);
     Ok(())
+}
+
+/// What `update_on_play` does for a game of its own. Unreachable version
+/// service: the installed build starts.
+pub(crate) async fn update_before_play(ctx: &Ctx, game: &Standalone, code: &ProductCode) -> Result<()> {
+    let info = BuildInfo::load(install_dir(ctx, None, code)?.join(".build.info"))
+        .with_context(|| format!("{} is not installed: run `lightforge download --product {code}`", game.folder))?;
+    let region = ctx.region_for(code, None);
+    let versions = match version::versions(&Http::new()?, region, code.as_str()).await {
+        Ok(versions) => versions,
+        Err(e) => {
+            eprintln!("warning: not checking for an update: {}", lightforge_core::error::chain(&e));
+            return Ok(());
+        }
+    };
+    let current = version::for_region(&versions, region, |v| &v.region);
+    if current.is_none_or(|v| info.get(code, COL_BUILD_KEY).is_ok_and(|key| key == v.build_config)) {
+        println!("game            up to date");
+        return Ok(());
+    }
+    let locale = ctx.config.locale_for(code);
+    download(ctx, game, None, code, region, locale, Options::default().concurrency, false).await
 }
 
 /// Whether the install at `path` needs a repair.
