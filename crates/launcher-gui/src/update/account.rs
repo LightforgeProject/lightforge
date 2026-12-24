@@ -53,8 +53,14 @@ impl Lightforge {
                         Account::SignedOut
                     }
                 };
-                self.read_missing_accounts()
+                // Either way it is renewed: every connection does that.
+                match self.config.wow_accounts.is_empty() {
+                    true => self.read_missing_accounts(),
+                    false => self.refresh_sign_in(),
+                }
             }
+
+            Message::AccountRefresh => self.refresh_sign_in(),
 
             Message::AccountSignIn(method) => {
                 self.account_problem = None;
@@ -166,6 +172,14 @@ impl Lightforge {
             }
             _ => Task::none(),
         }
+    }
+
+    fn refresh_sign_in(&self) -> Task<Message> {
+        // PLAY renews it too, and a game being played needs nothing.
+        if !matches!(self.account, Account::SignedIn) || self.in_play() {
+            return Task::none();
+        }
+        Task::future(tasks::refresh_sign_in(self.layout.clone())).discard()
     }
 
     fn read_accounts(&mut self) -> Task<Message> {

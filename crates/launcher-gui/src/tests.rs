@@ -2943,6 +2943,17 @@ fn a_game_that_could_not_be_signed_in_still_runs_and_says_why() {
 }
 
 #[test]
+fn the_sign_in_is_renewed_only_while_signed_in_and_not_playing() {
+    let (mut app, _scratch) = signed_in_app();
+    assert_eq!(app.update(Message::AccountRefresh).units(), 1);
+    app.launching = Some(ProductCode::Retail);
+    assert_eq!(app.update(Message::AccountRefresh).units(), 0);
+    app.launching = None;
+    app.account = Account::SignedOut;
+    assert_eq!(app.update(Message::AccountRefresh).units(), 0);
+}
+
+#[test]
 fn a_first_sign_in_offers_to_uninstall_the_client() {
     let (mut app, _scratch) = test_app();
     app.config.own_login = true;

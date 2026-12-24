@@ -2,6 +2,7 @@
 
 use lightforge_bnet::site::GameAccount;
 use lightforge_bnet::{keyring, Error, Method, Token};
+use lightforge_core::paths::Layout;
 use lightforge_core::product::WowAccount;
 
 use super::{off_runtime, Problem};
@@ -34,6 +35,18 @@ pub(crate) async fn wow_token() -> Result<Token, Error> {
     let token = lightforge_bnet::wow_token(&mut server).await;
     server.close().await;
     token
+}
+
+/// Keep the sign-in from getting old enough for Blizzard to question it.
+/// Nothing the user has to know about when it fails: PLAY tries again.
+pub(crate) async fn refresh_sign_in(layout: Layout) {
+    // Signing in would end the official client's session.
+    if lightforge_core::preflight::client_running(&layout) {
+        return;
+    }
+    if let Err(e) = lightforge_bnet::refresh().await {
+        tracing::warn!("could not renew the Battle.net sign-in: {}", Problem::of(&e).message);
+    }
 }
 
 pub(crate) async fn account_sign_out() -> Result<(), Problem> {

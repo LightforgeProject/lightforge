@@ -96,7 +96,12 @@ impl Lightforge {
             false => iced::time::every(CLIENT_POLL).map(|_| Message::ClientWatch),
         };
 
-        Subscription::batch([resizes, registry, upgrade, client])
+        let sign_in = match self.config.own_login {
+            true => iced::time::every(SIGN_IN_REFRESH).map(|_| Message::AccountRefresh),
+            false => Subscription::none(),
+        };
+
+        Subscription::batch([resizes, registry, upgrade, client, sign_in])
     }
 
     /// The clock the progress bars and the splash animate off.

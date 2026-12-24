@@ -23,9 +23,6 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 10;
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 
-/// The program code the account site's session is made for.
-pub const SITE_PROGRAM: &str = "App";
-
 /// One licence to play one game in one region. A Battle.net account can hold
 /// several for World of Warcraft, each with a name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,7 +53,7 @@ impl GameAccount {
 }
 
 /// Every game account of whoever `token` signs in. The token must be one made
-/// for [`SITE_PROGRAM`]; it is spent.
+/// for the client itself; it is spent.
 pub async fn game_accounts(token: &Token) -> Result<Vec<GameAccount>> {
     let client = Client::builder()
         .user_agent(USER_AGENT)

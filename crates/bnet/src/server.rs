@@ -8,6 +8,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
+use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::timeout;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::pki_types::ServerName;
@@ -33,7 +34,7 @@ const MAX_MESSAGE_BYTES: usize = 1 << 20;
 
 /// The official client's program code. The server has no entry for others;
 /// the version beside it says who is really asking.
-const CLIENT_PROGRAM: &str = "App";
+pub(crate) const CLIENT_PROGRAM: &str = "App";
 const PLATFORM: &str = "Wn64";
 const VERSION: &str = concat!("lightforge ", env!("CARGO_PKG_VERSION"));
 
@@ -99,10 +100,15 @@ pub struct LoginServer<S = TlsStream<TcpStream>> {
     /// Calls that came while something else was awaited: the challenge may
     /// overtake the answer it follows.
     unread: VecDeque<Incoming>,
+    /// Two at once would end each other's connection.
+    _turn: Option<MutexGuard<'static, ()>>,
 }
 
 impl LoginServer {
+    /// Waits for an earlier connection of this program to be done.
     pub async fn connect() -> Result<Self> {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
+        let turn = ONE_AT_A_TIME.lock().await;
         let name = ServerName::try_from(HOST).expect("a constant host name");
         let stream = timeout(PATIENCE, async {
             let tcp = TcpStream::connect((HOST, PORT)).await?;
@@ -111,7 +117,7 @@ impl LoginServer {
         .await
         .map_err(|_| Error::ServerSilent)?
         .map_err(Error::Connect)?;
-        Self::greet(stream).await
+        Ok(Self { _turn: Some(turn), ..Self::greet(stream).await? })
     }
 }
 
@@ -137,7 +143,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> LoginServer<S> {
             timeout(PATIENCE, tokio_tungstenite::client_async_with_config(request, stream, Some(limits)))
                 .await
                 .map_err(|_| Error::ServerSilent)??;
-        let mut server = Self { socket, next_token: 0, unread: VecDeque::new() };
+        let mut server = Self { socket, next_token: 0, unread: VecDeque::new(), _turn: None };
 
         // Field 3: calls carry no binding of their own.
         server.call("the connection", CONNECT, Message::new().number(3, 1)).await?;

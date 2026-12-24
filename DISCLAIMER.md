@@ -69,6 +69,9 @@ If you do switch it on, this is what happens with your account:
   KWallet, KeePassXC) and nowhere else. Without a keyring there is no sign-in;
   it is never written to a file instead. Anyone holding that token is signed in
   as you, so treat an unlocked keyring accordingly.
+- **Lightforge renews the sign-in by itself**, so you don't have to sign in
+  again every day. For that it connects to Blizzard's login server when it
+  starts and every few hours while it's open, not only when you press Play.
 - **Play trades it for a second token that works once.** That one reaches the
   game through your session's memory-backed runtime folder and the Wine
   registry, where the official client leaves it too, encrypted the same way. It

@@ -420,6 +420,8 @@ pub(crate) enum Message {
     AccountSignIn(lightforge_bnet::Method),
     AccountSignInCancel,
     AccountSignedIn(Result<(), Problem>),
+    /// Time to renew the saved sign-in.
+    AccountRefresh,
     /// Read the World of Warcraft accounts again.
     AccountRead,
     /// `None` when Battle.net no longer takes the saved sign-in.

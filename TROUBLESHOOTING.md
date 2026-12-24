@@ -212,7 +212,9 @@ or Vivaldi installed.
 
 ### "Battle.net no longer accepts the saved sign-in"
 
-It has expired, or Blizzard wants to check it, which it does now and then. When
+It has expired, or Blizzard wants to check it, which happens when it gets old.
+Lightforge renews it when it starts, every few hours while it's open and with
+each Play, so this mostly comes up after not using Lightforge for a while. When
 you press Play, Lightforge opens the sign-in page in your browser and the game
 waits for up to three minutes. If the browser is still signed in to Battle.net,
 there may be nothing to do. Otherwise sign in there, or in **Settings ›

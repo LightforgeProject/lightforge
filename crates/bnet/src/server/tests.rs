@@ -18,7 +18,7 @@ impl Fake {
             Ok(response)
         };
         let socket = accept_hdr_async(stream, subprotocol).await.unwrap();
-        Self(LoginServer { socket, next_token: 1000, unread: VecDeque::new() })
+        Self(LoginServer { socket, next_token: 1000, unread: VecDeque::new(), _turn: None })
     }
 
     /// The client's next call, which has to be `method`.

@@ -3,6 +3,7 @@
 //! 1. The user signs in on Blizzard's page, in a browser. Lightforge never
 //!    sees the password; the page ends at an address holding a login token.
 //! 2. The token is checked with the login server and kept in the keyring.
+//!    Every connection to that server renews it.
 //! 3. Each launch trades it for a game token that works once, which
 //!    `lightforge-gamelogin.exe` leaves where the game looks for it.
 //!
@@ -24,7 +25,7 @@ mod token;
 mod window;
 mod wire;
 
-pub use account::{connect, connect_or_renew, game_accounts, wow_token, RISK};
+pub use account::{connect, connect_or_renew, game_accounts, refresh, wow_token, RISK};
 pub use error::{Error, Result};
 pub use server::{LoginServer, Verdict};
 pub use signin::{sign_in, Method};
