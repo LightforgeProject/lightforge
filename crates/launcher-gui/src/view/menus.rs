@@ -295,18 +295,16 @@ impl Lightforge {
         .on_press(toggle.clone());
         let face = focus::ring(focus::Target::Key(format!("picker {key}")), focus::Press::Send(toggle), face);
 
+        let mut widest: f32 = 0.0;
         let menu = (self.picker_open.as_ref() == Some(&key)).then(|| {
-            // As wide as the button it opens from, where that has a width.
-            let menu_width = match width {
-                Length::Fixed(button) => (button - 2.0 * theme::XS).max(240.0),
-                _ => 240.0,
-            };
-            let mut rows = column![].spacing(theme::XS).width(Length::Fixed(menu_width));
+            let padding = theme::tap([theme::XS, theme::SM]);
+            let mut rows = column![].spacing(theme::XS).width(Length::Fill);
             for option in options {
                 let chosen = Message::Picked(Box::new(on_pick(option.clone())));
                 let name = option.to_string();
+                widest = widest.max(text_width(&name, size) + 2.0 * (padding[1] + theme::XS));
                 let entry = button(text(name.clone()).size(size).width(Length::Fill))
-                    .padding(theme::tap([theme::XS, theme::SM]))
+                    .padding(padding)
                     .width(Length::Fill)
                     .style(match current.as_ref() == Some(&option) {
                         true => theme::selected,
@@ -324,7 +322,7 @@ impl Lightforge {
                     .on_press(Message::MenuClick),
             )
         });
-        popover::popover(face, menu).align_left().into()
+        popover::popover(face, menu).dropdown(widest).into()
     }
 
     /// The menu beside a running Battle.net: bring it up, or quit it.

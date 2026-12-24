@@ -16,6 +16,24 @@ pub(crate) fn muted<'a>(content: String, size: f32) -> iced::widget::Text<'a> {
     text(content).size(size).color(theme::MUTED)
 }
 
+/// How wide `content` is drawn on one line, rounded up to whole pixels.
+pub(crate) fn text_width(content: &str, size: f32) -> f32 {
+    use iced::advanced::text::{Alignment, LineHeight, Paragraph, Renderer, Shaping, Text, Wrapping};
+    type Drawn = <iced::Renderer as Renderer>::Paragraph;
+    let line = Drawn::with_text(Text {
+        content,
+        bounds: iced::Size::INFINITE,
+        size: size.into(),
+        line_height: LineHeight::default(),
+        font: iced::Font::DEFAULT,
+        align_x: Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: Shaping::default(),
+        wrapping: Wrapping::None,
+    });
+    line.min_width().ceil() + 1.0
+}
+
 /// Centre a line of text on its *letters*, not on its line box.
 ///
 /// Centring the line box leaves the empty descent below, so a word without
