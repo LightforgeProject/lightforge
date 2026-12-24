@@ -109,6 +109,31 @@ const GAMES: &[Standalone] = &[
         store: true,
         regional: true,
     },
+    Standalone {
+        code: "fenris",
+        uid: "fenris",
+        arguments: &["-nostreamline", "-sso", "-launch"],
+        folder: "Diablo IV",
+        executable: "Diablo IV.exe",
+        owned: &[
+            "BlizzardBrowser", "BlizzardError", "D3D12", "Data", "GPUCache", "bink2w64.dll", "BuildRevision.txt",
+            "CUESDK.x64_2015.dll", "curl-ca-bundle.crt", "d3d12on7.dll", "Diablo IV.exe", "Diablo IV Launcher.exe",
+            "dstorage.dll", "dstoragecore.dll", "dxilconv7.dll", "FenrisDebug.txt", "GFSDK_Aftermath_Lib.x64.dll",
+            "icudt49.dll", "icudt67l.dat", "icuin49.dll", "icuuc49.dll", "igxess.dll", "libxess.dll", "msvcp100.dll",
+            "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_codecvt_ids.dll", "msvcr100.dll",
+            "nvngx_dlss.dll", "nvngx_dlssg.dll", "ortp_x64.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll",
+            "sl.interposer.dll", "sl.reflex.dll", "Tolk.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vivoxsdk.dll",
+            "vivoxsdk_x64.dll", "XeFX.dll", "XeFX_Loader.dll",
+            // Installed by 3.3, and missing from the config's own list.
+            "amd_fidelityfx_framegeneration_dx12.dll", "amd_fidelityfx_loader_dx12.dll",
+            "amd_fidelityfx_upscaler_dx12.dll", "Diablo4Attributions_ADDITIVE_THIRD_PARTY_LICENSES.txt",
+            "diablo_iv_loader.dll", "icudt71l.dat", "libxell.dll", "libxess_fg.dll", "sl.pcl.dll",
+            "xess_sdk_license.txt",
+        ],
+        store: true,
+        // One world for all regions: its account says `GLOBAL`, and so does the launcher.
+        regional: false,
+    },
 ];
 
 pub fn of(code: &ProductCode) -> Option<&'static Standalone> {
@@ -463,6 +488,28 @@ mod tests {
         }
     }
 
+    /// `fenris` as the US CDN served it on 2026-12-25.
+    #[test]
+    fn diablo_4_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("fenris".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/fenris.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "ngdp");
+        assert_eq!(text("/all/config/data_dir"), "Data/");
+        assert_eq!(text("/all/config/form/game_dir/dirname"), game.folder);
+        assert_eq!(text("/platform/win/config/binaries/game/relative_path"), game.executable);
+        let arguments = config.pointer("/platform/win/config/binaries/game/launch_arguments").unwrap();
+        assert_eq!(arguments, &serde_json::json!(game.arguments));
+        let steps = config.pointer("/platform/win/config/uninstall").and_then(Value::as_array).unwrap();
+        for list in ["/delete_folder/relative_paths", "/delete_file/relative_paths"] {
+            let deleted = steps.iter().find_map(|step| step.pointer(list)).and_then(Value::as_array).unwrap();
+            for path in deleted.iter().map(|path| path.as_str().unwrap()) {
+                // Old logs, by pattern. They stay.
+                assert!(path == "_FenrisDebug-*" || game.owned.contains(&path), "{path}");
+            }
+        }
+    }
+
     /// `hsb` as the EU CDN served it on 2026-12-24.
     #[test]
     fn hearthstone_is_what_its_product_config_says() {
@@ -511,6 +558,7 @@ mod tests {
         assert_eq!(region("osi", Region::Tw), Some("KR"));
         assert_eq!(region("w1r", Region::Us), None);
         assert_eq!(region("hsb", Region::Us), None);
+        assert_eq!(region("fenris", Region::Us), None);
     }
 
     #[test]

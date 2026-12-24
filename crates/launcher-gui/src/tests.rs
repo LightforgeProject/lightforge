@@ -2985,12 +2985,12 @@ fn no_client_means_no_question_about_it() {
 #[test]
 fn the_uninstall_offer_names_the_games_it_strands() {
     let (mut app, _scratch) = signed_in_app();
-    app.config.products.push(lightforge_core::Product::new("fenris".to_owned().into(), "Diablo IV"));
-    for code in ["fenris", "wow"] {
+    app.config.products.push(lightforge_core::Product::new("pro".to_owned().into(), "Overwatch"));
+    for code in ["pro", "wow"] {
         app.installed_versions.insert(code.to_owned(), "1.0".to_owned());
     }
     let _ = app.update(Message::AskUninstallClient);
-    assert_eq!(app.uninstall_client_dialog.as_ref().unwrap().games, ["Diablo IV"]);
+    assert_eq!(app.uninstall_client_dialog.as_ref().unwrap().games, ["Overwatch"]);
 }
 
 #[test]

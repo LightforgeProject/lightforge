@@ -28,6 +28,11 @@
 use super::config::CKey;
 use super::storage::EKey;
 
+/// Diablo IV's textures: every file is tagged `hires`, those of an install
+/// without the 4K pack `lowres` too.
+const FULL: &str = "hires";
+const REDUCED: &str = "lowres";
+
 /// One tag and the entries it covers.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tag {
@@ -144,6 +149,7 @@ impl TagSet {
 
     /// Bind this expression to one manifest's tag table of `entries` entries.
     pub fn against<'a>(&self, tags: &'a [Tag], entries: usize) -> Selection<'a> {
+        let reduced = self.reduced(tags);
         let groups = self
             .groups
             .iter()
@@ -151,6 +157,7 @@ impl TagSet {
                 group
                     .iter()
                     .filter_map(|name| tags.iter().position(|t| t.name == *name))
+                    .chain(reduced)
                     .collect()
             })
             .collect();
@@ -181,6 +188,14 @@ impl TagSet {
         Selection { groups, gates, tags, unconstrained: self.groups.is_empty() }
     }
 
+    /// Position of [`REDUCED`], when the manifest has it and [`FULL`] was not
+    /// asked for.
+    fn reduced(&self, tags: &[Tag]) -> Option<usize> {
+        let asked = self.groups.iter().flatten().chain(&self.allow).any(|name| name == FULL);
+        let position = |name: &str| tags.iter().position(|tag| tag.name == name);
+        position(FULL).and(position(REDUCED)).filter(|_| !asked)
+    }
+
     /// The optional content a manifest offers that this expression is silent
     /// about, the names a user could opt in to.
     pub fn optional_names(&self, tags: &[Tag], entries: usize) -> Vec<String> {
@@ -190,6 +205,7 @@ impl TagSet {
             .iter()
             .map(|&i| tags[i].name.clone())
             .collect();
+        names.extend(self.reduced(tags).map(|_| FULL.to_owned()));
         // Opted-in names stop being gates, but are still what is on offer.
         names.extend(self.allow.iter().filter(|a| tags.iter().any(|t| t.name == **a)).cloned());
         names.sort_unstable();
@@ -777,6 +793,24 @@ mod tests {
         let tags = TagSet::parse("Windows enUS");
         assert_eq!(manifest.selected_size(&tags), 300);
         assert!(manifest.optional_names(&tags).is_empty());
+    }
+
+    #[test]
+    fn diablo_4s_4k_textures_are_left_out_unless_asked_for() {
+        // `fenris` 3.3.1.74542, reduced: `hires` is on everything.
+        let bytes = download(
+            &[("Windows", 1, &[0, 1, 2]), ("hires", 3, &[0, 1, 2]), ("lowres", 3, &[0, 1]), ("enUS", 5, &[0, 1, 2])],
+            &[(1, 100, 0), (2, 200, 0), (3, 9000, 0)],
+        );
+        let manifest = DownloadManifest::parse(&bytes).unwrap();
+        let tags = TagSet::parse("Windows enUS speech?:Windows enUS text?");
+        assert_eq!(manifest.selected_size(&tags), 300);
+        assert_eq!(manifest.optional_names(&tags), ["hires"]);
+        assert_eq!(manifest.only_with(&tags, "hires").len(), 1);
+
+        let opted = tags.with_optional(["hires"]);
+        assert_eq!(manifest.selected_size(&opted), 9300);
+        assert_eq!(manifest.optional_names(&opted), ["hires"]);
     }
 
     #[test]
