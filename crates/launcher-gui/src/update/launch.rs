@@ -210,9 +210,9 @@ impl Lightforge {
                     }
                     Ok(tasks::Handoff::NeedsUpdate) => {
                         let code = self.launching.clone().unwrap_or_else(|| self.selected.code.clone());
-                        match Kind::of(&code) {
+                        match self.kind_of(&code) {
                             // Its store is ours: Agent must not patch it.
-                            Kind::Managed => match self.plays_via_battle_net(&code) {
+                            Kind::Managed | Kind::Standalone => match self.plays_via_battle_net(&code) {
                                 true => self.launch_failed(
                                     "Battle.net wants to update this game: press Launch via Lightforge to start it here",
                                 ),
@@ -292,7 +292,11 @@ impl Lightforge {
             }
 
             Message::OpenFiles => {
-                let dir = self.layout.product_dir(&self.selected.code);
+                let code = &self.selected.code;
+                let dir = match self.kind_of(code) {
+                    Kind::Standalone => self.layout.game_install(code),
+                    Kind::Managed | Kind::HandOff => self.layout.product_dir(code),
+                };
                 let dir = if dir.is_dir() { dir } else { self.layout.games_root() };
                 if let Err(e) = tasks::open_path(dir) {
                     self.error = Some(e.into());

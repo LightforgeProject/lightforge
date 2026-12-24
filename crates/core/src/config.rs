@@ -492,6 +492,15 @@ impl Config {
             .or_else(|| self.default_proton.version())
     }
 
+    /// [`Kind::of`](crate::product::Kind::of), under the way in that is
+    /// chosen: with the client in use, it installs and starts every other game.
+    pub fn kind_of(&self, code: &ProductCode) -> crate::product::Kind {
+        match self.own_login && crate::standalone::of(code).is_some() {
+            true => crate::product::Kind::Standalone,
+            false => crate::product::Kind::of(code),
+        }
+    }
+
     /// Whether the official client has a part to play. Without it nothing in
     /// the launcher offers, installs or mentions it.
     pub fn uses_battle_net(&self) -> bool {

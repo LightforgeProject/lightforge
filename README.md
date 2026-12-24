@@ -190,7 +190,8 @@ Steam, Lutris or a system Wine.
   key that can't live in a public repo). Bug reports only go out when you
   press Send, and you see the whole report first. Every host and what it
   sees is listed in [DISCLAIMER.md](DISCLAIMER.md#what-leaves-your-machine).
-- **WoW first.** Other Blizzard games are installed and run by Battle.net.
+- **WoW first.** Other Blizzard games are installed and run by Battle.net. With Lightforge's own
+  Battle.net sign-in on, it installs and starts Warcraft I: Remastered itself.
 - **Linux only.**
 
 ## How it was built

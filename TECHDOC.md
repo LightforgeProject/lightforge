@@ -541,7 +541,10 @@ gilrs) and nothing else; Vulkan, Wayland and X11 are all loaded at runtime.
 ## Non-goals
 
 - **Linux only.** No Windows build, and no abstraction layer for one.
-- **WoW first.** Other Blizzard games are handed off to Battle.net.
+- **WoW first.** Other Blizzard games are handed off to Battle.net. The exception is
+  Warcraft I: Remastered while Lightforge signs in itself (`Kind::Standalone`,
+  `core/src/standalone.rs`): plain files in a folder of its own, no CASC store, and no
+  record in Agent's `product.db`.
 - **Nothing inside the game.** No memory access, no injection; see
   [DISCLAIMER.md](DISCLAIMER.md). This rule shapes the whole
   architecture: everything here is about files, prefixes and processes,

@@ -1,5 +1,7 @@
 //! Downloading a build, and the queue guard pre-flight pauses through.
 
+use lightforge_core::standalone;
+
 use super::*;
 
 /// What a running transfer publishes for the UI to read.
@@ -42,7 +44,7 @@ pub async fn download(
             // corrupt both (GlitchTip #41). Held rather than refused, and
             // asked again each round: Agent outlives a hand-off by itself.
             let mut held = false;
-            while !make_way(&config, &layout) {
+            while standalone::of(&code).is_none() && !make_way(&config, &layout) {
                 if cancel.is_cancelled() {
                     let _ = done_tx.send(Ok(Summary::cancelled(layout.wow_install(&code))));
                     return;
@@ -70,6 +72,9 @@ pub async fn download(
                 let result = async move {
                 // Its own client: connections belong to the runtime that opened them.
                 let http = Http::new().map_err(|e| Problem::of(&e))?;
+                if standalone::of(&code).is_some() {
+                    return download_standalone(&http, &config, &layout, &code, region, limit, &cancel, &tx).await;
+                }
                 let dest = layout.wow_install(&code);
                 let options = InstallOptions {
                     // Tighter than the CLI's 4 GiB: nobody watches a launcher.
@@ -125,6 +130,50 @@ pub async fn download(
         .map_err(|e| Problem::of(&e))?;
 
     done_rx.await.map_err(|_| "the download thread stopped unexpectedly".to_owned())?
+}
+
+/// [`download`] for a game without a store: a first install, an update and a
+/// repair are the same run.
+#[allow(clippy::too_many_arguments)]
+async fn download_standalone(
+    http: &Http,
+    config: &Config,
+    layout: &Layout,
+    code: &ProductCode,
+    region: Region,
+    limit: lightforge_core::tact::download::RateLimit,
+    cancel: &Cancel,
+    tx: &tokio::sync::watch::Sender<TransferState>,
+) -> Result<Summary, Problem> {
+    use lightforge_core::tact::download::{Options, Outcome};
+
+    let dest = layout.game_install(code);
+    let build = standalone::latest(http, code, region, config.locale_for(code)).await.map_err(|e| Problem::of(&e))?;
+    let _ = tx.send(TransferState { stage: "checking the files on disk".to_owned(), ..TransferState::default() });
+    let options = Options { concurrency: 32, limit, ..Options::default() };
+    let mut progress = Progress::default();
+    let report = standalone::install(http, &dest, code, &build, &options, cancel, |file, total| {
+        progress.files_stored += 1;
+        progress.bytes_stored += file.bytes;
+        progress.bytes_total = total;
+        let _ = tx.send(TransferState { stage: "downloading".to_owned(), progress, remaining: Some(total) });
+    })
+    .await
+    .map_err(|e| Problem::of(&e))?;
+
+    for (path, reason) in &report.failed {
+        tracing::warn!("{path} failed: {reason}");
+    }
+    let reasons = report.failed.first().map(|(path, reason)| {
+        format!("{} files failed (first: {path}: {reason})", report.failed.len())
+    });
+    Ok(Summary {
+        outcome: Outcome { files_stored: report.written.len(), cancelled: report.cancelled, ..Outcome::default() },
+        complete: report.is_complete(),
+        reasons: reasons.into_iter().collect(),
+        version: report.is_complete().then_some(build.remote.versions_name),
+        ..Summary::cancelled(dest)
+    })
 }
 
 /// How often a held download asks Battle.net to close again.
@@ -253,6 +302,10 @@ pub async fn discard_download(
     region: Region,
 ) -> Result<u64, String> {
     use lightforge_core::tact::{reclaim, uninstall, version};
+
+    if let Some(game) = standalone::of(&code) {
+        return super::remove_standalone(layout, code, game).await.map_err(|e| e.message);
+    }
 
     // The same gate a repair and an uninstall go through.
     let alive = layout.clone();

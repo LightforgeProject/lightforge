@@ -12,11 +12,14 @@ impl Lightforge {
         }
         let location: Element<Message> = column![drives]
             .extend(
-                self.hint(
-                    "World of Warcraft is installed in a folder of its own on the drive you \
-                     pick. Every WoW version you later put on the same drive shares its game \
-                     data; one on another drive is a separate install.",
-                )
+                self.hint(match lightforge_core::standalone::of(&dialog.code) {
+                    Some(_) => "The game is installed in a folder of its own on the drive you pick.",
+                    None => {
+                        "World of Warcraft is installed in a folder of its own on the drive you \
+                         pick. Every WoW version you later put on the same drive shares its game \
+                         data; one on another drive is a separate install."
+                    }
+                })
                 .map(Element::from),
             )
             .spacing(theme::XS)
@@ -223,6 +226,14 @@ impl Lightforge {
                     "Nothing to remove: it is not installed here.".to_owned(),
                     theme::LABEL,
                 ));
+            }
+            Some(Ok(preview)) if lightforge_core::standalone::of(&dialog.code).is_some() => {
+                ready = true;
+                let folder = preview.plan.flavor_dir.iter().map(|path| mono(path.display().to_string()).into());
+                body = body
+                    .push(field_row("Deletes".to_owned(), column(folder).into()))
+                    .push(field_row("Frees".to_owned(), mono(size_of(preview.plan.bytes)).into()))
+                    .push(muted("Files you added to the folder stay.".to_owned(), theme::LABEL));
             }
             Some(Ok(preview)) => {
                 ready = true;

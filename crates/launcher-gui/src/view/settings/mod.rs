@@ -100,15 +100,15 @@ impl Lightforge {
     /// Whether a product's own Proton pin is out of play: a hand-off game goes
     /// to the background client, under the build that is already running.
     pub(crate) fn pin_follows_client(&self, code: &ProductCode) -> bool {
-        self.config.battle_net_in_background && Kind::of(code) == Kind::HandOff
+        self.config.battle_net_in_background && self.kind_of(code) == Kind::HandOff
     }
 
     /// The build a product's row resolves to, pin or no pin.
     ///
     /// A pin wins; the fallback is the app default, or Battle.net's for a hand-off.
     pub(crate) fn row_build(&self, code: &ProductCode) -> Option<&proton::ProtonRelease> {
-        let pin = match Kind::of(code) {
-            Kind::Managed => self.config.effective_proton(code),
+        let pin = match self.kind_of(code) {
+            Kind::Managed | Kind::Standalone => self.config.effective_proton(code),
             Kind::HandOff => self.config.handoff_proton(code),
         };
         let installed = self.setup.as_ref().map(|s| s.installed.as_slice())?;
@@ -129,7 +129,7 @@ impl Lightforge {
     /// The games this page has anything to say about: every configured
     /// product that is actually installed.
     ///
-    /// Installed, by Battle.net's `product.db`, not merely configured.
+    /// Installed ([`tasks::installed_versions`]), not merely configured.
     pub(crate) fn installed_products(&self) -> Vec<(ProductCode, String)> {
         self.config
             .products

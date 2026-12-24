@@ -293,14 +293,13 @@ struct Game {
     bytes: u64,
 }
 
-/// Every title Battle.net records as installed, resolved to a real directory.
+/// Every title Battle.net records as installed, and every standalone one,
+/// resolved to a real directory.
 ///
 /// From Agent's `product.db`. Not Battle.net's plumbing, and not WoW, which
 /// is measured per library.
 fn battle_net_games(layout: &Layout) -> Vec<Game> {
-    let Ok(records) = crate::tact::productdb::read(&layout.agent_dir().join("product.db")) else {
-        return Vec::new();
-    };
+    let records = crate::tact::productdb::read(&layout.agent_dir().join("product.db")).unwrap_or_default();
     let wow_installs: Vec<PathBuf> =
         layout.libraries().all().iter().map(|l| layout.wow_install_in(l)).collect();
 
@@ -327,6 +326,14 @@ fn battle_net_games(layout: &Layout) -> Vec<Game> {
             continue;
         }
         games.push(Game { name, path, bytes });
+    }
+    // Installed by Lightforge itself, so Agent has no record of them.
+    for library in layout.libraries().all() {
+        for (game, path) in crate::standalone::folders_in(library) {
+            if !games.iter().any(|g| g.path == path) {
+                games.push(Game { name: game.folder.to_owned(), bytes: dir_size(&path), path });
+            }
+        }
     }
     games.sort_by_key(|game| std::cmp::Reverse(game.bytes));
     games

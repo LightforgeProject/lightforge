@@ -21,7 +21,7 @@ pub(crate) async fn download(ctx: &Ctx, game: &Standalone, dest: Option<PathBuf>
     let dest = install_dir(ctx, dest, code)?;
     let http = Http::new()?;
     let build = standalone::latest(&http, code, region, locale).await?;
-    println!("build           {}", build.version);
+    println!("build           {}", build.remote.versions_name);
     println!("install         {}", dest.display());
     println!("files           {}, {:.1} MiB", build.files, build.bytes as f64 / MIB);
     if dry_run {
@@ -44,7 +44,7 @@ pub(crate) async fn download(ctx: &Ctx, game: &Standalone, dest: Option<PathBuf>
     let started = Instant::now();
     let mut last_line = Instant::now();
     let (mut files, mut bytes) = (0usize, 0u64);
-    let report = standalone::install(&http, &dest, code, &build, &options, &Cancel::new(), |written| {
+    let report = standalone::install(&http, &dest, code, &build, &options, &Cancel::new(), |written, _| {
         files += 1;
         bytes += written.bytes;
         if last_line.elapsed().as_secs() >= 2 {
@@ -66,7 +66,7 @@ pub(crate) async fn download(ctx: &Ctx, game: &Standalone, dest: Option<PathBuf>
     if !report.is_complete() {
         anyhow::bail!("{} of {} files failed: run this again, what is there is kept", report.failed.len(), build.files);
     }
-    println!("\ninstalled       {} {}", game.folder, build.version);
+    println!("\ninstalled       {} {}", game.folder, build.remote.versions_name);
     Ok(())
 }
 

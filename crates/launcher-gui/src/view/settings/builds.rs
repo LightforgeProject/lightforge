@@ -103,7 +103,7 @@ impl Lightforge {
     pub(crate) fn proton_section(&self) -> Element<'_, Message> {
         let mut games = self.installed_products();
         if self.config.own_login {
-            games.retain(|(code, _)| self.kind_of(code) == Kind::Managed);
+            games.retain(|(code, _)| self.kind_of(code) != Kind::HandOff);
         }
         // Two questions: which Proton each game runs, and which Protons are
         // on this machine.
@@ -188,15 +188,15 @@ impl Lightforge {
             }
             pins.push(pin_line(
                 label.clone(),
-                match Kind::of(code) {
-                    Kind::Managed => "Started by Lightforge",
+                match self.kind_of(code) {
+                    Kind::Managed | Kind::Standalone => "Started by Lightforge",
                     Kind::HandOff => "Started by Battle.net",
                 },
                 tags,
                 self.proton_picker(
                     format!("proton {}", code.as_str()),
-                    match Kind::of(code) {
-                        Kind::Managed => Unpinned::Default,
+                    match self.kind_of(code) {
+                        Kind::Managed | Kind::Standalone => Unpinned::Default,
                         Kind::HandOff => Unpinned::BattleNet,
                     },
                     pin,

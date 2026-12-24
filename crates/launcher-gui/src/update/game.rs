@@ -55,7 +55,7 @@ impl Lightforge {
 
             Message::ShowInExplorer => {
                 self.gear_open = false;
-                let dir = self.layout.wow_install(&self.selected.code);
+                let dir = self.layout.game_install(&self.selected.code);
                 if let Err(e) = tasks::open_path(dir) {
                     self.error = Some(e.into());
                 }
@@ -67,7 +67,7 @@ impl Lightforge {
                 self.version_dialog = Some(VersionDialog {
                     label: self.selected.label.clone(),
                     version: self.local.version.clone().unwrap_or_else(|| "unknown".to_owned()),
-                    location: self.layout.wow_install(&self.selected.code).display().to_string(),
+                    location: self.layout.game_install(&self.selected.code).display().to_string(),
                 });
                 Task::none()
             }
@@ -161,6 +161,9 @@ impl Lightforge {
                 // Up to beta.14 the texture pack was fetched on request; a
                 // store still holding some of it gets a Delete.
                 let code = self.selected.code.clone();
+                if self.kind_of(&code) == Kind::Standalone {
+                    return Ok(Task::none());
+                }
                 Task::batch([
                     self.list_backups(),
                     Task::perform(

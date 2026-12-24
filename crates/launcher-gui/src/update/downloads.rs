@@ -204,8 +204,9 @@ impl Lightforge {
                         if let Some(at) = entry {
                             self.queue.remove(at);
                         }
+                        let standalone = self.kind_of(&code) == Kind::Standalone;
                         // Every path to the game goes through this from now on.
-                        if let Some(product) = self.config.product_mut(&code) {
+                        if let Some(product) = self.config.product_mut(&code).filter(|_| !standalone) {
                             product.profile.install_dir = Some(done.flavor.clone());
                             product.profile.executable = done.executable.clone();
                         }
@@ -217,6 +218,7 @@ impl Lightforge {
                         // client's picker and a choice made in game stays.
                         let file = self.layout.product_dir(&code).join("WTF").join("Config.wtf");
                         let written = match self.config.product(&code).and_then(|p| p.profile.locale.clone()) {
+                            _ if standalone => Ok(()),
                             Some(own) => lightforge_core::clientlocale::set(&file, &own),
                             None => lightforge_core::clientlocale::seed(&file, self.config.locale_for(&code)),
                         };

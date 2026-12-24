@@ -89,14 +89,14 @@ pub(crate) fn on_disk(dest: &std::path::Path, entry: &crate::tact::manifest::Ins
 /// Write the install manifest's files (`Wow.exe`, `wow_loader.dll`, CEF) as
 /// plain files into `dest`, the flavor directory (`<install>/_retail_`) or a
 /// standalone game's own, each verified against its content key. One already
-/// right is left alone.
+/// right is left alone. `progress` also gets the bytes to fetch in all.
 pub async fn extract_install(
     source: Source<'_>,
     files: &[InstallFile],
     dest: &std::path::Path,
     options: &Options,
     cancel: &Cancel,
-    mut progress: impl FnMut(&Extracted),
+    mut progress: impl FnMut(&Extracted, u64),
 ) -> Result<InstallReport, DownloadError> {
     let mut report = InstallReport::default();
     let mut to_fetch = Vec::new();
@@ -130,6 +130,8 @@ pub async fn extract_install(
         }
     }
 
+    let total = to_fetch.iter().map(|(entry, ..)| u64::from(entry.size)).sum();
+
     // In order: where two entries share a path, the later one stays.
     let mut fetches = stream::iter(to_fetch)
         .map(|(entry, from, path)| async move {
@@ -154,7 +156,7 @@ pub async fn extract_install(
         });
         match written {
             Ok(written) => {
-                progress(&written);
+                progress(&written, total);
                 report.written.push(written);
             }
             Err(reason) => report.failed.push((entry.path.clone(), reason)),

@@ -26,10 +26,13 @@ impl Lightforge {
         sections = sections
             .push(section("Game", self.game_group(settings)))
             .push(section("Proton", self.proton_group(settings)));
-        if self.config.addon_manager {
-            sections = sections.push(section("Addons", self.addons_group()));
+        // Neither exists for a standalone game.
+        if self.kind_of(&settings.code) != Kind::Standalone {
+            if self.config.addon_manager {
+                sections = sections.push(section("Addons", self.addons_group()));
+            }
+            sections = sections.push(section("Backups", self.backups_group(settings)));
         }
-        sections = sections.push(section("Backups", self.backups_group(settings)));
 
         let actions = row![
             Space::new().width(Length::Fill),
@@ -344,6 +347,9 @@ impl Lightforge {
     /// Where the game lives, and what can be done to the files there.
     fn game_group<'a>(&'a self, settings: &'a GameSettings) -> Element<'a, Message> {
         let can = self.can_maintain();
+        if self.kind_of(&settings.code) == Kind::Standalone {
+            return self.standalone_group(settings, can);
+        }
         let dir = self.layout.product_dir(&settings.code);
         let shown = home_relative(&dir);
 
@@ -401,6 +407,30 @@ impl Lightforge {
             ),
         ]);
         setting_group(rows)
+    }
+
+    fn standalone_group<'a>(&'a self, settings: &'a GameSettings, can: Maintain) -> Element<'a, Message> {
+        let from_here = |message: Message| Message::FromGameSettings(Box::new(message));
+        setting_group([
+            setting(
+                "Location",
+                home_relative(&self.layout.game_install(&settings.code)),
+                None,
+                secondary("Show in Explorer", Message::OpenFiles).enabled(true),
+            ),
+            setting(
+                "Game files",
+                "Check them against the build and fetch what is damaged.",
+                None,
+                secondary("Scan & Repair", from_here(Message::ScanAndRepair)).enabled(can.scan),
+            ),
+            setting(
+                "Remove from this computer",
+                "Deletes the game's files.",
+                None,
+                action_button("Uninstall", theme::ERROR, from_here(Message::AskUninstall)).enabled(can.uninstall),
+            ),
+        ])
     }
 
     /// A copy a move left in another library, offered for removal. Hidden
@@ -500,8 +530,8 @@ impl Lightforge {
                 ),
             )]);
         }
-        let unpinned = match Kind::of(code) {
-            Kind::Managed => Unpinned::Default,
+        let unpinned = match self.kind_of(code) {
+            Kind::Managed | Kind::Standalone => Unpinned::Default,
             Kind::HandOff => Unpinned::BattleNet,
         };
         let pin = self.config.product(code).and_then(|p| p.profile.proton_ge_version.clone());

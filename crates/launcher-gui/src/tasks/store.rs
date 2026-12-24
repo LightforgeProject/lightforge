@@ -1,5 +1,7 @@
 //! Scanning, repairing, uninstalling and freeing space.
 
+use lightforge_core::standalone::{self, Standalone};
+
 use super::*;
 
 /// What a scan did.
@@ -145,6 +147,19 @@ pub async fn uninstall_plan(
     layout: Layout,
     code: ProductCode,
 ) -> Result<UninstallPreview, String> {
+    if let Some(game) = standalone::of(&code) {
+        let dest = layout.game_install(&code);
+        let removal = game.plan_removal(&dest);
+        let plan = lightforge_core::tact::uninstall::Plan {
+            flavor_dir: (!removal.paths.is_empty()).then_some(dest),
+            store: None,
+            has_row: false,
+            remove_build_info: false,
+            remaining: Vec::new(),
+            bytes: removal.bytes,
+        };
+        return Ok(UninstallPreview { plan, reclaim: None });
+    }
     let install = layout.wow_install(&code);
     let plan = {
         let (install, code) = (install.clone(), code.clone());
@@ -177,6 +192,10 @@ pub async fn uninstall(
 ) -> Result<u64, Problem> {
     use lightforge_core::{removal, tact::uninstall};
 
+    if let Some(game) = standalone::of(&code) {
+        return remove_standalone(layout, code, game).await;
+    }
+
     let install = layout.wow_install(&code);
     let plan = uninstall::plan(&install, &code).map_err(|e| Problem::of(&e))?;
     let reclaim = match &http {
@@ -198,6 +217,26 @@ pub async fn uninstall(
         )
         .map_err(|e| Problem::of(&e))?;
         Ok(removed.bytes + removed.reclaimed)
+    })
+    .await
+    .map_err(|e| Problem::of(&e))?
+}
+
+/// Delete a standalone game's files; returns the bytes freed.
+pub(super) async fn remove_standalone(
+    layout: Layout,
+    code: ProductCode,
+    game: &'static Standalone,
+) -> Result<u64, Problem> {
+    tokio::task::spawn_blocking(move || {
+        let exe = std::path::Path::new(game.executable).file_name().unwrap_or_default();
+        if lightforge_core::preflight::games_running(&layout).iter().any(|p| exe.eq_ignore_ascii_case(&p.name)) {
+            return Err(format!("close {} first", game.folder).into());
+        }
+        let dest = layout.game_install(&code);
+        let removal = game.plan_removal(&dest);
+        standalone::remove(&dest, &removal).map_err(|e| Problem::of(&e))?;
+        Ok(removal.bytes)
     })
     .await
     .map_err(|e| Problem::of(&e))?

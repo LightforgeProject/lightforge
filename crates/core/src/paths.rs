@@ -320,6 +320,12 @@ impl Layout {
         Some(games.join(game.folder))
     }
 
+    /// The folder that holds `code`: [`Layout::wow_install`], or a standalone
+    /// game's own.
+    pub fn game_install(&self, code: &ProductCode) -> PathBuf {
+        self.standalone_install(code).unwrap_or_else(|| self.wow_install(code))
+    }
+
     /// What PLAY starts: [`Layout::wow_exe`], or a standalone game's own.
     pub fn game_exe(&self, code: &ProductCode) -> PathBuf {
         match (self.standalone_install(code), crate::standalone::of(code)) {
@@ -342,7 +348,7 @@ impl Layout {
 
     /// The `.build.info` at a product's install root, a row per product.
     pub fn build_info(&self, code: &ProductCode) -> PathBuf {
-        self.wow_install(code).join(".build.info")
+        self.game_install(code).join(".build.info")
     }
 
     /// A product's install directory, e.g. `.../World of Warcraft/_retail_`.

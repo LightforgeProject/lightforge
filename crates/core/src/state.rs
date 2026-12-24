@@ -115,6 +115,9 @@ pub struct Local {
     pub executable: Option<PathBuf>,
     /// Files the CASC store holds. Zero means no readable store.
     pub store_files: usize,
+    /// Plain files without a store: a `.build.info` is written once all of
+    /// them are there, and gone again before an update touches one.
+    pub standalone: bool,
     /// A build pre-downloaded ahead of its release.
     pub staged: Option<crate::tact::staged::Staged>,
     /// The login region `Config.wtf` names, for a direct launch.
@@ -127,7 +130,16 @@ impl Local {
         let info = crate::buildinfo::BuildInfo::load(layout.build_info(code)).ok();
         let cell = |column: &str| build_info_cell(info.as_ref(), code, column);
 
-        let exe = layout.wow_exe(code);
+        let exe = layout.game_exe(code);
+        if crate::standalone::of(code).is_some() {
+            return Self {
+                build_key: cell(crate::buildinfo::COL_BUILD_KEY),
+                version: cell(crate::buildinfo::COL_VERSION),
+                executable: exe.is_file().then_some(exe),
+                standalone: true,
+                ..Self::default()
+            };
+        }
         let store_files = crate::tact::storage::Storage::open(layout.wow_install(code))
             .map(|store| store.stats().files)
             .unwrap_or(0);
@@ -137,6 +149,7 @@ impl Local {
             version: cell(crate::buildinfo::COL_VERSION),
             executable: exe.is_file().then_some(exe),
             store_files,
+            standalone: false,
             staged: crate::tact::staged::get(&layout.wow_install(code), code),
             portal: crate::portal::read(&layout.wtf_dir(code).join("Config.wtf")),
         }
@@ -153,7 +166,7 @@ impl Local {
     /// A build key, the binary and a non-empty store: any one alone is what
     /// an interrupted run leaves.
     pub fn is_installed(&self) -> bool {
-        self.build_key.is_some() && self.executable.is_some() && self.store_files > 0
+        self.build_key.is_some() && self.executable.is_some() && (self.standalone || self.store_files > 0)
     }
 }
 
@@ -264,6 +277,7 @@ mod tests {
             version: Some("1.15.9.69722".into()),
             executable: Some("/games/_classic_era_/WowClassic.exe".into()),
             store_files: 146_669,
+            standalone: false,
             staged: None,
             portal: None,
         }
@@ -419,6 +433,7 @@ mod queue_tests {
             version: Some("1.0.0".into()),
             executable: Some(PathBuf::from("/games/_retail_/Wow.exe")),
             store_files: 1,
+            standalone: false,
             staged: None,
             portal: None,
         }
@@ -446,5 +461,23 @@ mod queue_tests {
             ActionState::Queued
         );
         assert_eq!(ActionState::Queued.label(), "QUEUED");
+    }
+
+    #[test]
+    fn a_standalone_game_needs_no_store_but_its_build_info() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::with_root(dir.path());
+        let code = ProductCode::from("w1r".to_owned());
+        let exe = layout.game_exe(&code);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"MZ").unwrap();
+        assert!(!Local::inspect(&layout, &code).is_installed(), "a download that has not finished");
+
+        let mut info = crate::buildinfo::BuildInfo::with_default_schema();
+        info.set_product(&code, &[("Build Key", "31a3f666d19c9bcfecb16e353c3aa9ec"), ("Version", "1.0.0.2762")]).unwrap();
+        info.save(layout.build_info(&code)).unwrap();
+        let local = Local::inspect(&layout, &code);
+        assert!(local.is_installed());
+        assert_eq!(local.version.as_deref(), Some("1.0.0.2762"));
     }
 }

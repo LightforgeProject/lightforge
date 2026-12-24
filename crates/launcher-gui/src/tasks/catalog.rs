@@ -1,5 +1,8 @@
 //! What is out there and what is installed: versions, offerings, registry.
 
+use lightforge_core::product::Kind;
+use lightforge_core::standalone;
+
 use super::*;
 
 /// One product's situation, as of a refresh.
@@ -75,6 +78,17 @@ pub async fn offerings(
     store: Option<PathBuf>,
 ) -> Result<lightforge_core::tact::install::Offerings, String> {
     let http = http.ok_or_else(|| NO_HTTP.to_owned())?;
+    if standalone::of(&code).is_some() {
+        let size = standalone::size(&http, &code, region).await.map_err(|e| chain(&e))?;
+        return Ok(lightforge_core::tact::install::Offerings {
+            optional: Vec::new(),
+            wanted_files: size.files,
+            wanted_bytes: size.bytes,
+            base_bytes: size.bytes,
+            optional_present: Vec::new(),
+            remote: size.remote,
+        });
+    }
     let options = InstallOptions { region, ..InstallOptions::default() };
     // Reading the indices is disk work, so it stays off the runtime's
     // threads; a store that will not open is priced as empty.
@@ -205,12 +219,20 @@ pub async fn latest_build(http: Option<Http>, layout: Layout, code: ProductCode)
     version::for_region(&rows, region, |v| &v.region).map(|v| v.versions_name.clone())
 }
 
-/// What Battle.net reports as installed, keyed by product code.
-pub async fn installed_versions(layout: Layout) -> HashMap<String, String> {
+/// What is installed, keyed by product code: Battle.net's record, and the
+/// standalone games it knows nothing of.
+pub async fn installed_versions(config: Config, layout: Layout) -> HashMap<String, String> {
     tokio::task::spawn_blocking(move || {
         use lightforge_core::tact::productdb;
 
-        by_every_name(productdb::read(&layout.agent_dir().join("product.db")).unwrap_or_default())
+        let mut found = by_every_name(productdb::read(&layout.agent_dir().join("product.db")).unwrap_or_default());
+        for code in config.products.iter().map(|p| &p.code).filter(|code| config.kind_of(code) == Kind::Standalone) {
+            match Local::version_of(&layout, code) {
+                Some(version) => found.insert(code.as_str().to_owned(), version),
+                None => found.remove(code.as_str()),
+            };
+        }
+        found
     })
     .await
     .unwrap_or_default()

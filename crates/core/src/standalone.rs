@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::buildinfo::{self, BuildInfo, BuildInfoError};
+use crate::library::Library;
 use crate::net::Http;
 use crate::product::ProductCode;
 use crate::tact::archive::FileIndex;
@@ -48,24 +49,57 @@ pub fn of(code: &ProductCode) -> Option<&'static Standalone> {
     GAMES.iter().find(|game| game.code == code.as_str())
 }
 
+/// The standalone games that have a folder in `library`, whoever put it there.
+pub fn folders_in(library: &Library) -> Vec<(&'static Standalone, PathBuf)> {
+    GAMES
+        .iter()
+        .map(|game| (game, library.games().join(game.folder)))
+        .filter(|(_, folder)| folder.is_dir())
+        .collect()
+}
+
 /// A build on the CDN, and where each of its files is.
 pub struct Build {
-    pub version: String,
+    pub remote: version::Version,
     pub files: usize,
     pub bytes: u64,
     client: Client,
     located: Vec<InstallFile>,
-    remote: version::Version,
     cdn: version::Cdn,
     tag_column: String,
 }
 
-/// Ask what `region` serves now. Fetches manifests only.
-pub async fn latest(http: &Http, code: &ProductCode, region: Region, locale: &str) -> Result<Build, InstallError> {
+/// How big a game is, without looking up where its files are.
+pub struct Size {
+    pub remote: version::Version,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+pub async fn size(http: &Http, code: &ProductCode, region: Region) -> Result<Size, InstallError> {
+    let (remote, cdn) = served(http, code, region).await?;
+    let client = Client::from_cdn(&cdn)?;
+    let build = BuildConfig::parse(&client.fetch_config(http, &remote.build_config).await?)?;
+    let manifest = install_manifest(http, &client, &build).await?;
+    let entries = manifest.select(&TagSet::parse(&tag_column(region, "enUS")));
+    Ok(Size { files: entries.len(), bytes: entries.iter().map(|entry| u64::from(entry.size)).sum(), remote })
+}
+
+async fn served(http: &Http, code: &ProductCode, region: Region) -> Result<(version::Version, version::Cdn), InstallError> {
     let versions = version::versions(http, region, code.as_str()).await?;
     let remote =
         version::for_region(&versions, region, |v| &v.region).cloned().ok_or(InstallError::EmptyTable("versions"))?;
-    let cdn = cdn(http, code, region).await?;
+    Ok((remote, cdn(http, code, region).await?))
+}
+
+fn tag_column(region: Region, locale: &str) -> String {
+    agent_tags(Cpu::X86_64.tag(), region.as_str(), locale, "", "")
+}
+
+/// The build `region` serves now, and where its files are. Fetches manifests
+/// only.
+pub async fn latest(http: &Http, code: &ProductCode, region: Region, locale: &str) -> Result<Build, InstallError> {
+    let (remote, cdn) = served(http, code, region).await?;
     let client = Client::from_cdn(&cdn)?;
 
     let build = BuildConfig::parse(&client.fetch_config(http, &remote.build_config).await?)?;
@@ -74,7 +108,7 @@ pub async fn latest(http: &Http, code: &ProductCode, region: Region, locale: &st
     let encoding = Encoding::parse(&client.fetch_loose(http, &encoding_key, &build.encoding.ckey).await?)?;
     let manifest = install_manifest(http, &client, &build).await?;
 
-    let tag_column = agent_tags(Cpu::X86_64.tag(), region.as_str(), locale, "", "");
+    let tag_column = tag_column(region, locale);
     let entries = manifest.select(&TagSet::parse(&tag_column));
     let wanted: HashSet<EKey> = entries.iter().filter_map(|entry| encoding.ekey_for(&entry.ckey)).collect();
 
@@ -92,7 +126,6 @@ pub async fn latest(http: &Http, code: &ProductCode, region: Region, locale: &st
     };
 
     Ok(Build {
-        version: remote.versions_name.clone(),
         files: entries.len(),
         bytes: entries.iter().map(|entry| u64::from(entry.size)).sum(),
         located: download::locate_install(
@@ -118,7 +151,8 @@ async fn install_manifest(http: &Http, client: &Client, build: &BuildConfig) -> 
 }
 
 /// Make `dest` hold `build`, fetching only what is missing or different.
-/// `.build.info` is written last, and only when every file is there.
+/// `.build.info` is written last, and only when every file is there. `on_file`
+/// also hears how many bytes this run fetches in all.
 pub async fn install(
     http: &Http,
     dest: &Path,
@@ -126,7 +160,7 @@ pub async fn install(
     build: &Build,
     options: &download::Options,
     cancel: &Cancel,
-    on_file: impl FnMut(&Extracted),
+    on_file: impl FnMut(&Extracted, u64),
 ) -> Result<InstallReport, InstallError> {
     crate::paths::ensure_writable(dest)
         .map_err(|source| InstallError::Unwritable { dir: dest.to_path_buf(), source })?;
@@ -144,7 +178,7 @@ pub async fn install(
     }
     tracing::info!(
         "{code} {} into {}: {} files fetched, {} already right, {} failed, cancelled={}",
-        build.version,
+        build.remote.versions_name,
         dest.display(),
         report.written.len(),
         report.unchanged,
@@ -316,7 +350,6 @@ mod tests {
         let (encoding, locations, loose) = (Encoding::default(), Locations::default(), FileIndex::default());
         let entries: Vec<_> = manifest.entries().iter().collect();
         Build {
-            version: "1.0.0.2762".into(),
             files: 1,
             bytes: 6,
             client: Client::from_cdn(&cdn).unwrap(),
@@ -350,7 +383,7 @@ mod tests {
         for (build, still_installed) in [(&old, true), (&new, false)] {
             let options = download::Options::default();
             let report =
-                install(&http, dir.path(), &code, build, &options, &Cancel::new(), |_| {}).await.unwrap();
+                install(&http, dir.path(), &code, build, &options, &Cancel::new(), |_, _| {}).await.unwrap();
             assert!(!report.is_complete());
             assert_eq!(dir.path().join(".build.info").exists(), still_installed);
         }

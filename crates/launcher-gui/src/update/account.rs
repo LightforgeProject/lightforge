@@ -18,7 +18,7 @@ impl Lightforge {
             Message::OwnLogin(false) => {
                 self.config.own_login = false;
                 let forgotten = self.forget_account();
-                Task::batch([forgotten, self.setup_status()])
+                Task::batch([forgotten, self.setup_status(), self.way_in_changed()])
             }
 
             Message::OwnLoginAccept => {
@@ -30,7 +30,7 @@ impl Lightforge {
                     true => self.apply_mode(),
                     false => Task::none(),
                 };
-                Task::batch([close, self.check_account(), self.setup_status()])
+                Task::batch([close, self.check_account(), self.setup_status(), self.way_in_changed()])
             }
 
             Message::OwnLoginDecline => {
@@ -142,6 +142,11 @@ impl Lightforge {
         })
     }
 
+    /// A standalone game changes hands with the switch.
+    fn way_in_changed(&mut self) -> Task<Message> {
+        Task::batch([self.read_installed_versions(), self.reload(self.selected.code.clone())])
+    }
+
     pub(crate) fn offer_client_uninstall(&mut self) {
         let games = self
             .installed_products()
@@ -230,6 +235,23 @@ impl Lightforge {
         let accounts = self.accounts_for(&self.selected.code, self.local.portal);
         let picked = self.picked_account(&self.selected.code, &accounts);
         (accounts.len() > 1).then_some((accounts, picked))
+    }
+
+    /// What a direct start of `code` signs in with; see [`Self::login_for`].
+    ///
+    /// # Errors
+    /// Also when a standalone game has no sign-in to use: it has no login
+    /// screen of its own.
+    pub(crate) fn sign_in_for(&self, code: &ProductCode) -> Result<Option<tasks::Login>, String> {
+        if self.kind_of(code) != Kind::Standalone {
+            return Ok(self.login_for(code)?.map(tasks::Login::Wow));
+        }
+        match self.account {
+            Account::SignedOut => {
+                Err(format!("sign in under Settings › Account first: {} does not start without it", self.label_of(code)))
+            }
+            _ => Ok(Some(tasks::Login::Standalone)),
+        }
     }
 
     /// Who a direct start of `code` signs in as, `None` for the game's own

@@ -96,7 +96,7 @@ pub async fn execute(
             &dest.join(&flavor),
             &download_options,
             cancel,
-            |e| on_event(Event::InstallFile { path: e.path.clone(), bytes: e.bytes }),
+            |e, _| on_event(Event::InstallFile { path: e.path.clone(), bytes: e.bytes }),
         )
         .await?;
         on_event(Event::Extracted { files: report.written.len(), bytes: report.bytes(), unchanged: report.unchanged });

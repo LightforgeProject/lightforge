@@ -95,7 +95,7 @@ impl Lightforge {
 
     /// Which games Battle.net's registry says are installed, and at what version.
     pub(crate) fn read_installed_versions(&self) -> Task<Message> {
-        Task::perform(tasks::installed_versions(self.layout.clone()), Message::InstalledVersions)
+        Task::perform(tasks::installed_versions(self.config.clone(), self.layout.clone()), Message::InstalledVersions)
     }
 
     /// Which tile each product belongs to, for the games Battle.net runs.
@@ -260,6 +260,11 @@ impl Lightforge {
                 "{} holds a World of Warcraft install: uninstall it first",
                 library.label
             ));
+        }
+        if self.config.own_login {
+            if let Some((game, _)) = lightforge_core::standalone::folders_in(&library).first() {
+                return Err(format!("{} holds {}: uninstall it first", library.label, game.folder));
+            }
         }
         // The links stay until the next provision; a dangling one is inert.
         self.config.libraries.retain(|l| l.id != id);

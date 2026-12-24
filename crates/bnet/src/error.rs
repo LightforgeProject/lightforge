@@ -21,6 +21,8 @@ pub enum Error {
 
     #[error("not signed in to Battle.net")]
     NotSignedIn,
+    #[error("this Battle.net account does not have the game")]
+    NotOwned,
 
     #[error("could not wait for the browser on localhost")]
     Callback(#[source] std::io::Error),

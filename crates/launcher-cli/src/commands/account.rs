@@ -2,7 +2,7 @@
 
 use lightforge_bnet::launch::{self, Handoff};
 use lightforge_bnet::site::GameAccount;
-use lightforge_bnet::{connect, game_accounts, keyring, wow_token, Method, RISK};
+use lightforge_bnet::{connect, game_accounts, game_login, keyring, wow_token, Method, RISK};
 use lightforge_core::launch::DirectLaunch;
 use lightforge_core::product::{self, WowAccount};
 
@@ -75,12 +75,7 @@ pub(crate) async fn hand_over_other(launch: &mut DirectLaunch, layout: &Layout, 
     let program = product::program(code).with_context(|| format!("no program code known for {code}"))?;
     let helper = launch::helper(dirs.data_dir())?;
     let mut server = connect().await?;
-    let account = game_accounts(&mut server)
-        .await?
-        .into_iter()
-        .find(|account| account.program == program)
-        .with_context(|| format!("this Battle.net account does not have {code}"))?;
-    let token = server.game_token(program).await?;
+    let (account, token) = game_login(&mut server, program).await?;
     server.close().await;
     println!("signed in       {} ({})", account.program, account.label());
     Ok(launch::sign_in_other(launch, helper, layout, code, &account, config.locale_for(code), &token)?)

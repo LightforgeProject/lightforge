@@ -23,6 +23,10 @@ impl Lightforge {
                     return Ok(Task::none());
                 }
                 self.error = None;
+                // No store to scan: its download checks every file itself.
+                if self.kind_of(&self.selected.code) == Kind::Standalone {
+                    return Ok(self.enqueue());
+                }
                 self.scanning = true;
                 self.scan_for = Some(self.selected.code.clone());
                 self.busy = true;

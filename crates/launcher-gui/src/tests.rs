@@ -329,6 +329,7 @@ fn a_game_on_an_absent_drive_is_held_rather_than_played_or_downloaded() {
         version: Some("11.2.7.65000".to_owned()),
         executable: Some(PathBuf::from("/nowhere/Wow.exe")),
         store_files: 12,
+        standalone: false,
         staged: None,
         portal: None,
     };
@@ -1731,6 +1732,7 @@ fn a_pre_download_leaves_play_alone() {
         version: Some("11.2.7.65000".to_owned()),
         executable: Some(PathBuf::from("/nowhere/Wow.exe")),
         store_files: 12,
+        standalone: false,
         staged: None,
         portal: None,
     };
@@ -2601,6 +2603,7 @@ fn seamless_and_playable(registered: bool) -> (Lightforge, tempfile::TempDir, Pr
         version: Some("11.2.7.65000".to_owned()),
         executable: Some(PathBuf::from("/nowhere/Wow.exe")),
         store_files: 12,
+        standalone: false,
         staged: None,
         portal: None,
     };
@@ -3055,4 +3058,82 @@ fn a_game_under_two_codes_is_listed_once_as_the_one_already_added() {
     assert_eq!(listed(&app), ["hsb"]);
     let _ = app.update(Message::AddProduct(ProductCode::from("hs_beta".to_owned())));
     assert_eq!(listed(&app), ["hs_beta"]);
+}
+
+fn w1r() -> ProductCode {
+    ProductCode::from("w1r".to_owned())
+}
+
+#[test]
+fn warcraft_1_is_ours_only_while_lightforge_signs_in_itself() {
+    let (mut app, _scratch) = signed_in_app();
+    assert_eq!(app.kind_of(&w1r()), Kind::Standalone);
+    app.config.own_login = false;
+    assert_eq!(app.kind_of(&w1r()), Kind::HandOff);
+    app.config.own_login = true;
+    assert_eq!(app.kind_of(&ProductCode::Retail), Kind::Managed);
+}
+
+#[test]
+fn warcraft_1_does_not_start_signed_out() {
+    let (mut app, _scratch) = signed_in_app();
+    let _ = app.update(Message::AddProduct(w1r()));
+    app.selected = Choice { code: w1r(), label: "Warcraft I: Remastered".into() };
+    app.account = Account::SignedOut;
+    let _ = app.preflight(Launch::Game);
+    assert!(!app.busy);
+    assert!(app.error.as_ref().unwrap().message.contains("sign in under Settings"));
+
+    app.account = Account::SignedIn;
+    assert!(matches!(app.sign_in_for(&w1r()), Ok(Some(tasks::Login::Standalone))));
+}
+
+#[test]
+fn warcraft_1_installs_beside_world_of_warcraft_not_into_it() {
+    let (app, _scratch) = signed_in_app();
+    let targets = app.install_targets(&w1r());
+    assert!(targets.iter().all(|t| t.install.ends_with("Warcraft I Remastered") && !t.shares));
+}
+
+#[tokio::test]
+async fn giving_up_or_removing_warcraft_1_leaves_world_of_warcraft_alone() {
+    let (app, _scratch) = signed_in_app();
+    let wow = app.layout.wow_install(&ProductCode::Retail).join("Data/data/data.000");
+    let ours = app.layout.game_exe(&w1r());
+    for remove in [true, false] {
+        for file in [&wow, &ours] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"1234").unwrap();
+        }
+        let (config, layout) = (app.config.clone(), app.layout.clone());
+        let freed = match remove {
+            true => tasks::uninstall(config, None, layout, w1r(), Arc::default()).await.unwrap(),
+            false => tasks::discard_download(config, None, layout, w1r(), Default::default()).await.unwrap(),
+        };
+        assert_eq!(freed, 4);
+        assert!(!ours.exists() && wow.exists());
+    }
+}
+
+#[test]
+fn a_drive_with_warcraft_1_on_it_is_not_dropped() {
+    let (mut app, _scratch) = signed_in_app();
+    let mut second = app.config.libraries[0].clone();
+    second.id = "second".into();
+    second.is_default = false;
+    second.games = app.layout.root().join("second");
+    std::fs::create_dir_all(second.games.join("Warcraft I Remastered")).unwrap();
+    app.config.libraries.push(second);
+    assert!(app.remove_drive("second").unwrap_err().contains("Warcraft I Remastered"));
+}
+
+#[test]
+fn warcraft_1s_page_menu_and_settings_draw() {
+    let (mut app, _scratch) = signed_in_app();
+    app.selected = Choice { code: w1r(), label: "Warcraft I: Remastered".into() };
+    app.local = Local { version: Some("1.0.0.2762".into()), standalone: true, ..Local::default() };
+    let _ = app.update(Message::OpenGameSettings);
+    let _ = app.dashboard();
+    let _ = app.gear_menu();
+    let _ = app.game_settings_card(app.game_settings.as_ref().unwrap());
 }

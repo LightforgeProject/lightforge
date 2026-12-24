@@ -393,7 +393,10 @@ impl Lightforge {
                 )
             }))
             .push(hairline())
-            .push(item("Modify Install", Message::AskModifyInstall, can.scan))
+            // Its files are the same in every language.
+            .extend(
+                (self.kind_of(&self.selected.code) != Kind::Standalone)
+                    .then(|| item("Modify Install", Message::AskModifyInstall, can.scan)))
             .push(item("Uninstall", Message::AskUninstall, can.uninstall))
             .push(item("Copy Debug Info", Message::CopyDebug, true))
             .spacing(theme::XS),

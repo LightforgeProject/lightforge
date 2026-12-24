@@ -371,6 +371,9 @@ pub enum Kind {
     Managed,
     /// Everything else: listed and started, never downloaded here (`SPEC.md`).
     HandOff,
+    /// A game in a folder of its own ([`crate::standalone`]), Lightforge's
+    /// while it signs in itself. Only [`crate::config::Config::kind_of`] says so.
+    Standalone,
 }
 
 impl Kind {
@@ -408,7 +411,7 @@ const OTHER_GAMES: &[(&str, &str, bool)] = &[
 pub fn program(code: &ProductCode) -> Option<&'static str> {
     match Kind::of(code) {
         Kind::Managed => Some("WoW"),
-        Kind::HandOff => other_game(code).map(|(_, program, _)| *program),
+        Kind::HandOff | Kind::Standalone => other_game(code).map(|(_, program, _)| *program),
     }
 }
 

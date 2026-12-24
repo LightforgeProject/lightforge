@@ -80,6 +80,17 @@ pub async fn game_accounts(server: &mut LoginServer) -> Result<Vec<GameAccount>>
     site::game_accounts(&server.game_token(CLIENT_PROGRAM).await?).await
 }
 
+/// The account and one-time token to sign in to `program` with, for a game
+/// that has one account per person.
+///
+/// # Errors
+/// [`Error::NotOwned`] when the account does not have the game.
+pub async fn game_login(server: &mut LoginServer, program: &str) -> Result<(GameAccount, Token)> {
+    let account = game_accounts(server).await?.into_iter().find(|account| account.program == program);
+    let account = account.ok_or(Error::NotOwned)?;
+    Ok((account, server.game_token(program).await?))
+}
+
 /// A token World of Warcraft signs in with, once.
 pub async fn wow_token(server: &mut LoginServer) -> Result<Token> {
     server.game_token(WOW).await

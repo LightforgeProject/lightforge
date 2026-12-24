@@ -19,7 +19,7 @@ impl Lightforge {
                     self.layout.clone(),
                     code.clone(),
                     self.build_region(&code),
-                    self.kind_of(&code) == Kind::Managed,
+                    self.kind_of(&code) != Kind::HandOff,
                 ),
                 {
                     let code = code.clone();
@@ -58,7 +58,7 @@ impl Lightforge {
                     tasks::latest_build(self.http.clone(), self.layout.clone(), code.clone()),
                     move |latest| Message::LatestBuild(code.clone(), latest),
                 ),
-                Kind::Managed => Task::none(),
+                Kind::Managed | Kind::Standalone => Task::none(),
             },
         ])
     }
@@ -478,6 +478,6 @@ impl Lightforge {
     /// has fetched so far belongs to no version yet, so freeing unused data
     /// would throw it away.
     pub(crate) fn downloading_into(&self, install: &Path) -> bool {
-        self.queue.iter().any(|d| self.layout.wow_install(&d.code) == install)
+        self.queue.iter().any(|d| self.layout.game_install(&d.code) == install)
     }
 }

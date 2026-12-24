@@ -109,7 +109,7 @@ impl Lightforge {
     /// Ask the client's log about the selected game, for the button's word.
     pub(crate) fn check_update_pending(&self) -> Task<Message> {
         let code = self.selected.code.clone();
-        if Kind::of(&code) != Kind::HandOff {
+        if self.kind_of(&code) != Kind::HandOff {
             return Task::none();
         }
         let uid = self.install_uid_of(&code);
@@ -284,7 +284,7 @@ impl Lightforge {
         }
 
         if what == Launch::Game {
-            if let Err(why) = self.login_for(&code) {
+            if let Err(why) = self.sign_in_for(&code) {
                 self.error = Some(why.into());
                 return Task::none();
             }
@@ -306,6 +306,7 @@ impl Lightforge {
         // Not beside a running game (the prefix is asked too) or the user's
         // own addon work: all of them write the same directory.
         if self.config.addon_manager
+            && self.kind_of(&code) != Kind::Standalone
             && matches!(what, Launch::Game | Launch::BattleNet)
             && !self.addons_busy
             && self.playing.is_empty()
@@ -370,15 +371,16 @@ impl Lightforge {
             Launch::Game => {
                 let slot = self.free_slot(&code);
                 let runs = self.runs_for(what, &code);
-                let account = self.login_for(&code).unwrap_or_default();
-                self.status = match (slot, &account) {
-                    (_, Some(account)) => format!("signing in {account} and starting the game…"),
+                let login = self.sign_in_for(&code).unwrap_or_default();
+                self.status = match (slot, &login) {
+                    (_, Some(tasks::Login::Wow(account))) => format!("signing in {account} and starting the game…"),
+                    (_, Some(tasks::Login::Standalone)) => "signing in and starting the game…".to_owned(),
                     (1, None) => "starting the game…".to_owned(),
                     (n, None) => format!("starting client {n}…"),
                 };
                 Task::batch([
                     Task::perform(
-                        tasks::start_game(self.config.clone(), self.layout.clone(), code.clone(), slot, runs, account, (cleared, self.downloads.clone())),
+                        tasks::start_game(self.config.clone(), self.layout.clone(), code.clone(), slot, runs, login, (cleared, self.downloads.clone())),
                         Message::GameStarted,
                     ),
                     self.minimize_if_asked(),
@@ -503,7 +505,10 @@ impl Lightforge {
     /// The catalog's answer where it has one, the code's shape otherwise, so a
     /// product added before the manifest was read is still classified.
     pub(crate) fn kind_of(&self, code: &ProductCode) -> Kind {
-        self.catalog.get(code).map(|e| e.kind).unwrap_or_else(|| Kind::of(code))
+        match self.config.kind_of(code) {
+            Kind::Standalone => Kind::Standalone,
+            by_code => self.catalog.get(code).map_or(by_code, |entry| entry.kind),
+        }
     }
 
     /// What a hand-off game's button can be: without a family, only opening
@@ -586,7 +591,7 @@ impl Lightforge {
     /// Open the install dialog and start pricing the build.
     pub(crate) fn open_install(&mut self) -> Task<Message> {
         let code = self.selected.code.clone();
-        let targets = self.install_targets();
+        let targets = self.install_targets(&code);
         // Opens on the product's own drive, else the default.
         let assigned = self
             .config
@@ -636,7 +641,8 @@ impl Lightforge {
     }
 
     /// Every drive this product could be installed to, main first.
-    pub(crate) fn install_targets(&self) -> Vec<InstallTarget> {
+    pub(crate) fn install_targets(&self, code: &ProductCode) -> Vec<InstallTarget> {
+        let standalone = lightforge_core::standalone::of(code);
         let mut targets: Vec<InstallTarget> = self
             .config
             .libraries
@@ -644,10 +650,13 @@ impl Lightforge {
             .map(|library| InstallTarget {
                 id: library.id.clone(),
                 label: library.label.clone(),
-                install: self.layout.wow_install_in(library),
+                install: match standalone {
+                    Some(game) => library.games().join(game.folder),
+                    None => self.layout.wow_install_in(library),
+                },
                 disk: library.disk(),
                 state: library.state(),
-                shares: storage::holds_wow(&self.layout, library),
+                shares: standalone.is_none() && storage::holds_wow(&self.layout, library),
             })
             .collect();
         let main = self.config.libraries.iter().position(|l| l.is_default).unwrap_or(0);

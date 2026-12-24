@@ -8,7 +8,7 @@ impl Lightforge {
     /// Why the games that need the client cannot be started without it.
     pub(crate) fn no_hand_offs(&self) -> &'static str {
         match self.config.own_login {
-            true => "Lightforge only installs and starts World of Warcraft so far.",
+            true => "Lightforge only installs and starts World of Warcraft and Warcraft I: Remastered so far.",
             false => "Battle.net is not installed: add it from Settings › Setup.",
         }
     }
@@ -172,7 +172,7 @@ impl Lightforge {
         });
         let branding = match kind {
             Kind::Managed => self.branding.as_ref(),
-            Kind::HandOff => self.branding.as_ref().filter(|_| themed_itself),
+            Kind::HandOff | Kind::Standalone => self.branding.as_ref().filter(|_| themed_itself),
         };
 
         // The wordmark hangs top-left; the centre belongs to the art.
@@ -229,7 +229,7 @@ impl Lightforge {
                 .height(Length::Fill),
                 // Battle.net's games get the hand-off panel, never INSTALL.
                 match kind {
-                    Kind::Managed => self.action_panel(&action),
+                    Kind::Managed | Kind::Standalone => self.action_panel(&action),
                     Kind::HandOff => self.handoff_panel(),
                 },
             ]
@@ -413,7 +413,8 @@ impl Lightforge {
             .padding(theme::tap([theme::XS, theme::SM]))
         };
         let mut links = row![].spacing(theme::XS).align_y(Alignment::Center);
-        if self.config.addon_manager {
+        let managed = self.kind_of(&self.selected.code) == Kind::Managed;
+        if self.config.addon_manager && managed {
             // Disabled until there is an install.
             let manage = self.local.version.is_some().then_some(Message::Show(Screen::Addons));
             links = links.push(self.ring(
@@ -422,21 +423,21 @@ impl Lightforge {
                 link(package_icon(), "Manage Addons", manage),
             ));
         }
-        links = links.extend([
-            self.ring(
-                focus::Target::GameSettings,
-                Some(Message::OpenGameSettings),
-                link(sliders_icon(), "Game Settings", Some(Message::OpenGameSettings)),
-            ),
-            self.ring(
+        links = links.push(self.ring(
+            focus::Target::GameSettings,
+            Some(Message::OpenGameSettings),
+            link(sliders_icon(), "Game Settings", Some(Message::OpenGameSettings)),
+        ));
+        if managed {
+            links = links.push(self.ring(
                 focus::Target::Subscription,
                 Some(Message::ManageSubscription),
                 link(card_icon(), "Manage Subscription", Some(Message::ManageSubscription)),
-            ),
-        ]);
+            ));
+        }
 
         // A direct launch's login server; Battle.net has its own picker.
-        if self.local.version.is_some() && self.kind_of(&self.selected.code) == Kind::Managed {
+        if self.local.version.is_some() && managed {
             links = links.push(self.picker(
                 "login region".to_owned(),
                 Portal::ALL.to_vec(),
