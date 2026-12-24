@@ -4,12 +4,14 @@ use sha2::{Digest, Sha256};
 
 use super::pipeline::{extension, is_cache_name, join};
 use crate::text::hex;
-use super::MANIFEST_FILE;
+use super::{CATALOGUE_FILE, MANIFEST_FILE};
 use crate::net::ETagCache;
 
 /// Where the manifest and its art are read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
+    /// Blizzard's catalogue.
+    Blizzard,
     /// Base URL holding `manifest.json`, e.g. `https://assets.tuxcore.pro/wow/`.
     Http(String),
     /// Local fixture directory.
@@ -17,9 +19,10 @@ pub enum Origin {
 }
 
 impl Origin {
-    /// The manifest's own location.
+    /// The manifest's own location, for what it names relative to it.
     pub(super) fn manifest(&self) -> String {
         match self {
+            Self::Blizzard => String::new(),
             Self::Http(base) => join(base, MANIFEST_FILE),
             Self::Dir(dir) => dir.join(MANIFEST_FILE).display().to_string(),
         }
@@ -115,6 +118,10 @@ impl Store {
 
     pub(super) fn cache_for(&self, url: &str) -> ETagCache {
         ETagCache::new(self.path_for(url))
+    }
+
+    pub(super) fn catalogue(&self) -> PathBuf {
+        self.dir.join(CATALOGUE_FILE)
     }
 
     /// The manifest's own cache entry, sibling to the art it names.

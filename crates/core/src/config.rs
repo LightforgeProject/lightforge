@@ -43,8 +43,8 @@ pub struct Config {
     pub battle_net_proton: ProtonPin,
     /// Fallback Proton build for products that don't pin their own.
     pub default_proton: ProtonPin,
-    /// Where themed branding is read from: a base URL, or a local directory
-    /// for trying out art. Not in the UI; `None` is [`DEFAULT_ASSETS_SOURCE`].
+    /// Other artwork than Blizzard's: a base URL, or a local directory for
+    /// trying it out. Not in the UI.
     pub assets_source: Option<String>,
     /// Whether the addon manager is shown and runs its update pass. Off in a
     /// fresh config, which opts in during setup; a config from before the
@@ -163,9 +163,6 @@ pub struct Config {
     #[serde(default)]
     pub companions: Vec<crate::companion::Companion>,
 }
-
-/// Where themed branding comes from unless `assets_source` says otherwise.
-pub const DEFAULT_ASSETS_SOURCE: &str = "https://lightforge.tuxcore.pro/assets/";
 
 /// Where the addon catalog is read from unless `addon_catalog` says otherwise.
 ///
@@ -428,13 +425,13 @@ impl Config {
         assigned.or_else(|| self.libraries.iter().find(|l| l.is_default).or(self.libraries.first()))
     }
 
-    /// Where the asset pipeline should read from, if configured.
+    /// Where the asset pipeline reads from.
     ///
-    /// A scheme makes it a base URL, else a fixture directory; blank is the default.
+    /// A scheme makes it a base URL, else a fixture directory; blank is unset.
     pub fn asset_origin(&self) -> crate::assets::Origin {
         let source = match self.assets_source.as_deref().map(str::trim) {
             Some(source) if !source.is_empty() => source,
-            _ => DEFAULT_ASSETS_SOURCE,
+            _ => return crate::assets::Origin::Blizzard,
         };
         match source.contains("://") {
             true => crate::assets::Origin::Http(source.to_owned()),
@@ -1014,12 +1011,11 @@ mod tests {
     }
 
     #[test]
-    fn an_asset_source_is_a_url_or_a_fixture_directory() {
+    fn artwork_is_blizzards_unless_a_url_or_a_directory_is_set() {
         use crate::assets::Origin;
 
-        let default = Origin::Http(DEFAULT_ASSETS_SOURCE.to_owned());
         let mut config = Config::default();
-        assert_eq!(config.asset_origin(), default);
+        assert_eq!(config.asset_origin(), Origin::Blizzard);
 
         config.assets_source = Some("https://assets.tuxcore.pro/wow/".into());
         assert!(matches!(config.asset_origin(), Origin::Http(_)));
@@ -1029,7 +1025,7 @@ mod tests {
 
         // An empty string is a blank field, not a fixture at the current dir.
         config.assets_source = Some("  ".into());
-        assert_eq!(config.asset_origin(), default);
+        assert_eq!(config.asset_origin(), Origin::Blizzard);
     }
 
     #[test]

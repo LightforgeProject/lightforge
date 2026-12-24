@@ -448,11 +448,16 @@ The rest:
 
 ## Assets and the catalogue
 
-`assets/` gets a product's artwork through a hosted manifest, cached by URL
-and revalidated with ETags, so the check at startup costs a `304`. The
-**product catalogue is in that manifest too**, not in the binary: a new PTR is
-one line in a published table plus a deploy, no release. Only a product's
-*identity* (its name and art) comes from the server.
+`assets/` gets a game's logo, icon and background from Blizzard's own
+catalogue, the one Battle.net draws from (`assets/blizzard.rs`). It is
+published like a game build, as the product `catalogs`: one version request
+at startup, and nothing more while its build is the one in the cache. Files
+are named by their MD5 and checked against it. The backgrounds are upright;
+`art.rs` mirrors them to the right-hand side.
+
+Names and codes of the products are in the binary (`Catalog::builtin`).
+`assets_source` in the config replaces all of it with a `manifest.json` of
+one's own, in a folder or on a server, for trying out art.
 
 The install folder and executable come from Blizzard's product config for
 that product (`tact/product_config.rs`), with the product code as the fallback.

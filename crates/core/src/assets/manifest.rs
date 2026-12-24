@@ -16,6 +16,9 @@ pub struct Manifest {
     pub default: Option<String>,
     #[serde(default)]
     pub products: BTreeMap<String, Theme>,
+    /// The build of Blizzard's catalogue this was read from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
 }
 
 /// One product's branding.
@@ -53,6 +56,9 @@ pub struct AssetRef {
     /// mismatch discards, not caches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// What Blizzard's CDN names the file by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md5: Option<String>,
     /// Logical height to draw a [`Slot::Logo`] at, in pixels: a wide wordmark
     /// at a square one's height looks twice the size. Absent: the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]

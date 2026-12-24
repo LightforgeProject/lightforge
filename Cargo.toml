@@ -56,6 +56,8 @@ iced = { version = "0.14", features = ["tokio", "image-without-codecs", "advance
 # report's screenshot picker, which offers them.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "ico", "webp"] }
 # Large JPEGs: image's decoder cannot scale, this one decodes at a DCT scale.
+# Battle.net's marks are SVG, without text in them.
+resvg = { version = "0.45", default-features = false }
 jpeg-decoder = { version = "0.3", default-features = false }
 libc = "0.2"
 md5 = "0.8"

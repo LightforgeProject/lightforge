@@ -129,7 +129,7 @@ because somebody filled in a form.
 
 A few requests do go out when the launcher starts, and none says anything
 about you beyond the IP address any request reveals: it fetches the game
-artwork it shows you, it asks GitHub whether a newer Lightforge has been
+artwork it shows you from Blizzard, it asks GitHub whether a newer Lightforge has been
 released, and if you manage addons with it, it asks for their newest
 versions. The GitHub check is a public release listing, and Settings ›
 General turns it off; nothing is downloaded from it unless you press Update
@@ -148,9 +148,9 @@ and a list is more useful:
 
 | Who it talks to | When | What they see |
 | --- | --- | --- |
-| `*.version.battle.net`, `level3.blizzard.com` | installing, updating, checking for patches | Blizzard's own CDN, same as their client |
+| `*.version.battle.net`, `*.cdn.blizzard.com`, `level3.blizzard.com`, `level3.ssl.blizzard.com` | installing, updating, checking for patches, and at startup the logos, icons and backgrounds of the games | Blizzard's own CDN, same as their client |
 | `us.account.battle.net`, `account.battle.net`, `us.actual.battle.net` and the Blizzard addresses they redirect to | **only with the Battle.net sign-in on**: signing in, reading the games on your account, pressing Play | your account, your IP address, and that the program asking is not the official client |
-| `lightforge.tuxcore.pro` | artwork, addon search and updates, matching addons you already have | your IP address, what you searched for, and which addons you have (their ids, or the fingerprints of their folders) |
+| `lightforge.tuxcore.pro` | addon search and updates, matching addons you already have | your IP address, what you searched for, and which addons you have (their ids, or the fingerprints of their folders) |
 | `api.mmoui.com`, `cdn.wowinterface.com`, `api.tukui.org`, `api.github.com`, `edge.forgecdn.net` | installing or updating addons | your IP address, by those providers |
 | `api.github.com` | checking for new Proton-GE builds | a public release listing |
 | `api.github.com` | once at startup, checking whether a newer Lightforge was released | a public release listing |

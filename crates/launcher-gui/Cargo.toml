@@ -21,6 +21,7 @@ futures-util.workspace = true
 gilrs.workspace = true
 iced.workspace = true
 image.workspace = true
+resvg.workspace = true
 jpeg-decoder.workspace = true
 x11rb.workspace = true
 libc.workspace = true

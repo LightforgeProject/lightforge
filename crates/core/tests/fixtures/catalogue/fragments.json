@@ -1,0 +1,285 @@
+[
+ {
+  "products": [
+   {
+    "id": "WTCG",
+    "base": {
+     "logo": "hearthstone#HS_LOGO",
+     "background": "hearthstone#HS_BACKGROUND",
+     "icon_svg": "hearthstone#HS_ICON_SVG",
+     "types": {
+      "hs_rc": {
+       "uid": "hs_rc"
+      },
+      "retail": {
+       "uid": "hs_beta"
+      }
+     }
+    }
+   }
+  ],
+  "installs": {
+   "hs_beta": {
+    "tact_product": "hsb"
+   },
+   "hs_rc": {
+    "tact_product": "hsrc"
+   }
+  },
+  "files": {
+   "default": {
+    "hearthstone#HS_BACKGROUND": {
+     "hash": "040603e4ad7b54fb486aa1da0e25825f"
+    },
+    "hearthstone#HS_ICON_SVG": {
+     "hash": "06c3caa31a83b040e85881dd6bd35426"
+    },
+    "hearthstone#HS_LOGO": {
+     "hash": "73512f39a5984b2b963fe4dc4e7d48f9"
+    }
+   }
+  }
+ },
+ {
+  "products": [
+   {
+    "id": "OSI",
+    "base": {
+     "logo": "osi#OSI_LOGO",
+     "background": "osi#OSI_BACKGROUND",
+     "icon_svg": "osi#OSI_ICON_SVG",
+     "types": {
+      "beta": {
+       "uid": "osi_beta"
+      },
+      "ptr": {
+       "uid": "osi_test"
+      },
+      "retail": {
+       "uid": "osi"
+      }
+     }
+    }
+   }
+  ],
+  "installs": {
+   "osi": {
+    "tact_product": "osi"
+   },
+   "osi_beta": {
+    "tact_product": "osib"
+   },
+   "osi_test": {
+    "tact_product": "osit"
+   }
+  },
+  "files": {
+   "default": {
+    "osi#OSI_BACKGROUND": {
+     "hash": "2384b16c7467201d6f76b71cbc9829d0"
+    },
+    "osi#OSI_ICON_SVG": {
+     "hash": "822f11d1cbba3fa57fa27fe4612d8301"
+    },
+    "osi#OSI_LOGO": {
+     "hash": "706b8e238684b625f126e4129bc23523"
+    }
+   }
+  }
+ },
+ {
+  "products": [
+   {
+    "id": "WoWC",
+    "base": {
+     "logo": "world_of_warcraft#WOW_CLASSIC_LOGO",
+     "icon_svg": "world_of_warcraft#WOW_CLASSIC_MOP_ICON_SVG",
+     "play_selector_icon": "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_CLASSIC_MOP",
+     "types": {}
+    }
+   },
+   {
+    "id": "WoWF",
+    "base": {
+     "logo": "world_of_warcraft#WOW_FOREVER_LOGO",
+     "background": "world_of_warcraft#WOW_BACKGROUND_FOREVER",
+     "icon_svg": "world_of_warcraft#WOW_FOREVER_ICON_SVG",
+     "types": {}
+    }
+   },
+   {
+    "id": "WoW",
+    "base": {
+     "uid": "wow",
+     "logo": "world_of_warcraft#WOW_LOGO_MIDNIGHT",
+     "background": "world_of_warcraft#WOW_BACKGROUND",
+     "icon_svg": "world_of_warcraft#WOW_ICON_SVG",
+     "play_selector_icon": "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_MAINLINE",
+     "types": {
+      "beta": {
+       "uid": "wow_beta",
+       "logo": "world_of_warcraft#WOW_LOGO_MIDNIGHT",
+       "background": "world_of_warcraft#WOW_BACKGROUND_MIDNIGHT"
+      },
+      "ptr": {
+       "uid": "wow_ptr",
+       "background": "world_of_warcraft#WOW_BACKGROUND_MIDNIGHT"
+      },
+      "retail": {
+       "background": "world_of_warcraft#WOW_BACKGROUND_MIDNIGHT",
+       "play_selector_icon": "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_MAINLINE"
+      },
+      "wow_classic": {
+       "uid": "wow_classic",
+       "logo": "world_of_warcraft#WOW_CLASSIC_MOP_LOGO",
+       "background": "world_of_warcraft#WOW_BACKGROUND_CLASSIC_MOP",
+       "play_selector_icon": "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_CLASSIC_MOP"
+      },
+      "wow_classic_anniversary": {
+       "uid": "wow_classic_anniversary",
+       "logo": "world_of_warcraft#WOW_CLASSIC_BC_ANNIVERSARY_LOGO",
+       "background": "world_of_warcraft#WOW_BACKGROUND_CLASSIC_BC_ANNIVERSARY",
+       "play_selector_icon": "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_CLASSIC_BC_ANNIVERSARY"
+      },
+      "wow_classic_beta": {
+       "uid": "wow_classic_beta",
+       "logo": "world_of_warcraft#WOW_FOREVER_LOGO",
+       "background": "world_of_warcraft#WOW_BACKGROUND_FOREVER",
+       "play_selector_icon": "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_FOREVER"
+      },
+      "wow_classic_era": {
+       "uid": "wow_classic_era",
+       "logo": "world_of_warcraft#WOW_CLASSIC_LOGO",
+       "background": "world_of_warcraft#WOW_BACKGROUND_CLASSIC_CATACLYSM",
+       "play_selector_icon": "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_CLASSIC_ERA"
+      },
+      "wow_classic_era_ptr": {
+       "uid": "wow_classic_era_ptr",
+       "logo": "world_of_warcraft#WOW_CLASSIC_LOGO",
+       "background": "world_of_warcraft#WOW_BACKGROUND_CLASSIC_CATACLYSM",
+       "play_selector_icon": "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_CLASSIC_ERA"
+      },
+      "wow_classic_ptr": {
+       "uid": "wow_classic_ptr",
+       "logo": "world_of_warcraft#WOW_CLASSIC_MOP_LOGO",
+       "background": "world_of_warcraft#WOW_BACKGROUND_CLASSIC_MOP",
+       "play_selector_icon": "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_CLASSIC_MOP"
+      },
+      "wow_dev": {
+       "uid": "wow_dev"
+      },
+      "wow_ptr_x": {
+       "uid": "wow_ptr_x",
+       "background": "world_of_warcraft#WOW_BACKGROUND_MIDNIGHT"
+      },
+      "wowf": {
+       "uid": "wowf",
+       "logo": "world_of_warcraft#WOW_FOREVER_LOGO",
+       "background": "world_of_warcraft#WOW_BACKGROUND_FOREVER",
+       "play_selector_icon": "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_FOREVER"
+      }
+     }
+    }
+   }
+  ],
+  "installs": {
+   "wow": {
+    "tact_product": "wow"
+   },
+   "wow_beta": {
+    "tact_product": "wow_beta"
+   },
+   "wow_classic": {
+    "tact_product": "wow_classic"
+   },
+   "wow_classic_anniversary": {
+    "tact_product": "wow_anniversary"
+   },
+   "wow_classic_beta": {
+    "tact_product": "wow_classic_beta"
+   },
+   "wow_classic_era": {
+    "tact_product": "wow_classic_era"
+   },
+   "wow_classic_era_ptr": {
+    "tact_product": "wow_classic_era_ptr"
+   },
+   "wow_classic_ptr": {
+    "tact_product": "wow_classic_ptr"
+   },
+   "wow_dev": {
+    "tact_product": "wowdev2"
+   },
+   "wow_ptr": {
+    "tact_product": "wowt"
+   },
+   "wow_ptr_x": {
+    "tact_product": "wowxptr"
+   },
+   "wowf": {
+    "tact_product": "wowf"
+   }
+  },
+  "files": {
+   "default": {
+    "world_of_warcraft#WOW_BACKGROUND": {
+     "hash": "3aed0f530afc4e169137eb8a6997402b"
+    },
+    "world_of_warcraft#WOW_BACKGROUND_CLASSIC_BC_ANNIVERSARY": {
+     "hash": "af428a1e0d15467bdcb053eac0e8217d"
+    },
+    "world_of_warcraft#WOW_BACKGROUND_CLASSIC_CATACLYSM": {
+     "hash": "56cc13275b07d67c15a5335ca6014bf7"
+    },
+    "world_of_warcraft#WOW_BACKGROUND_CLASSIC_MOP": {
+     "hash": "2431c377ba583e7d1d658cff04fdde86"
+    },
+    "world_of_warcraft#WOW_BACKGROUND_FOREVER": {
+     "hash": "c697acac814695c165fe283a3e3922af"
+    },
+    "world_of_warcraft#WOW_BACKGROUND_MIDNIGHT": {
+     "hash": "a72396806ee845c7433a146a709d626d"
+    },
+    "world_of_warcraft#WOW_CLASSIC_BC_ANNIVERSARY_LOGO": {
+     "hash": "7c86a8a91a83c01644954689b1634747"
+    },
+    "world_of_warcraft#WOW_CLASSIC_LOGO": {
+     "hash": "b40a2bdbc4cf91e111e0a52a47c7bde1"
+    },
+    "world_of_warcraft#WOW_CLASSIC_MOP_ICON_SVG": {
+     "hash": "d3a1ae499478f6ed96a8e2309e8e43ff"
+    },
+    "world_of_warcraft#WOW_CLASSIC_MOP_LOGO": {
+     "hash": "30eb31ad493d66b4038dd9383c01a58c"
+    },
+    "world_of_warcraft#WOW_FOREVER_ICON_SVG": {
+     "hash": "6e0011a1e2431f748878674524cec034"
+    },
+    "world_of_warcraft#WOW_FOREVER_LOGO": {
+     "hash": "c2efea56ca50f413826634e7ba31c2bc"
+    },
+    "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_CLASSIC_BC_ANNIVERSARY": {
+     "hash": "4667b34bc31fc2939fa6d710e1b75f5f"
+    },
+    "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_CLASSIC_ERA": {
+     "hash": "7ff1e7a7f48f299dfdbb7109484f1313"
+    },
+    "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_CLASSIC_MOP": {
+     "hash": "d3a1ae499478f6ed96a8e2309e8e43ff"
+    },
+    "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_FOREVER": {
+     "hash": "6e0011a1e2431f748878674524cec034"
+    },
+    "world_of_warcraft#WOW_HUB_PLAY_SELECTOR_ICON_MAINLINE": {
+     "hash": "ae219f72dd18ce5917c261cbe449d3aa"
+    },
+    "world_of_warcraft#WOW_ICON_SVG": {
+     "hash": "283ccb0f0376c78730c10380bcc9bd15"
+    },
+    "world_of_warcraft#WOW_LOGO_MIDNIGHT": {
+     "hash": "dfa4111d7a726b947eb95bffd835ac1d"
+    }
+   }
+  }
+ }
+]

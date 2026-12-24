@@ -1,15 +1,16 @@
 //! Dynamic theming asset pipeline.
 //!
-//! `manifest.json` is revalidated by ETag each launch, and each image it names
-//! has its own ETag, so a manifest change never re-downloads unchanged art.
+//! The art is Blizzard's, found through its own catalogue ([`blizzard`]). For
+//! trying out other art, `assets_source` names a `manifest.json` and pictures
+//! of one's own, on a server or, [`Origin::Dir`], in a folder. A server's are
+//! revalidated by ETag each launch.
+//!
 //! The cache file under [`crate::paths::AppDirs::asset_cache_dir`] is the
-//! image itself: a `304` costs one `stat`.
+//! image itself.
 //!
 //! Labels are per product (`Retail`), never per expansion.
-//!
-//! [`Origin::Dir`] reads a local fixture directory through the same parsing
-//! and checksum checks.
 
+mod blizzard;
 mod manifest;
 mod pipeline;
 mod store;
@@ -23,6 +24,8 @@ pub use store::{Asset, Branding, Origin, Store};
 use std::path::{Path, PathBuf};
 
 use crate::net::NetError;
+use crate::tact::cdn::CdnError;
+use crate::tact::version::VersionError;
 // The tests reach the pipeline's checksum and path helpers directly.
 #[cfg(test)]
 use pipeline::*;
@@ -37,10 +40,23 @@ pub const SCHEMA_VERSION: u32 = 2;
 /// File name of the manifest within its base URL or fixture directory.
 pub const MANIFEST_FILE: &str = "manifest.json";
 
+/// What was read from Blizzard's catalogue, in the cache. Not
+/// [`MANIFEST_FILE`]: up to beta.15 that is another server's, with an ETag.
+const CATALOGUE_FILE: &str = "catalogue.json";
+
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {
     #[error(transparent)]
     Net(#[from] NetError),
+
+    #[error(transparent)]
+    Cdn(#[from] CdnError),
+
+    #[error("could not read the version of Blizzard's catalogue")]
+    Version(#[from] VersionError),
+
+    #[error("the build config of Blizzard's catalogue names no root")]
+    NoCatalogue,
 
     #[error("could not parse the asset manifest")]
     Parse(#[source] serde_json::Error),
@@ -62,7 +78,7 @@ pub enum AssetError {
         actual: String,
     },
 
-    #[error("{slot} at {url} has no sha256 in the manifest")]
+    #[error("{slot} at {url} has no checksum in the manifest")]
     Unhashed { slot: Slot, url: String },
 
     #[error("fixture manifest points {slot} at the network ({url})")]

@@ -192,6 +192,7 @@ fn a_checksum_mismatch_is_an_error_not_a_cache_entry() {
     let asset = AssetRef {
         url: "logo.png".into(),
         sha256: Some("00".repeat(32)),
+        md5: None,
         height: None,
     };
     let err = verify(b"bytes", &asset, Slot::Logo, "logo.png").unwrap_err();
@@ -205,6 +206,7 @@ fn a_matching_checksum_passes_in_either_case() {
     let asset = AssetRef {
         url: "logo.png".into(),
         sha256: Some(digest.to_uppercase()),
+        md5: None,
         height: None,
     };
     assert!(verify(bytes, &asset, Slot::Logo, "logo.png").is_ok());
@@ -327,11 +329,12 @@ fn manifest_urls_cover_every_slot_and_resolve_relative() {
                 label: "Retail".into(),
                 line: None,
                 branch: None,
-                logo: Some(AssetRef { url: "l.png".into(), sha256: None, height: None }),
-                background: Some(AssetRef { url: "b.jpg".into(), sha256: None, height: None }),
+                logo: Some(AssetRef { url: "l.png".into(), sha256: None, md5: None, height: None }),
+                background: Some(AssetRef { url: "b.jpg".into(), sha256: None, md5: None, height: None }),
                 icon: None,
             },
         )]),
+        build: None,
     };
 
     let urls = manifest.urls("https://x/assets/manifest.json");

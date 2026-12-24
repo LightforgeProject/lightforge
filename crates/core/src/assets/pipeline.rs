@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use super::{
-    io, Asset, AssetError, AssetRef, Branding, Manifest, Origin, Slot, Store, MANIFEST_FILE,
+    blizzard, io, Asset, AssetError, AssetRef, Branding, Manifest, Origin, Slot, Store, MANIFEST_FILE,
 };
 use crate::net::Http;
 use crate::product::ProductCode;
@@ -27,10 +27,20 @@ impl Pipeline {
         self.store.prune(&manifest.urls(&self.origin.manifest()))
     }
 
-    /// Fetch the manifest, falling back to the cached copy on `304`. A fixture
-    /// is read directly and not cached.
+    /// Read the catalogue, or fetch the manifest, falling back to the cached
+    /// copy when nothing changed. A fixture is read directly and not cached.
     pub async fn manifest(&self, http: &Http) -> Result<Manifest, AssetError> {
         match &self.origin {
+            Origin::Blizzard => {
+                let cached = self.cached_manifest();
+                let known = cached.as_ref().and_then(|manifest| manifest.build.as_deref());
+                let read = blizzard::manifest(http, known).await?;
+                if let Some(fresh) = &read {
+                    let json = serde_json::to_vec(fresh).map_err(AssetError::Parse)?;
+                    write(&self.store.catalogue(), &json)?;
+                }
+                read.or(cached).ok_or(AssetError::NoCatalogue)
+            }
             Origin::Dir(dir) => {
                 let path = dir.join(MANIFEST_FILE);
                 Manifest::parse(&read(&path)?)
@@ -127,6 +137,7 @@ impl Pipeline {
     /// The manifest from the cache alone, touching no network.
     pub fn cached_manifest(&self) -> Option<Manifest> {
         let bytes = match &self.origin {
+            Origin::Blizzard => read(&self.store.catalogue()).ok()?,
             Origin::Dir(dir) => read(&dir.join(MANIFEST_FILE)).ok()?,
             Origin::Http(_) => self.store.manifest_cache().read().ok()?,
         };
@@ -136,6 +147,7 @@ impl Pipeline {
     /// One image from the cache, verified as a fetch would be.
     fn cached_asset(&self, asset: &AssetRef, slot: Slot) -> Option<Asset> {
         let path = match &self.origin {
+            Origin::Blizzard => self.store.path_for(&asset.url),
             Origin::Dir(dir) => resolve_fixture(dir, &asset.url, slot).ok()?,
             Origin::Http(base) => {
                 asset.sha256.as_ref()?;
@@ -155,6 +167,15 @@ impl Pipeline {
         slot: Slot,
     ) -> Result<Asset, AssetError> {
         match &self.origin {
+            Origin::Blizzard => {
+                if let Some(cached) = self.cached_asset(asset, slot) {
+                    return Ok(cached);
+                }
+                let md5 = asset.md5.as_deref().ok_or_else(|| AssetError::Unhashed { slot, url: asset.url.clone() })?;
+                let path = self.store.path_for(&asset.url);
+                write(&path, &blizzard::fetch(http, md5).await?)?;
+                Ok(Asset { path, fetched: true, height: asset.height })
+            }
             Origin::Dir(dir) => {
                 let path = resolve_fixture(dir, &asset.url, slot)?;
                 verify(&read(&path)?, asset, slot, &asset.url)?;
@@ -199,10 +220,11 @@ pub(super) fn resolve_fixture(dir: &Path, url: &str, slot: Slot) -> Result<PathB
 }
 
 pub(super) fn verify(bytes: &[u8], asset: &AssetRef, slot: Slot, url: &str) -> Result<(), AssetError> {
-    let Some(expected) = asset.sha256.as_deref() else {
-        return Ok(());
+    let (expected, actual) = match (asset.sha256.as_deref(), asset.md5.as_deref()) {
+        (Some(sha256), _) => (sha256, hex(&Sha256::digest(bytes))),
+        (None, Some(md5)) => (md5, hex(&*md5::compute(bytes))),
+        (None, None) => return Ok(()),
     };
-    let actual = hex(&Sha256::digest(bytes));
     if !actual.eq_ignore_ascii_case(expected) {
         return Err(AssetError::Checksum {
             slot,
@@ -212,6 +234,12 @@ pub(super) fn verify(bytes: &[u8], asset: &AssetRef, slot: Slot, url: &str) -> R
         });
     }
     Ok(())
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {
+    let dir = path.parent().unwrap_or(path);
+    std::fs::create_dir_all(dir).map_err(io(dir))?;
+    crate::fsutil::write_atomic(path, bytes).map_err(io(path))
 }
 
 pub(super) fn read(path: &Path) -> Result<Vec<u8>, AssetError> {

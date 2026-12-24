@@ -185,8 +185,8 @@ Steam, Lutris or a system Wine.
   Lightforge manages the prefix, the files and the process around `Wow.exe`,
   never inside it.
 - **No tracking.** No analytics, no crash pings, no Lightforge account. It talks to
-  Blizzard's CDN for the game, to GitHub for updates, and to Lightforge's
-  own server for artwork and CurseForge lookups (CurseForge's API needs a
+  Blizzard's CDN for the games and their artwork, to GitHub for updates, and
+  to Lightforge's own server for CurseForge lookups (CurseForge's API needs a
   key that can't live in a public repo). Bug reports only go out when you
   press Send, and you see the whole report first. Every host and what it
   sees is listed in [DISCLAIMER.md](DISCLAIMER.md#what-leaves-your-machine).
