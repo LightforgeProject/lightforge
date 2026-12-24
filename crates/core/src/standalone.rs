@@ -1,9 +1,12 @@
-//! Blizzard's games that are plain files in a folder of their own: no CASC
-//! store, no flavour folders, nothing shared with another game.
+//! Blizzard's games that have a folder of their own: no flavour folders,
+//! nothing shared with another game.
 //!
-//! The install manifest is the whole game. A file is right when its MD5 is
-//! the manifest's, so a stopped download goes on, a repair and an update are
-//! all the same run: [`install`].
+//! Some are plain files, and the install manifest is the whole game. A file is
+//! right when its MD5 is the manifest's, so a stopped download goes on, a
+//! repair and an update are all the same run: [`install`].
+//!
+//! Others ([`Standalone::store`]) keep their data in a CASC store as World of
+//! Warcraft does, and are downloaded as it is: [`crate::tact::install`].
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -35,18 +38,52 @@ pub struct Standalone {
     pub executable: &'static str,
     /// What an uninstall deletes there. The rest is the player's.
     owned: &'static [&'static str],
+    /// Its data is in a CASC store of its own, not in plain files.
+    pub store: bool,
+    /// Its one account plays in the region the launcher names, not in the
+    /// account's.
+    regional: bool,
 }
 
 /// Only games that were tried: another one's config can ask for more.
-const GAMES: &[Standalone] = &[Standalone {
-    code: "w1r",
-    folder: "Warcraft I Remastered",
-    executable: "x86/Warcraft.exe",
-    owned: &["Data", "x86"],
-}];
+const GAMES: &[Standalone] = &[
+    Standalone {
+        code: "w1r",
+        folder: "Warcraft I Remastered",
+        executable: "x86/Warcraft.exe",
+        owned: &["Data", "x86"],
+        store: false,
+        regional: false,
+    },
+    Standalone {
+        code: "osi",
+        folder: "Diablo II Resurrected",
+        executable: "D2R.exe",
+        owned: &[
+            "Data",
+            "BlizzardError.exe",
+            "Diablo II Resurrected Launcher.exe",
+            "D2R.exe",
+            "BlizzardError.log",
+            "blz-log.txt",
+            "d3d12.dll",
+            "dxilconv7.dll",
+            "nvngx_dlss.dll",
+            // Installed since 3.4, and missing from the config's own list.
+            "D2R_loader.dll",
+        ],
+        store: true,
+        regional: true,
+    },
+];
 
 pub fn of(code: &ProductCode) -> Option<&'static Standalone> {
     GAMES.iter().find(|game| game.code == code.as_str())
+}
+
+/// Whether `code` is a standalone game without a CASC store.
+pub fn is_plain_files(code: &ProductCode) -> bool {
+    of(code).is_some_and(|game| !game.store)
 }
 
 /// The standalone games that have a folder in `library`, whoever put it there.
@@ -254,17 +291,31 @@ pub struct Removal {
 }
 
 impl Standalone {
+    /// The region to sign in to, as the game writes it: `None` for the
+    /// account's own. Korea's servers are all of Asia's.
+    pub fn play_region(&self, configured: Region) -> Option<&'static str> {
+        self.regional.then_some(match configured {
+            Region::Us => "US",
+            Region::Eu => "EU",
+            Region::Kr | Region::Cn | Region::Tw | Region::Sg => "KR",
+        })
+    }
+
     /// Touches nothing. An unfinished download has no `.build.info`, so the
     /// caller vouches for `dest` being this game's.
     pub fn plan_removal(&self, dest: &Path) -> Removal {
         let paths: Vec<PathBuf> = self
             .owned
             .iter()
-            .chain(&[".build.info"])
+            .chain(&[".build.info", crate::tact::staged::FILE])
             .map(|name| dest.join(name))
             .filter(|path| path.symlink_metadata().is_ok())
             .collect();
-        let bytes = paths.iter().map(|path| crate::fsutil::dir_size(path)).sum();
+        let size = |path: &PathBuf| match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() => meta.len(),
+            _ => crate::fsutil::dir_size(path),
+        };
+        let bytes = paths.iter().map(size).sum();
         Removal { paths, bytes }
     }
 }
@@ -310,9 +361,34 @@ mod tests {
         assert_eq!(deleted, &serde_json::json!(w1r().owned));
     }
 
+    /// `osi` as the EU CDN served it on 2026-12-24.
+    #[test]
+    fn diablo_2_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("osi".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/osi.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "ngdp");
+        assert_eq!(text("/all/config/data_dir"), "Data/");
+        assert_eq!(text("/all/config/form/game_dir/dirname"), game.folder);
+        assert_eq!(text("/platform/win/config/binaries/game/relative_path"), game.executable);
+        let steps = config.pointer("/platform/win/config/uninstall").and_then(Value::as_array).unwrap();
+        for list in ["/delete_folder/relative_paths", "/delete_file/relative_paths"] {
+            let deleted = steps.iter().find_map(|step| step.pointer(list)).and_then(Value::as_array).unwrap();
+            assert!(deleted.iter().all(|path| game.owned.contains(&path.as_str().unwrap())), "{list}");
+        }
+    }
+
+    #[test]
+    fn only_diablo_2_is_told_where_to_play() {
+        let region = |code: &str, region| of(&ProductCode::from(code.to_owned())).unwrap().play_region(region);
+        assert_eq!(region("osi", Region::Us), Some("US"));
+        assert_eq!(region("osi", Region::Tw), Some("KR"));
+        assert_eq!(region("w1r", Region::Us), None);
+    }
+
     #[test]
     fn world_of_warcraft_and_untried_games_are_not_standalone() {
-        for code in ["wow", "wowf", "osi", "w2r"] {
+        for code in ["wow", "wowf", "osit", "w2r"] {
             assert_eq!(of(&ProductCode::from(code.to_owned())), None, "{code}");
         }
     }
@@ -328,7 +404,7 @@ mod tests {
 
         let removal = w1r().plan_removal(&dest);
         assert_eq!(removal.paths, [dest.join("x86"), dest.join(".build.info")]);
-        assert_eq!(removal.bytes, 4);
+        assert_eq!(removal.bytes, 5);
         remove(&dest, &removal).unwrap();
         assert!(!dest.join("x86").exists() && dest.join("notes.txt").exists());
 

@@ -613,7 +613,7 @@ impl Lightforge {
                 self.http.clone(),
                 code.clone(),
                 self.build_region(&code),
-                Some(self.layout.wow_install(&code)),
+                Some(self.layout.game_install(&code)),
             ),
             move |result| Message::InstallOffered(code.clone(), Box::new(result)),
         )

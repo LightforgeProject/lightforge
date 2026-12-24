@@ -87,6 +87,8 @@ impl Options {
         code: &crate::product::ProductCode,
         region: Region,
     ) -> Self {
+        // Battle.net keeps no record of a game Lightforge has to itself.
+        let recorded = crate::standalone::of(code).is_none();
         let (account_country, geo_country) = super::productdb::countries(&layout.agent_dir());
         Self {
             region,
@@ -96,8 +98,8 @@ impl Options {
             // Empty for a new install: its product config decides.
             flavor: layout.known_flavor(code).unwrap_or_default().to_owned(),
             limit: crate::tact::download::RateLimit::new(config.download_limit_bytes()),
-            agent_dir: Some(layout.agent_dir()),
-            windows_path: Some(layout.windows_wow_path(code)),
+            agent_dir: recorded.then(|| layout.agent_dir()),
+            windows_path: recorded.then(|| layout.windows_wow_path(code)),
             ..Self::default()
         }
     }

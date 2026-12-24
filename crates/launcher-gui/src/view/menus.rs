@@ -393,7 +393,7 @@ impl Lightforge {
                 )
             }))
             .push(hairline())
-            // Its files are the same in every language.
+            // All it changes is World of Warcraft's.
             .extend(
                 (self.kind_of(&self.selected.code) != Kind::Standalone)
                     .then(|| item("Modify Install", Message::AskModifyInstall, can.scan)))

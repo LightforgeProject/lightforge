@@ -42,7 +42,7 @@ pub async fn scan_and_repair(
                 .map_err(|e| chain(&e))?;
         }
 
-        let install = layout.wow_install(&code);
+        let install = layout.game_install(&code);
         tracing::info!("scan and repair {} at {}", code.as_str(), install.display());
         let store = Storage::open_skipping_damaged(&install).map_err(|e| chain(&e))?;
         let report = verify::scan(&store, |progress| {

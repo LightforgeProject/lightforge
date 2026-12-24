@@ -46,7 +46,7 @@ pub async fn download(
             let mut held = false;
             while standalone::of(&code).is_none() && !make_way(&config, &layout) {
                 if cancel.is_cancelled() {
-                    let _ = done_tx.send(Ok(Summary::cancelled(layout.wow_install(&code))));
+                    let _ = done_tx.send(Ok(Summary::cancelled(layout.game_install(&code))));
                     return;
                 }
                 if !held {
@@ -72,10 +72,10 @@ pub async fn download(
                 let result = async move {
                 // Its own client: connections belong to the runtime that opened them.
                 let http = Http::new().map_err(|e| Problem::of(&e))?;
-                if standalone::of(&code).is_some() {
+                if standalone::is_plain_files(&code) {
                     return download_standalone(&http, &config, &layout, &code, region, limit, &cancel, &tx).await;
                 }
-                let dest = layout.wow_install(&code);
+                let dest = layout.game_install(&code);
                 let options = InstallOptions {
                     // Tighter than the CLI's 4 GiB: nobody watches a launcher.
                     checkpoint_bytes: 512 * 1024 * 1024,

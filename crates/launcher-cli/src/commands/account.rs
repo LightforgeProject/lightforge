@@ -72,10 +72,9 @@ pub(crate) async fn hand_over(
 
 /// [`hand_over`] for a game of its own, which has one account per person.
 pub(crate) async fn hand_over_other(launch: &mut DirectLaunch, layout: &Layout, config: &Config, dirs: &AppDirs, code: &ProductCode) -> Result<Handoff> {
-    let program = product::program(code).with_context(|| format!("no program code known for {code}"))?;
     let helper = launch::helper(dirs.data_dir())?;
     let mut server = connect().await?;
-    let (account, token) = game_login(&mut server, program).await?;
+    let (account, token) = game_login(&mut server, code, config.region).await?;
     server.close().await;
     println!("signed in       {} ({})", account.program, account.label());
     Ok(launch::sign_in_other(launch, helper, layout, code, &account, config.locale_for(code), &token)?)

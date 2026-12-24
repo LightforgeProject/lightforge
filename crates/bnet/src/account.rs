@@ -1,5 +1,9 @@
 //! The saved sign-in, put to use.
 
+use lightforge_core::product::{self, ProductCode};
+use lightforge_core::standalone;
+use lightforge_core::tact::version::Region;
+
 use crate::keyring::Saved;
 use crate::server::CLIENT_PROGRAM;
 use crate::site::{self, GameAccount};
@@ -80,14 +84,18 @@ pub async fn game_accounts(server: &mut LoginServer) -> Result<Vec<GameAccount>>
     site::game_accounts(&server.game_token(CLIENT_PROGRAM).await?).await
 }
 
-/// The account and one-time token to sign in to `program` with, for a game
-/// that has one account per person.
+/// The account and one-time token to sign in to `code` with, for a game that
+/// has one account per person. `region` is where to play, for a game that asks.
 ///
 /// # Errors
 /// [`Error::NotOwned`] when the account does not have the game.
-pub async fn game_login(server: &mut LoginServer, program: &str) -> Result<(GameAccount, Token)> {
+pub async fn game_login(server: &mut LoginServer, code: &ProductCode, region: Region) -> Result<(GameAccount, Token)> {
+    let program = product::program(code).ok_or(Error::NotOwned)?;
     let account = game_accounts(server).await?.into_iter().find(|account| account.program == program);
-    let account = account.ok_or(Error::NotOwned)?;
+    let mut account = account.ok_or(Error::NotOwned)?;
+    if let Some(region) = standalone::of(code).and_then(|game| game.play_region(region)) {
+        account.region = region.to_owned();
+    }
     Ok((account, server.game_token(program).await?))
 }
 

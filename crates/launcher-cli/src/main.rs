@@ -173,12 +173,19 @@ async fn run() -> Result<()> {
         Command::BackupRestore { backup: which, product, account } => commands::addons::backup_restore(ctx, which, product, account),
         Command::AddonRemove { id, provider, product } => commands::addons::addon_remove(ctx, id, provider, product),
         Command::AddonToken { token } => commands::addons::addon_token(token),
-        Command::Verify { path, product: Some(code), repair, all, .. } => {
+        Command::Verify { path, product: Some(code), deep, repair, all } => {
             let Some(game) = lightforge_core::standalone::of(&code) else {
                 anyhow::bail!("{code} shares one store with the other World of Warcraft games: leave --product out");
             };
             let region = ctx.region_for(&code, None);
             let broken = commands::standalone::verify(&ctx, path.clone(), &code, region, all).await?;
+            if game.store {
+                if broken {
+                    println!("\n`lightforge download --product {code}` fetches these again.\n");
+                }
+                let install = path.or_else(|| ctx.layout.standalone_install(&code));
+                return commands::storage::verify(ctx, install, deep, repair, all);
+            }
             match (broken, repair) {
                 (false, _) => Ok(()),
                 (true, false) => {

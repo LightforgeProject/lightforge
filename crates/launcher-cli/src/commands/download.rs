@@ -11,9 +11,10 @@ pub(crate) async fn download(ctx: Ctx, dest: Option<PathBuf>, code: ProductCode,
     use lightforge_core::tact::install::{self, Event, Options as InstallOptions};
     use std::time::Instant;
 
-    if let Some(game) = lightforge_core::standalone::of(&code) {
+    let standalone = lightforge_core::standalone::of(&code);
+    if let Some(game) = standalone.filter(|game| !game.store) {
         if stage || cancel_after.is_some() || show_install {
-            anyhow::bail!("--stage, --cancel-after and --show-install are for World of Warcraft only");
+            anyhow::bail!("--stage, --cancel-after and --show-install are for games with a CASC store only");
         }
         let locale = locale.unwrap_or_else(|| ctx.config.locale_for(&code).to_owned());
         return super::standalone::download(&ctx, game, dest, &code, region, &locale, concurrency, dry_run).await;
@@ -22,7 +23,7 @@ pub(crate) async fn download(ctx: Ctx, dest: Option<PathBuf>, code: ProductCode,
     let gib = |b: u64| b as f64 / 1024f64.powi(3);
 
     let Ctx { layout, config, .. } = ctx;
-    let own = layout.wow_install(&code);
+    let own = layout.game_install(&code);
     let dest = match dest {
         Some(dest) => std::path::absolute(&dest).with_context(|| format!("reading {}", dest.display()))?,
         None => own.clone(),
@@ -40,7 +41,9 @@ pub(crate) async fn download(ctx: Ctx, dest: Option<PathBuf>, code: ProductCode,
     };
     // Agent writes this same store, and beside it a download can corrupt
     // both (GlitchTip #41).
-    if dest == own && !dry_run && preflight::scan(&layout).iter().any(|p| matches!(p.kind, ProcKind::BattleNet | ProcKind::Agent)) {
+    if let Some(game) = standalone.filter(|_| !dry_run) {
+        super::standalone::not_running(&layout, game)?;
+    } else if dest == own && !dry_run && preflight::scan(&layout).iter().any(|p| matches!(p.kind, ProcKind::BattleNet | ProcKind::Agent)) {
         anyhow::bail!("Battle.net is running in the prefix and writes the same files: close it and run this again");
     }
     let options = InstallOptions {
@@ -50,7 +53,8 @@ pub(crate) async fn download(ctx: Ctx, dest: Option<PathBuf>, code: ProductCode,
         optional_tags: optional,
         gap_bytes: gap_kib * 1024,
         checkpoint_bytes: checkpoint_mib * 1024 * 1024,
-        install_files,
+        // A game with a folder of its own has nobody else to put them there.
+        install_files: install_files || standalone.is_some(),
         stage,
         limit_archives,
         limit_runs,

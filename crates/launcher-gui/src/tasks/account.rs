@@ -3,7 +3,8 @@
 use lightforge_bnet::site::{GameAccount, TEST_REALMS};
 use lightforge_bnet::{keyring, Error, Method, Token};
 use lightforge_core::paths::Layout;
-use lightforge_core::product::{self, ProductCode, WowAccount};
+use lightforge_core::product::{ProductCode, WowAccount};
+use lightforge_core::tact::version::Region;
 
 use super::{off_runtime, Problem};
 
@@ -57,10 +58,9 @@ pub(crate) async fn wow_token() -> Result<Token, Error> {
 }
 
 /// What one start of a standalone game signs in with. May open the browser.
-pub(crate) async fn standalone_login(code: &ProductCode) -> Result<(GameAccount, Token), Problem> {
-    let program = product::program(code).ok_or_else(|| format!("no program code known for {code}"))?;
+pub(crate) async fn standalone_login(code: &ProductCode, region: Region) -> Result<(GameAccount, Token), Problem> {
     let mut server = lightforge_bnet::connect_or_renew().await.map_err(|e| Problem::of(&e))?;
-    let login = lightforge_bnet::game_login(&mut server, program).await;
+    let login = lightforge_bnet::game_login(&mut server, code, region).await;
     server.close().await;
     login.map_err(|e| Problem::of(&e))
 }

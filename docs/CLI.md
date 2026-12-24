@@ -363,7 +363,7 @@ Arguments:
   [PATH]  Install to check. Defaults to the configured one
 
 Options:
-      --product <PRODUCT>  A game with a folder of its own, e.g. `w1r`: every file is hashed, and `--repair` brings it up to date. Default: World of Warcraft
+      --product <PRODUCT>  A game with a folder of its own, e.g. `w1r` or `osi`: its files are hashed, and its store checked if it has one. Default: World of Warcraft
       --root <ROOT>        Override the Blizzard root (default: ~/Games/Blizzard)
       --deep               Also hash every stored byte against its chunk table and key. Reads the whole store, minutes rather than seconds, and is safe while the game runs
       --repair             Remove damaged entries from the indices. Requires a closed client

@@ -78,7 +78,7 @@ pub async fn offerings(
     store: Option<PathBuf>,
 ) -> Result<lightforge_core::tact::install::Offerings, String> {
     let http = http.ok_or_else(|| NO_HTTP.to_owned())?;
-    if standalone::of(&code).is_some() {
+    if standalone::is_plain_files(&code) {
         let size = standalone::size(&http, &code, region).await.map_err(|e| chain(&e))?;
         return Ok(lightforge_core::tact::install::Offerings {
             optional: Vec::new(),

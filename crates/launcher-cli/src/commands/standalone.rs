@@ -1,5 +1,5 @@
-//! `download`, `verify` and `uninstall` for a game that is plain files in a
-//! folder of its own ([`lightforge_core::standalone`]).
+//! `verify` and `uninstall` for a game with a folder of its own
+//! ([`lightforge_core::standalone`]), and `download` for one of plain files.
 
 use std::path::Path;
 use std::time::Instant;
@@ -97,9 +97,9 @@ pub(crate) async fn verify(ctx: &Ctx, path: Option<PathBuf>, code: &ProductCode,
     let dest = install_dir(ctx, path, code)?;
     let check = standalone::verify(&Http::new()?, &dest, code, region).await?;
     println!("install         {}", dest.display());
-    println!("checked         {} files", check.files);
+    println!("game files      {} checked", check.files);
     if check.is_healthy() {
-        println!("\nhealthy: every file is there and matches its checksum");
+        println!("\nhealthy: every one is there and matches its checksum");
         return Ok(false);
     }
     println!("missing         {}", check.missing.len());
@@ -147,7 +147,7 @@ fn install_dir(ctx: &Ctx, given: Option<PathBuf>, code: &ProductCode) -> Result<
     }
 }
 
-fn not_running(layout: &Layout, game: &Standalone) -> Result<()> {
+pub(crate) fn not_running(layout: &Layout, game: &Standalone) -> Result<()> {
     let exe = Path::new(game.executable).file_name().unwrap_or_default();
     match preflight::games_running(layout).iter().find(|running| exe.eq_ignore_ascii_case(&running.name)) {
         Some(running) => anyhow::bail!("{} is running (pid {}): close it first", game.folder, running.pid),

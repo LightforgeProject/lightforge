@@ -165,7 +165,7 @@ pub async fn start_game(
     let login = match login {
         Some(Login::Wow(account)) => Some(super::wow_token().await.map(|token| SignIn::Wow(account, token))),
         Some(Login::Standalone) => {
-            let (account, token) = super::standalone_login(&code).await?;
+            let (account, token) = super::standalone_login(&code, config.region).await?;
             Some(Ok(SignIn::Standalone(account, token)))
         }
         None => None,

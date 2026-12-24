@@ -20,7 +20,7 @@ pub(crate) async fn play(
         if wow_account.is_some() {
             anyhow::bail!("--wow-account is for World of Warcraft only");
         }
-        if ctx.config.update_on_play && !dry_run {
+        if ctx.config.update_on_play && !dry_run && !game.store {
             super::standalone::update_before_play(&ctx, game, &code).await?;
         }
     }
@@ -28,9 +28,9 @@ pub(crate) async fn play(
     let Ctx { layout, config, dirs } = ctx;
     let config = beside_gui(config, &dirs);
     // Before the plan: it picks the build the update leaves behind.
-    if config.update_on_play && !dry_run && standalone.is_none() {
+    if config.update_on_play && !dry_run && standalone.is_none_or(|game| game.store) {
         update_game(&config, &layout, &code).await?;
-        if config.addon_manager {
+        if config.addon_manager && standalone.is_none() {
             super::addons::addon_pass_before_play(&config, &layout, &dirs, &code).await;
         }
     }
@@ -147,7 +147,7 @@ async fn update_game(config: &Config, layout: &Layout, code: &ProductCode) -> Re
         }
         _ => {}
     };
-    let summary = install::run(&http, &layout.wow_install(code), code, &options, &Cancel::new(), on_event)
+    let summary = install::run(&http, &layout.game_install(code), code, &options, &Cancel::new(), on_event)
         .await
         .with_context(|| format!("updating {code}"))?;
     if !summary.complete {

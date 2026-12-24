@@ -131,7 +131,7 @@ impl Local {
         let cell = |column: &str| build_info_cell(info.as_ref(), code, column);
 
         let exe = layout.game_exe(code);
-        if crate::standalone::of(code).is_some() {
+        if crate::standalone::is_plain_files(code) {
             return Self {
                 build_key: cell(crate::buildinfo::COL_BUILD_KEY),
                 version: cell(crate::buildinfo::COL_VERSION),
@@ -140,7 +140,7 @@ impl Local {
                 ..Self::default()
             };
         }
-        let store_files = crate::tact::storage::Storage::open(layout.wow_install(code))
+        let store_files = crate::tact::storage::Storage::open(layout.game_install(code))
             .map(|store| store.stats().files)
             .unwrap_or(0);
 
@@ -150,7 +150,7 @@ impl Local {
             executable: exe.is_file().then_some(exe),
             store_files,
             standalone: false,
-            staged: crate::tact::staged::get(&layout.wow_install(code), code),
+            staged: crate::tact::staged::get(&layout.game_install(code), code),
             portal: crate::portal::read(&layout.wtf_dir(code).join("Config.wtf")),
         }
     }
@@ -479,5 +479,22 @@ mod queue_tests {
         let local = Local::inspect(&layout, &code);
         assert!(local.is_installed());
         assert_eq!(local.version.as_deref(), Some("1.0.0.2762"));
+    }
+
+    #[test]
+    fn diablo_2_without_its_store_is_not_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::with_root(dir.path());
+        let code = ProductCode::from("osi".to_owned());
+        let exe = layout.game_exe(&code);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"MZ").unwrap();
+        let mut info = crate::buildinfo::BuildInfo::with_default_schema();
+        info.set_product(&code, &[("Build Key", "c8f3ac29c1df18abe4af832b77c8d3c1")]).unwrap();
+        info.save(layout.build_info(&code)).unwrap();
+
+        let local = Local::inspect(&layout, &code);
+        assert!(local.executable.is_some() && local.build_key.is_some());
+        assert!(!local.is_installed());
     }
 }

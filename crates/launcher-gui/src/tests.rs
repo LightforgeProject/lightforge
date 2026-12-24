@@ -3060,6 +3060,10 @@ fn a_game_under_two_codes_is_listed_once_as_the_one_already_added() {
     assert_eq!(listed(&app), ["hs_beta"]);
 }
 
+fn osi() -> ProductCode {
+    ProductCode::from("osi".to_owned())
+}
+
 fn w1r() -> ProductCode {
     ProductCode::from("w1r".to_owned())
 }
@@ -3096,19 +3100,19 @@ fn warcraft_1_installs_beside_world_of_warcraft_not_into_it() {
 }
 
 #[tokio::test]
-async fn giving_up_or_removing_warcraft_1_leaves_world_of_warcraft_alone() {
+async fn giving_up_or_removing_a_standalone_game_leaves_world_of_warcraft_alone() {
     let (app, _scratch) = signed_in_app();
     let wow = app.layout.wow_install(&ProductCode::Retail).join("Data/data/data.000");
-    let ours = app.layout.game_exe(&w1r());
-    for remove in [true, false] {
+    for (code, remove) in [(w1r(), true), (w1r(), false), (osi(), true), (osi(), false)] {
+        let ours = app.layout.game_exe(&code);
         for file in [&wow, &ours] {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, b"1234").unwrap();
         }
         let (config, layout) = (app.config.clone(), app.layout.clone());
         let freed = match remove {
-            true => tasks::uninstall(config, None, layout, w1r(), Arc::default()).await.unwrap(),
-            false => tasks::discard_download(config, None, layout, w1r(), Default::default()).await.unwrap(),
+            true => tasks::uninstall(config, None, layout, code, Arc::default()).await.unwrap(),
+            false => tasks::discard_download(config, None, layout, code, Default::default()).await.unwrap(),
         };
         assert_eq!(freed, 4);
         assert!(!ours.exists() && wow.exists());
@@ -3136,4 +3140,17 @@ fn warcraft_1s_page_menu_and_settings_draw() {
     let _ = app.dashboard();
     let _ = app.gear_menu();
     let _ = app.game_settings_card(app.game_settings.as_ref().unwrap());
+}
+
+#[test]
+fn scan_and_repair_reads_diablo_2s_store_and_only_downloads_warcraft_1() {
+    let (mut app, _scratch) = signed_in_app();
+    app.selected = Choice { code: osi(), label: "Diablo II: Resurrected".into() };
+    let _ = app.update(Message::ScanAndRepair);
+    assert!(app.scanning && app.queue.is_empty());
+
+    let (mut app, _scratch) = signed_in_app();
+    app.selected = Choice { code: w1r(), label: "Warcraft I: Remastered".into() };
+    let _ = app.update(Message::ScanAndRepair);
+    assert!(!app.scanning && app.queue.len() == 1);
 }

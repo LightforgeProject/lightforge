@@ -24,7 +24,9 @@ impl Lightforge {
                 }
                 self.error = None;
                 // No store to scan: its download checks every file itself.
-                if self.kind_of(&self.selected.code) == Kind::Standalone {
+                if self.kind_of(&self.selected.code) == Kind::Standalone
+                    && lightforge_core::standalone::is_plain_files(&self.selected.code)
+                {
                     return Ok(self.enqueue());
                 }
                 self.scanning = true;
