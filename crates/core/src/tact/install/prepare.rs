@@ -222,10 +222,11 @@ pub async fn prepare(
     let flavor = match (options.flavor.is_empty(), product.and_then(|p| p.install_dir)) {
         (false, _) => options.flavor.clone(),
         (true, Some(dir)) => dir,
-        // Its folder is the install itself.
-        (true, None) if crate::standalone::of(code).is_some() => ".".to_owned(),
         (true, None) => {
-            let derived = code.install_dir().into_owned();
+            let derived = match crate::standalone::of(code) {
+                Some(game) => game.subfolder.to_owned(),
+                None => code.install_dir().into_owned(),
+            };
             tracing::info!("no product config for {}: installing into {derived}, derived from the code", code.as_str());
             derived
         }

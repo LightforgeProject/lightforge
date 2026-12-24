@@ -107,9 +107,9 @@ pub async fn execute(
         install_failed = report.failed.clone();
 
         // Only on a complete extraction: a `.flavor.info` beside no game
-        // claims a product that is not installed. Only World of Warcraft's
-        // shared install has flavours.
-        if install_complete && crate::standalone::of(code).is_none() {
+        // claims a product that is not installed. `.` is a game without
+        // flavours.
+        if install_complete && flavor != "." {
             let flavor_dir = dest.join(&flavor);
             download::write_flavor_info(&flavor_dir, code).map_err(io(&flavor_dir))?;
         }

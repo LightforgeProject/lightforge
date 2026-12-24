@@ -38,7 +38,9 @@ pub struct Standalone {
     pub arguments: &'static [&'static str],
     /// Its folder in a library.
     pub folder: &'static str,
-    /// Below that folder.
+    /// Where in that folder the install manifest's files go.
+    pub subfolder: &'static str,
+    /// Below the game's folder.
     pub executable: &'static str,
     /// What an uninstall deletes there. The rest is the player's.
     owned: &'static [&'static str],
@@ -56,6 +58,7 @@ const GAMES: &[Standalone] = &[
         uid: "w1r",
         arguments: &[],
         folder: "Warcraft I Remastered",
+        subfolder: ".",
         executable: "x86/Warcraft.exe",
         owned: &["Data", "x86"],
         store: false,
@@ -66,6 +69,7 @@ const GAMES: &[Standalone] = &[
         uid: "hs_beta",
         arguments: &["-launch"],
         folder: "Hearthstone",
+        subfolder: ".",
         executable: "Hearthstone.exe",
         owned: &[
             "Data", "DBF", "Hearthstone_Data", "Logs", "Mono", "MonoBleedingEdge", "Update", "Updates",
@@ -92,6 +96,7 @@ const GAMES: &[Standalone] = &[
         uid: "osi",
         arguments: &[],
         folder: "Diablo II Resurrected",
+        subfolder: ".",
         executable: "D2R.exe",
         owned: &[
             "Data",
@@ -114,6 +119,7 @@ const GAMES: &[Standalone] = &[
         uid: "fenris",
         arguments: &["-nostreamline", "-sso", "-launch"],
         folder: "Diablo IV",
+        subfolder: ".",
         executable: "Diablo IV.exe",
         owned: &[
             "BlizzardBrowser", "BlizzardError", "D3D12", "Data", "GPUCache", "bink2w64.dll", "BuildRevision.txt",
@@ -132,6 +138,64 @@ const GAMES: &[Standalone] = &[
         ],
         store: true,
         // One world for all regions: its account says `GLOBAL`, and so does the launcher.
+        regional: false,
+    },
+    Standalone {
+        code: "d3",
+        uid: "diablo3",
+        arguments: &["-launch"],
+        folder: "Diablo III",
+        subfolder: ".",
+        executable: "x64/Diablo III64.exe",
+        owned: &[
+            "Bnet", "Data", "Data_D3", "InspectorReporter", "Logs", "Updates", "x64", "Scene", "Versions",
+            "Diablo III.mfil", "Diablo III.pfil", "Diablo III.tfil", "D3Debug.txt", ".agent.db", ".build.db",
+            ".patch.result", "Launcher.db", "SetupWin.mpq", "Diablo III.exe", "Diablo III Launcher.exe",
+            "Diablo III Public Test Launcher.exe", "BattlenetAccount.url", "fmodex.dll", "icudt49.dll",
+            "icuin49.dll", "icuuc49.dll", "icudt44.dll", "icuin44.dll", "icuuc44.dll", "ijl15.dll",
+            "Manual.url", "Microsoft.VC90.CRT.manifest", "msvcp90.dll", "msvcr90.dll", "msvcp100.dll",
+            "msvcr100.dll", "msvcp110.dll", "msvcr110.dll", "api-ms-win-core-console-l1-1-0.dll",
+            "api-ms-win-core-datetime-l1-1-0.dll", "api-ms-win-core-debug-l1-1-0.dll",
+            "api-ms-win-core-errorhandling-l1-1-0.dll", "api-ms-win-core-file-l1-1-0.dll",
+            "api-ms-win-core-file-l1-2-0.dll", "api-ms-win-core-file-l2-1-0.dll",
+            "api-ms-win-core-handle-l1-1-0.dll", "api-ms-win-core-heap-l1-1-0.dll",
+            "api-ms-win-core-interlocked-l1-1-0.dll", "api-ms-win-core-libraryloader-l1-1-0.dll",
+            "api-ms-win-core-localization-l1-2-0.dll", "api-ms-win-core-memory-l1-1-0.dll",
+            "api-ms-win-core-namedpipe-l1-1-0.dll", "api-ms-win-core-processenvironment-l1-1-0.dll",
+            "api-ms-win-core-processthreads-l1-1-0.dll", "api-ms-win-core-processthreads-l1-1-1.dll",
+            "api-ms-win-core-profile-l1-1-0.dll", "api-ms-win-core-rtlsupport-l1-1-0.dll",
+            "api-ms-win-core-string-l1-1-0.dll", "api-ms-win-core-synch-l1-1-0.dll",
+            "api-ms-win-core-synch-l1-2-0.dll", "api-ms-win-core-sysinfo-l1-1-0.dll",
+            "api-ms-win-core-timezone-l1-1-0.dll", "api-ms-win-core-util-l1-1-0.dll",
+            "api-ms-win-crt-conio-l1-1-0.dll", "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-environment-l1-1-0.dll", "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll", "api-ms-win-crt-locale-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll", "api-ms-win-crt-multibyte-l1-1-0.dll",
+            "api-ms-win-crt-private-l1-1-0.dll", "api-ms-win-crt-process-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll", "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll", "api-ms-win-crt-time-l1-1-0.dll",
+            "api-ms-win-crt-utility-l1-1-0.dll", "concrt140.dll", "CUESDK_2015.dll", "icudt57.dll",
+            "icuin57.dll", "icuuc57.dll", "msvcp140.dll", "ucrtbase.dll", "vcruntime140.dll",
+            "TechSupport.url",
+        ],
+        store: true,
+        // It has an account in every region, of which the web site lists only the US one.
+        regional: true,
+    },
+    Standalone {
+        code: "w3",
+        uid: "w3",
+        arguments: &["-launch"],
+        folder: "Warcraft III",
+        subfolder: "_retail_",
+        executable: "_retail_/x86_64/Warcraft III.exe",
+        owned: &[
+            "Data", "Warcraft III Launcher.exe",
+            // Battle.net's own, where it did the install.
+            ".battle.net", ".patch.result", ".product.db", "Launcher.db",
+            "_retail_/.flavor.info", "_retail_/x86", "_retail_/x86_64",
+        ],
+        store: true,
         regional: false,
     },
 ];
@@ -430,7 +494,7 @@ impl Standalone {
     }
 }
 
-/// Delete what `removal` lists, then `dest` itself if that leaves it empty.
+/// Delete what `removal` lists, then the folders that leaves empty, `dest` too.
 pub fn remove(dest: &Path, removal: &Removal) -> Result<(), InstallError> {
     for path in &removal.paths {
         let deleted = match path.symlink_metadata() {
@@ -440,7 +504,9 @@ pub fn remove(dest: &Path, removal: &Removal) -> Result<(), InstallError> {
         deleted.map_err(|source| InstallError::Io { path: path.clone(), source })?;
     }
     // Fails on a folder with something of the player's in it, as it should.
-    let _ = std::fs::remove_dir(dest);
+    for folder in removal.paths.iter().filter_map(|path| path.parent()).chain([dest]) {
+        let _ = std::fs::remove_dir(folder);
+    }
     Ok(())
 }
 
@@ -510,6 +576,62 @@ mod tests {
         }
     }
 
+    /// `d3` as the EU CDN served it on 2026-12-25.
+    #[test]
+    fn diablo_3_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("d3".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/d3.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "ngdp");
+        assert_eq!(text("/all/config/form/game_dir/dirname"), game.folder);
+        assert_eq!(text("/platform/win/config/binaries/game/relative_path_64"), game.executable);
+        let arguments = config.pointer("/platform/win/config/binaries/game/launch_arguments").unwrap();
+        assert_eq!(arguments, &serde_json::json!(game.arguments));
+        let steps = config.pointer("/platform/win/config/uninstall").and_then(Value::as_array).unwrap();
+        for list in steps.iter().flat_map(|step| [step.get("delete_folder"), step.get("delete_file")]).flatten() {
+            for path in list["relative_paths"].as_array().unwrap().iter().map(|path| path.as_str().unwrap()) {
+                assert!(list["root"] != "%game%" || path == ".build.info" || game.owned.contains(&path), "{path}");
+            }
+        }
+    }
+
+    /// `w3` as the EU CDN served it on 2026-12-25. Most of what its config
+    /// deletes is from versions before the store.
+    #[test]
+    fn warcraft_3_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("w3".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/w3.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "ngdp");
+        assert_eq!(text("/all/config/shared_container_default_subfolder"), game.subfolder);
+        assert_eq!(text("/platform/win/config/form/game_dir/dirname"), game.folder);
+        let executable = text("/platform/win/config/binaries/game/relative_path");
+        assert_eq!(format!("{}/{executable}", game.subfolder), game.executable);
+        let arguments = config.pointer("/platform/win/config/binaries/game/launch_arguments").unwrap();
+        assert_eq!(arguments, &serde_json::json!(game.arguments));
+        for folder in config.pointer("/platform/win/config/shared_container_delete_list").unwrap().as_array().unwrap() {
+            assert!(game.owned.contains(&format!("{}/{}", game.subfolder, folder.as_str().unwrap()).as_str()));
+        }
+    }
+
+    #[test]
+    fn removing_warcraft_3_leaves_no_empty_folder_and_no_file_of_the_players_missing() {
+        let game = of(&ProductCode::from("w3".to_owned())).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(game.folder);
+        for with_notes in [true, false] {
+            std::fs::create_dir_all(dest.join("_retail_/x86_64")).unwrap();
+            std::fs::write(dest.join(game.executable), b"MZ").unwrap();
+            std::fs::write(dest.join("_retail_/.flavor.info"), b"w3").unwrap();
+            if with_notes {
+                std::fs::write(dest.join("_retail_/notes.txt"), b"mine").unwrap();
+            }
+            remove(&dest, &game.plan_removal(&dest)).unwrap();
+            assert_eq!(dest.exists(), with_notes);
+            let _ = std::fs::remove_file(dest.join("_retail_/notes.txt"));
+        }
+    }
+
     /// `hsb` as the EU CDN served it on 2026-12-24.
     #[test]
     fn hearthstone_is_what_its_product_config_says() {
@@ -552,18 +674,20 @@ mod tests {
     }
 
     #[test]
-    fn only_diablo_2_is_told_where_to_play() {
+    fn only_diablo_2_and_3_are_told_where_to_play() {
         let region = |code: &str, region| of(&ProductCode::from(code.to_owned())).unwrap().play_region(region);
         assert_eq!(region("osi", Region::Us), Some("US"));
         assert_eq!(region("osi", Region::Tw), Some("KR"));
+        assert_eq!(region("d3", Region::Eu), Some("EU"));
         assert_eq!(region("w1r", Region::Us), None);
+        assert_eq!(region("w3", Region::Us), None);
         assert_eq!(region("hsb", Region::Us), None);
         assert_eq!(region("fenris", Region::Us), None);
     }
 
     #[test]
     fn world_of_warcraft_and_untried_games_are_not_standalone() {
-        for code in ["wow", "wowf", "osit", "w2r"] {
+        for code in ["wow", "wowf", "osit", "w2r", "w3t"] {
             assert_eq!(of(&ProductCode::from(code.to_owned())), None, "{code}");
         }
     }
