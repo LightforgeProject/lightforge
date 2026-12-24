@@ -134,6 +134,14 @@ pub(crate) enum Command {
     /// List the game accounts of whoever is signed in.
     #[command(hide = true)]
     AccountGames,
+    /// Ask whether Blizzard's login server gives out a sign-in for a game.
+    /// It is thrown away unshown.
+    #[command(hide = true)]
+    AccountToken {
+        /// Product code, e.g. `w1r`.
+        #[arg(value_parser = commands::product_code)]
+        product: ProductCode,
+    },
     /// Delete the sign-in from the keyring.
     #[command(hide = true)]
     AccountSignOut,

@@ -403,6 +403,19 @@ const OTHER_GAMES: &[(&str, &str, bool)] = &[
     ("hero", "Hero", true),
 ];
 
+/// The program code Blizzard's login server and the account's licences know
+/// `code` by. `None` for a game that is not modelled.
+pub fn program(code: &ProductCode) -> Option<&'static str> {
+    match Kind::of(code) {
+        Kind::Managed => Some("WoW"),
+        Kind::HandOff => other_game(code).map(|(_, program, _)| *program),
+    }
+}
+
+fn other_game(code: &ProductCode) -> Option<&'static (&'static str, &'static str, bool)> {
+    OTHER_GAMES.iter().find(|(known, ..)| *known == code.as_str())
+}
+
 /// Whether an account can play a game, best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Ownership {
@@ -416,7 +429,7 @@ impl Ownership {
     /// What an account with licences for `owned` has of `code`. `None` for a
     /// game whose program code is not known.
     pub fn of(code: &ProductCode, owned: &[String]) -> Option<Self> {
-        let (_, program, free) = OTHER_GAMES.iter().find(|(known, ..)| *known == code.as_str())?;
+        let (_, program, free) = other_game(code)?;
         Some(match (owned.iter().any(|have| have == program), free) {
             (true, _) => Self::Owned,
             (false, true) => Self::FreeToPlay,

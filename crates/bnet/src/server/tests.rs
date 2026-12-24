@@ -78,6 +78,7 @@ fn services_have_the_numbers_seen_on_the_wire() {
     assert_eq!(LOGON.service, 0x0dec_fc01);
     assert_eq!(LOGON_COMPLETE.service, 0x7124_0e35);
     assert_eq!(EXTERNAL_CHALLENGE.service, 0xbbda_171f);
+    assert_eq!(GENERATE_AUTH_TOKEN.service, 0xc02f_8216);
     assert_eq!(program_number("WoW"), 5_730_135);
 }
 
@@ -139,9 +140,27 @@ async fn an_echo_is_answered_while_something_else_is_awaited() {
             let fields = Fields::parse(&echo.body).unwrap();
             assert_eq!((fields.number(1), fields.bytes(2)), (Some(42), Some(b"ping".as_slice())));
             server.answer(&request, 28, &[]).await;
+            let request = server.expect(GENERATE_AUTH_TOKEN).await;
+            server.answer(&request, 3, &[]).await;
         }
     );
-    assert!(matches!(refused, Err(Error::Refused { code: 28, .. })));
+    assert!(matches!(refused, Err(Error::Refused { code: 3, .. })));
+}
+
+#[tokio::test]
+async fn a_game_refused_the_usual_way_gets_its_token_the_newer_way() {
+    let (mut client, mut server) = pair().await;
+    let (token, ()) = tokio::join!(
+        async { client.game_token("W1R").await.unwrap() },
+        async {
+            let request = server.expect(GENERATE_WEB_CREDENTIALS).await;
+            server.answer(&request, 3, &[]).await;
+            let request = server.expect(GENERATE_AUTH_TOKEN).await;
+            assert_eq!(Fields::parse(&request.body).unwrap().number(1), Some(program_number("W1R").into()));
+            server.answer(&request, 0, &Message::new().bytes(1, GAME.as_bytes()).finish()).await;
+        }
+    );
+    assert_eq!(token.secret(), GAME);
 }
 
 #[tokio::test]

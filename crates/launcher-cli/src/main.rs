@@ -111,6 +111,7 @@ async fn run() -> Result<()> {
         }
         Command::AccountSignIn { window, accept_risk } => commands::account::sign_in(window, accept_risk).await,
         Command::AccountGames => commands::account::games().await,
+        Command::AccountToken { product } => commands::account::token(&product).await,
         Command::AccountSignOut => commands::account::sign_out(),
         Command::Preflight { proton, product, dry_run, grace } => commands::play::preflight(ctx, proton, product, dry_run, grace),
         Command::CascVerify { src, dst, sample } => commands::inspect::casc_verify(src, dst, sample),

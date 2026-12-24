@@ -4,7 +4,7 @@ use lightforge_bnet::launch::{self, Handoff};
 use lightforge_bnet::site::GameAccount;
 use lightforge_bnet::{connect, game_accounts, keyring, wow_token, Method, RISK};
 use lightforge_core::launch::DirectLaunch;
-use lightforge_core::product::WowAccount;
+use lightforge_core::product::{self, WowAccount};
 
 use crate::*;
 
@@ -32,6 +32,16 @@ pub(crate) async fn games() -> Result<()> {
     if accounts.is_empty() {
         println!("no games on this account");
     }
+    Ok(())
+}
+
+pub(crate) async fn token(code: &ProductCode) -> Result<()> {
+    let program = product::program(code).with_context(|| format!("no program code known for {code}"))?;
+    let mut server = connect().await?;
+    let token = server.game_token(program).await;
+    server.close().await;
+    token.with_context(|| format!("asking for a sign-in to {program}"))?;
+    println!("{program}: a sign-in was given");
     Ok(())
 }
 

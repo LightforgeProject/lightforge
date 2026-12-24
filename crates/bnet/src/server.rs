@@ -66,6 +66,9 @@ const FORCE_DISCONNECT: Method = method("bnet.protocol.connection.ConnectionServ
 const LOGON: Method = method("bnet.protocol.authentication.AuthenticationServer", 1);
 const VERIFY_WEB_CREDENTIALS: Method = method("bnet.protocol.authentication.AuthenticationServer", 7);
 const GENERATE_WEB_CREDENTIALS: Method = method("bnet.protocol.authentication.AuthenticationServer", 8);
+/// The same for newer games: Warcraft II: Remastered is refused by the one
+/// above. Number, request and answer from openbnet's `bgs.rs`.
+const GENERATE_AUTH_TOKEN: Method = method("bnet.protocol.authentication.v2.client.AuthenticationService", 3);
 const LOGON_COMPLETE: Method = method("bnet.protocol.authentication.AuthenticationClient", 5);
 const EXTERNAL_CHALLENGE: Method = method("bnet.protocol.challenge.ChallengeNotify", 3);
 
@@ -184,8 +187,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> LoginServer<S> {
 
     /// A token that signs `program` in once.
     pub async fn game_token(&mut self, program: &str) -> Result<Token> {
-        let request = Message::new().fixed32(1, program_number(program));
-        let answer = self.call("a token for the game", GENERATE_WEB_CREDENTIALS, request).await?;
+        const WHAT: &str = "a token for the game";
+        let number = program_number(program);
+        let answer = match self.call(WHAT, GENERATE_WEB_CREDENTIALS, Message::new().fixed32(1, number)).await {
+            Err(Error::Refused { code, .. }) => {
+                tracing::info!("no token for {program} the usual way (code {code}), asking as for a newer game");
+                self.call(WHAT, GENERATE_AUTH_TOKEN, Message::new().number(1, number.into())).await?
+            }
+            answer => answer?,
+        };
         Fields::parse(&answer)
             .and_then(|fields| fields.text(1).and_then(Token::parse))
             .ok_or(Error::Protocol("no usable token for the game"))
