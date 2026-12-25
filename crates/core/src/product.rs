@@ -415,6 +415,17 @@ pub fn program(code: &ProductCode) -> Option<&'static str> {
     }
 }
 
+/// The program codes of the games that have to be bought, or be in a
+/// subscription.
+pub fn paid_programs() -> impl Iterator<Item = &'static str> {
+    OTHER_GAMES.iter().filter(|(.., free)| !free).map(|(_, program, _)| *program)
+}
+
+/// Whether an account with licences for `owned` lists `code`.
+pub fn is_listed(code: &ProductCode, owned: &[String]) -> bool {
+    program(code).is_some_and(|program| owned.iter().any(|have| have == program))
+}
+
 fn other_game(code: &ProductCode) -> Option<&'static (&'static str, &'static str, bool)> {
     OTHER_GAMES.iter().find(|(known, ..)| *known == code.as_str())
 }
@@ -780,6 +791,12 @@ mod tests {
         assert_eq!(of("pro"), Some(Ownership::FreeToPlay));
         assert_eq!(of("d3"), Some(Ownership::NotOwned));
         assert_eq!(of("rtro"), None);
+    }
+
+    #[test]
+    fn only_games_that_cost_something_are_paid_programs() {
+        let paid: Vec<&str> = paid_programs().collect();
+        assert!(paid.contains(&"Fen") && !paid.contains(&"WTCG"));
     }
 
     #[test]

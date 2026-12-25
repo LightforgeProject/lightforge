@@ -19,6 +19,7 @@ pub async fn cached_theme(
     tokio::task::spawn_blocking(move || {
         let branding = pipeline.cached(&code).map(Art::decode);
         let manifest = pipeline.cached_manifest();
+        let codes = manifest.as_ref().map_or_else(Vec::new, |manifest| with_unsupported(codes, manifest));
         let icons = match &manifest {
             Some(manifest) => marks(
                 &known,
@@ -39,6 +40,12 @@ pub async fn cached_theme(
     })
     .await
     .unwrap_or_default()
+}
+
+/// `codes`, and the games only the Games page shows.
+fn with_unsupported(mut codes: Vec<ProductCode>, manifest: &Manifest) -> Vec<ProductCode> {
+    codes.extend(manifest.unsupported.keys().map(|code| ProductCode::from(code.clone())));
+    codes
 }
 
 /// A mark for each icon file, reusing a decoded one whose file is the same, so
@@ -152,6 +159,7 @@ pub async fn prefetch(
     };
     use futures_util::StreamExt;
 
+    let codes = with_unsupported(codes, &manifest);
     // A few at a time (no HTTP/2 here). Each future owns its handles, or
     // `buffer_unordered` fails the higher-ranked `Send` check.
     let manifest = Arc::new(manifest);
@@ -224,6 +232,7 @@ pub async fn theme(
         }
     };
 
+    let codes = with_unsupported(codes, &manifest);
     // Every product's mark: the bar shows them all. Asked together, each
     // is a revalidation round trip.
     let fetched = futures_util::future::join_all(codes.iter().map(|product| pipeline.icon(&http, &manifest, product))).await;

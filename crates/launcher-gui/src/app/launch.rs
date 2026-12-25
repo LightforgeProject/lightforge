@@ -608,15 +608,36 @@ impl Lightforge {
             chosen,
         });
         // Priced against the existing store.
+        let offerings = tasks::offerings(
+            self.http.clone(),
+            code.clone(),
+            self.build_region(&code),
+            Some(self.layout.game_install(&code)),
+        );
+        let in_doubt = self.may_not_own(&code);
+        let asked = code.clone();
         Task::perform(
-            tasks::offerings(
-                self.http.clone(),
-                code.clone(),
-                self.build_region(&code),
-                Some(self.layout.game_install(&code)),
-            ),
+            async move {
+                if in_doubt && !tasks::may_play(&asked).await {
+                    return Err(chain(&lightforge_bnet::Error::NotOwned));
+                }
+                offerings.await
+            },
             move |result| Message::InstallOffered(code.clone(), Box::new(result)),
         )
+    }
+
+    /// Whether to ask Battle.net before a download: a paid game of ours that
+    /// is not among the account's, in a list that can be old.
+    pub(crate) fn may_not_own(&self, code: &ProductCode) -> bool {
+        use lightforge_core::product::Ownership;
+
+        // Signing in would end a session of the client's or a game's.
+        self.kind_of(code) == Kind::Standalone
+            && matches!(self.account, Account::SignedIn)
+            && !self.client_up
+            && !self.in_play()
+            && Ownership::of(code, self.config.owned_games.as_deref().unwrap_or_default()) == Some(Ownership::NotOwned)
     }
 
     /// Apply the dialog's answers and queue the install.

@@ -234,8 +234,8 @@ struct Lightforge {
     queue: Vec<Download>,
     /// Whether the download manager panel is open.
     manager_open: bool,
-    /// Whether the catalog panel is open.
-    browse_open: bool,
+    /// Which games the Games page is narrowed to.
+    games_filter: GamesFilter,
     /// The band's overflow menu, only ever reachable when something is in it.
     strip_open: bool,
     /// The tile whose right-click menu is open.

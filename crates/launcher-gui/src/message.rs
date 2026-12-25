@@ -11,8 +11,7 @@ pub(crate) enum Message {
     OpenBattleNet,
     /// Show or hide the download manager.
     ToggleManager,
-    /// Show or hide the catalog of products that could be added.
-    ToggleBrowse,
+    GamesFilter(GamesFilter),
     ToggleStrip,
     ToggleHints,
     /// What Battle.net reports as installed, for the catalog's labels.

@@ -3039,6 +3039,17 @@ fn the_games_read_from_the_account_are_kept_until_sign_out() {
 }
 
 #[test]
+fn battle_net_is_asked_before_the_download_of_a_paid_game_the_account_does_not_list() {
+    let (mut app, _scratch) = signed_in_app();
+    let code = |code: &str| ProductCode::from(code.to_owned());
+    app.config.owned_games = Some(vec!["OSI".into()]);
+    assert!(app.may_not_own(&code("fenris")));
+    assert!(!app.may_not_own(&code("osi")) && !app.may_not_own(&code("hsb")) && !app.may_not_own(&ProductCode::Retail));
+    app.client_up = true;
+    assert!(!app.may_not_own(&code("fenris")), "asking would sign the client out");
+}
+
+#[test]
 fn a_game_under_two_codes_is_listed_once_as_the_one_already_added() {
     let (mut app, _scratch) = test_app();
     let entry = |code: &str| {
@@ -3058,6 +3069,58 @@ fn a_game_under_two_codes_is_listed_once_as_the_one_already_added() {
     assert_eq!(listed(&app), ["hsb"]);
     let _ = app.update(Message::AddProduct(ProductCode::from("hs_beta".to_owned())));
     assert_eq!(listed(&app), ["hs_beta"]);
+}
+
+/// Signed in, with a catalogue that has Game Pass games in it.
+fn games_app() -> (Lightforge, tempfile::TempDir) {
+    let (mut app, scratch) = signed_in_app();
+    let json = r#"{"schema": 2,
+        "products": {"osi": {"label": "Diablo II: Resurrected", "game_pass": true}},
+        "unsupported": {"aqua": {"label": "Avowed", "game_pass": true}, "W2": {"label": "Warcraft II"}}}"#;
+    app.manifest = Some(Arc::new(Manifest::parse(json.as_bytes()).unwrap()));
+    app.refresh_catalog();
+    app.config.owned_games = Some(vec!["WoW".into(), "OSI".into()]);
+    (app, scratch)
+}
+
+fn codes(games: &[crate::view::games::Listed]) -> Vec<&str> {
+    games.iter().map(|game| game.code.as_str()).collect()
+}
+
+#[test]
+fn the_games_page_keeps_what_lightforge_cannot_install_apart() {
+    let (app, _scratch) = games_app();
+    let games = app.games();
+    assert!(codes(&games.warcraft).contains(&"wow"));
+    assert_eq!(codes(&games.others)[0], "osi", "owned first");
+    let blocked = codes(&games.blocked);
+    assert!(["aqua", "W2", "pro"].iter().all(|code| blocked.contains(code)));
+    assert!(games.others.iter().all(|game| game.blocked.is_none()));
+}
+
+#[test]
+fn the_games_page_narrows_to_the_account_and_to_game_pass() {
+    let (mut app, _scratch) = games_app();
+    let _ = app.update(Message::GamesFilter(GamesFilter::Mine));
+    let games = app.games();
+    assert!(codes(&games.warcraft).contains(&"wow"));
+    assert_eq!((codes(&games.others), codes(&games.blocked)), (vec!["osi"], vec![]));
+
+    let _ = app.update(Message::GamesFilter(GamesFilter::GamePass));
+    let games = app.games();
+    assert!(games.warcraft.is_empty());
+    assert_eq!((codes(&games.others), codes(&games.blocked)), (vec!["osi"], vec!["aqua"]));
+}
+
+#[test]
+fn battle_net_keeps_its_own_games_on_the_games_page() {
+    let (mut app, _scratch) = games_app();
+    app.config.own_login = false;
+    app.config.battle_net_declined = false;
+    app.refresh_catalog();
+    assert!(codes(&app.games().others).contains(&"pro"));
+    app.config.battle_net_declined = true;
+    assert!(app.games().others.is_empty());
 }
 
 fn osi() -> ProductCode {

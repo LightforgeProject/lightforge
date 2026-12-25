@@ -16,6 +16,10 @@ pub struct Manifest {
     pub default: Option<String>,
     #[serde(default)]
     pub products: BTreeMap<String, Theme>,
+    /// Games to name that Lightforge cannot install. Apart from `products`, so
+    /// they never reach the [`Catalog`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unsupported: BTreeMap<String, Theme>,
     /// The build of Blizzard's catalogue this was read from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
@@ -44,6 +48,9 @@ pub struct Theme {
     /// [`ProductCode::short_name`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<AssetRef>,
+    /// Whether Xbox Game Pass includes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub game_pass: bool,
 }
 
 /// One image: where it lives, optionally what it must hash to, and optionally
@@ -105,7 +112,7 @@ impl Manifest {
     /// This product's own entry, with no fallback: right for a *mark*, which
     /// is identity (WoW's icon must not appear beside "Hearthstone").
     pub fn own_theme(&self, code: &ProductCode) -> Option<&Theme> {
-        self.products.get(code.as_str())
+        self.products.get(code.as_str()).or_else(|| self.unsupported.get(code.as_str()))
     }
 
     /// The theme `default` names, when it names one that exists.
@@ -163,7 +170,7 @@ impl Manifest {
     /// `base` is the manifest's own location.
     pub fn urls(&self, base: &str) -> Vec<String> {
         let mut out = Vec::with_capacity(self.products.len() * 3);
-        for theme in self.products.values() {
+        for theme in self.products.values().chain(self.unsupported.values()) {
             for asset in [theme.logo.as_ref(), theme.background.as_ref(), theme.icon.as_ref()]
                 .into_iter()
                 .flatten()

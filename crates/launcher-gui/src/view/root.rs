@@ -35,6 +35,7 @@ impl Lightforge {
             Screen::Updates => self.updates_screen(),
             Screen::Settings => self.settings(),
             Screen::Addons => self.addons_screen(),
+            Screen::Games => self.games_screen(),
             Screen::Companions => self.companions_screen(),
         };
 

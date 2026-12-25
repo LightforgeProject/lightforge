@@ -332,8 +332,10 @@ fn manifest_urls_cover_every_slot_and_resolve_relative() {
                 logo: Some(AssetRef { url: "l.png".into(), sha256: None, md5: None, height: None }),
                 background: Some(AssetRef { url: "b.jpg".into(), sha256: None, md5: None, height: None }),
                 icon: None,
+                game_pass: false,
             },
         )]),
+        unsupported: BTreeMap::new(),
         build: None,
     };
 

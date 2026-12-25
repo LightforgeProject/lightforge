@@ -34,7 +34,7 @@ impl Lightforge {
             }
             DialogStage::Failed(e) => {
                 body = body.push(
-                    text(format!("⚠ Could not read this build: {e}"))
+                    text(format!("⚠ Cannot install this now: {e}"))
                         .size(theme::LABEL)
                         .color(theme::ERROR),
                 );

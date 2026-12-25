@@ -160,6 +160,11 @@ impl Lightforge {
                 nav("Play", Screen::Dashboard),
             ),
             self.ring(
+                focus::Target::Tab(Screen::Games),
+                Some(Message::Show(Screen::Games)),
+                nav("Games", Screen::Games),
+            ),
+            self.ring(
                 focus::Target::Tab(Screen::Companions),
                 Some(Message::Show(Screen::Companions)),
                 nav("Tools", Screen::Companions),

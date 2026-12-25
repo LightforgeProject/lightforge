@@ -89,7 +89,7 @@ impl Lightforge {
             branding: None,
             queue: Vec::new(),
             manager_open: false,
-            browse_open: false,
+            games_filter: GamesFilter::All,
             strip_open: false,
             tile_menu: None,
             tile_hover: None,

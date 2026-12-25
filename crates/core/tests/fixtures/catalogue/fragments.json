@@ -56,9 +56,21 @@
        "uid": "osi_test"
       },
       "retail": {
-       "uid": "osi"
+       "uid": "osi",
+       "badges": [
+        {
+         "id": "game_pass",
+         "hidden": true
+        }
+       ]
       }
-     }
+     },
+     "badges": [
+      {
+       "id": "hh_optimized",
+       "hidden": false
+      }
+     ]
     }
    }
   ],
@@ -279,6 +291,122 @@
     "world_of_warcraft#WOW_LOGO_MIDNIGHT": {
      "hash": "dfa4111d7a726b947eb95bffd835ac1d"
     }
+   }
+  }
+ },
+ {
+  "products": [
+   {
+    "id": "AQUA",
+    "base": {
+     "name": "aqua#AQUA_NAME",
+     "icon_svg": "aqua#AQUA_ICON_SVG",
+     "badges": [
+      {
+       "id": "hh_compatible",
+       "hidden": false
+      }
+     ],
+     "types": {
+      "rc": {
+       "uid": "aqua_retail_rc"
+      },
+      "retail": {
+       "uid": "aqua",
+       "badges": [
+        {
+         "id": "game_pass",
+         "hidden": true
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "installs": {
+   "aqua_retail_rc": {
+    "tact_product": "aqua-retail-rc"
+   },
+   "aqua": {
+    "tact_product": "aqua"
+   }
+  },
+  "files": {
+   "default": {
+    "aqua#AQUA_ICON_SVG": {
+     "hash": "e88141497b34facd8a86ecda1247c6cc"
+    }
+   }
+  },
+  "strings": {
+   "default": {
+    "aqua#AQUA_NAME": "Avowed"
+   }
+  }
+ },
+ {
+  "products": [
+   {
+    "id": "DRAC",
+    "base": {
+     "name": "draco#DRACO_NAME",
+     "icon_svg": "draco#DRACO_ICON_SVG",
+     "uid": "drac",
+     "types": {}
+    }
+   }
+  ],
+  "installs": {},
+  "files": {
+   "default": {
+    "draco#DRACO_ICON_SVG": {
+     "hash": "aebdcb57aef99a96772e7bc4b58d6d29"
+    }
+   }
+  },
+  "strings": {
+   "default": {
+    "draco#DRACO_NAME": "The Witcher 4"
+   }
+  }
+ },
+ {
+  "products": [
+   {
+    "id": "GRY",
+    "base": {
+     "name": "gryphon#GRYPHON_NAME",
+     "icon_svg": "gryphon#GRYPHON_ICON_SVG",
+     "badges": [
+      {
+       "id": "hh_unsupported",
+       "hidden": false
+      }
+     ],
+     "types": {
+      "retail": {
+       "uid": "gryphon"
+      }
+     }
+    }
+   }
+  ],
+  "installs": {
+   "gryphon": {
+    "tact_product": "gryphon"
+   }
+  },
+  "files": {
+   "default": {
+    "gryphon#GRYPHON_ICON_SVG": {
+     "hash": "bc07b9651119d4b9c2a84842ebb5ffae"
+    }
+   }
+  },
+  "strings": {
+   "default": {
+    "gryphon#GRYPHON_NAME": "Warcraft Rumble"
    }
   }
  }

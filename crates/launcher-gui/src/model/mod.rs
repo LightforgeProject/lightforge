@@ -157,8 +157,33 @@ pub(crate) enum Screen {
     /// Setup lives here too, as the first card.
     Settings,
     Addons,
+    /// Every game there is, with its icon.
+    Games,
     /// Windows programs that run beside the games.
     Companions,
+}
+
+/// What the Games page is narrowed to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GamesFilter {
+    All,
+    /// On the signed-in account.
+    Mine,
+    Installed,
+    GamePass,
+}
+
+impl GamesFilter {
+    pub(crate) const ALL: [Self; 4] = [Self::All, Self::Mine, Self::Installed, Self::GamePass];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Mine => "Mine",
+            Self::Installed => "Installed",
+            Self::GamePass => "Game Pass",
+        }
+    }
 }
 
 /// What the Game Tools page asks the file picker for.

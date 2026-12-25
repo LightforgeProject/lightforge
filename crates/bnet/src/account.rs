@@ -6,7 +6,7 @@ use lightforge_core::tact::version::Region;
 
 use crate::keyring::Saved;
 use crate::server::CLIENT_PROGRAM;
-use crate::site::{self, GameAccount};
+use crate::site::{self, GameAccount, TEST_REALMS};
 use crate::{keyring, signin, Error, LoginServer, Result, Token, Verdict};
 
 /// Every World of Warcraft version, test realms included.
@@ -84,37 +84,70 @@ pub async fn game_accounts(server: &mut LoginServer) -> Result<Vec<GameAccount>>
     site::game_accounts(&server.game_token(CLIENT_PROGRAM).await?).await
 }
 
+/// The programs of whoever is signed in, each once: those of `accounts`, and
+/// the paid games the web site leaves out. It lists a game once it was played,
+/// so one from Xbox Game Pass can be missing (Diablo IV, 2026-12-25); the login
+/// server knows.
+pub async fn playable(server: &mut LoginServer, accounts: &[GameAccount]) -> Vec<String> {
+    let mut programs = listed_programs(accounts);
+    for program in product::paid_programs() {
+        if programs.iter().any(|listed| listed == program) {
+            continue;
+        }
+        match server.game_token(program).await {
+            Ok(_) => programs.push(program.to_owned()),
+            Err(e) => tracing::info!("{program} is not on this account: {e}"),
+        }
+    }
+    programs.sort();
+    programs
+}
+
+fn listed_programs(accounts: &[GameAccount]) -> Vec<String> {
+    // A test realm account is handed out without the game being bought.
+    let mut programs: Vec<String> =
+        accounts.iter().filter(|account| account.region != TEST_REALMS).map(|account| account.program.clone()).collect();
+    programs.sort();
+    programs.dedup();
+    programs
+}
+
 /// The account and one-time token to sign in to `code` with, for a game that
 /// has one account per person. `region` is where to play, for a game that asks.
 ///
 /// # Errors
-/// [`Error::NotOwned`] when the account does not have the game.
+/// [`Error::NotOwned`] when the account may not play the game.
 pub async fn game_login(server: &mut LoginServer, code: &ProductCode, region: Region) -> Result<(GameAccount, Token)> {
-    let mut account = account_for(code, region, game_accounts(server).await?).ok_or(Error::NotOwned)?;
+    let accounts = game_accounts(server).await?;
+    let program = product::program(code).ok_or(Error::NotOwned)?;
+    let listed = listed_programs(&accounts).iter().any(|own| own == program);
+    let mut account = account_for(code, program, region, accounts);
     if let Some(region) = standalone::of(code).and_then(|game| game.play_region(region)) {
         account.region = region.to_owned();
     }
-    let token = server.game_token(&account.program).await?;
-    Ok((account, token))
+    match server.game_token(program).await {
+        Err(Error::Refused { .. }) if !listed => Err(Error::NotOwned),
+        token => Ok((account, token?)),
+    }
 }
 
-/// The one in `region` if there are several. A free game has none until it is
-/// first played, and makes it then.
-fn account_for(code: &ProductCode, region: Region, accounts: Vec<GameAccount>) -> Option<GameAccount> {
-    let program = product::program(code)?;
+/// The one in `region` if there are several. A game that was never played has
+/// none, and makes it then.
+fn account_for(code: &ProductCode, program: &str, region: Region, accounts: Vec<GameAccount>) -> GameAccount {
     let here = standalone::region_name(region);
-    let mut own: Vec<GameAccount> = accounts.into_iter().filter(|account| account.program == program).collect();
+    let mut own: Vec<GameAccount> =
+        accounts.into_iter().filter(|account| account.program == program && account.region != TEST_REALMS).collect();
     own.sort_by_key(|account| account.region != here);
-    let unplayed = || {
-        (Ownership::of(code, &[]) == Some(Ownership::FreeToPlay)).then(|| GameAccount {
-            program: program.to_owned(),
-            name: String::new(),
-            region: here.to_owned(),
-            game: String::new(),
-            status: String::new(),
-        })
-    };
-    own.into_iter().next().or_else(unplayed)
+    own.into_iter().next().unwrap_or_else(|| GameAccount {
+        program: program.to_owned(),
+        name: String::new(),
+        region: match Ownership::of(code, &[]) {
+            Some(Ownership::FreeToPlay) => here.to_owned(),
+            _ => "GLOBAL".to_owned(),
+        },
+        game: String::new(),
+        status: String::new(),
+    })
 }
 
 /// A token World of Warcraft signs in with, once.
@@ -136,19 +169,27 @@ mod tests {
         }
     }
 
-    fn region(code: &str, accounts: &[GameAccount]) -> Option<String> {
-        account_for(&ProductCode::from(code.to_owned()), Region::Eu, accounts.to_vec()).map(|account| account.region)
+    fn region(code: &str, accounts: &[GameAccount]) -> String {
+        let code = ProductCode::from(code.to_owned());
+        account_for(&code, product::program(&code).unwrap(), Region::Eu, accounts.to_vec()).region
     }
 
     #[test]
     fn hearthstone_is_played_where_the_account_is_and_in_the_chosen_region_if_it_has_both() {
-        assert_eq!(region("hsb", &[account("W3", "EU"), account("WTCG", "US")]).as_deref(), Some("US"));
-        assert_eq!(region("hsb", &[account("WTCG", "US"), account("WTCG", "EU")]).as_deref(), Some("EU"));
+        assert_eq!(region("hsb", &[account("W3", "EU"), account("WTCG", "US")]), "US");
+        assert_eq!(region("hsb", &[account("WTCG", "US"), account("WTCG", "EU")]), "EU");
     }
 
     #[test]
-    fn a_free_game_starts_without_an_account_and_a_bought_one_does_not() {
-        assert_eq!(region("hsb", &[]).as_deref(), Some("EU"));
-        assert_eq!(region("w1r", &[]), None);
+    fn a_game_that_was_never_played_gets_an_account_made_up() {
+        assert_eq!(region("hsb", &[]), "EU");
+        assert_eq!(region("fenris", &[account("WoW", "EU")]), "GLOBAL");
+        assert_eq!(region("fenris", &[account("Fen", TEST_REALMS)]), "GLOBAL", "not on the test realm");
+    }
+
+    #[test]
+    fn a_game_counts_once_and_not_for_its_test_realm() {
+        let accounts = [account("WoW", "EU"), account("WoW", "US"), account("Fen", TEST_REALMS), account("D3", "EU")];
+        assert_eq!(listed_programs(&accounts), ["D3", "WoW"]);
     }
 }

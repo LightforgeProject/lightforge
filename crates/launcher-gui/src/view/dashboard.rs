@@ -8,7 +8,7 @@ impl Lightforge {
     /// Why the games that need the client cannot be started without it.
     pub(crate) fn no_hand_offs(&self) -> &'static str {
         match self.config.own_login {
-            true => "Lightforge only installs and starts World of Warcraft, Hearthstone, Warcraft I: Remastered and Diablo II: Resurrected so far.",
+            true => "Lightforge cannot install and start every Blizzard game yet. The Games page shows which ones it can.",
             false => "Battle.net is not installed: add it from Settings › Setup.",
         }
     }

@@ -134,7 +134,6 @@ impl Lightforge {
             Message::ToggleManager => {
                 self.manager_open = !self.manager_open;
                 if self.manager_open {
-                    self.browse_open = false;
                     self.strip_open = false;
                 }
                 Task::none()
@@ -143,7 +142,6 @@ impl Lightforge {
             Message::ToggleStrip => {
                 self.strip_open = !self.strip_open;
                 if self.strip_open {
-                    self.browse_open = false;
                     self.manager_open = false;
                 }
                 Task::none()
@@ -245,16 +243,9 @@ impl Lightforge {
                 }
             }
 
-            Message::ToggleBrowse => {
-                self.browse_open = !self.browse_open;
-                self.strip_open = false;
-                if !self.browse_open {
-                    return Ok(Task::none());
-                }
-                self.manager_open = false;
-                // Read on open, so the list says what is already on the
-                // machine without anything running in the background.
-                self.read_installed_versions()
+            Message::GamesFilter(filter) => {
+                self.games_filter = filter;
+                Task::none()
             }
             other => return Err(other),
         })

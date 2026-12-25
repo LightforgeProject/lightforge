@@ -35,6 +35,7 @@ impl Lightforge {
             {
                 self.popular_if_unasked()
             }
+            Screen::Games => self.read_installed_versions(),
             Screen::Settings => self.settings_arrived(),
             _ => Task::none(),
         }
@@ -354,7 +355,6 @@ impl Lightforge {
         self.picker_open.is_some()
             || self.gear_open
             || self.manager_open
-            || self.browse_open
             || self.strip_open
             || self.app_menu_open
             || self.client_menu_open
@@ -369,7 +369,6 @@ impl Lightforge {
         self.picker_open = None;
         self.gear_open = false;
         self.manager_open = false;
-        self.browse_open = false;
         self.strip_open = false;
         self.app_menu_open = false;
         self.client_menu_open = false;

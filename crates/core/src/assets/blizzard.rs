@@ -7,6 +7,7 @@
 //! products[].base.types.<type>   uid, logo, background   over the same in base
 //!   installs[<uid>].tact_product                         the product code
 //!   files.default[<game>#<NAME>].hash                    where a picture is
+//!   strings.default[<game>#<NAME>]                       a text
 //! ```
 //!
 //! Every file is named by its MD5, so one that is on disk is never asked for
@@ -26,6 +27,13 @@ use crate::tact::version::{self, Region, Version};
 const PRODUCT: &str = "catalogs";
 const ORIGINS: [&str; 2] = ["https://us.cdn.blizzard.com", "https://level3.ssl.blizzard.com"];
 
+/// Goes up when more is read out of the same catalogue.
+const READING: u32 = 2;
+
+/// Blizzard's own games that Lightforge does not know and Game Pass does not
+/// have. Nothing in the catalogue tells them from other publishers' games.
+const ALSO_LISTED: [&str; 3] = ["W1", "W2", "gryphon"];
+
 fn endpoints() -> Vec<Endpoint> {
     ORIGINS.map(|origin| Endpoint { origin: origin.to_owned(), path: format!("tpr/{PRODUCT}") }).into()
 }
@@ -41,7 +49,7 @@ pub(super) async fn manifest(http: &Http, known: Option<&str>) -> Result<Option<
     let versions = version::versions(http, Region::Us, PRODUCT).await?;
     let latest = latest(&versions).ok_or(version::VersionError::EmptyTable)?;
     // With our version: another one can know more products.
-    let build = format!("{} {}", latest.build_config, env!("CARGO_PKG_VERSION"));
+    let build = format!("{} {} {READING}", latest.build_config, env!("CARGO_PKG_VERSION"));
     if known == Some(build.as_str()) {
         return Ok(None);
     }
@@ -106,6 +114,7 @@ struct Fragment {
     installs: BTreeMap<String, Install>,
     /// By locale, `default` among them.
     files: BTreeMap<String, BTreeMap<String, File>>,
+    strings: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -117,6 +126,7 @@ struct Product {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Base {
+    name: Option<String>,
     #[serde(flatten)]
     look: Look,
     types: BTreeMap<String, Look>,
@@ -131,6 +141,20 @@ struct Look {
     icon_svg: Option<String>,
     /// World of Warcraft's versions have a mark each, and it is here.
     play_selector_icon: Option<String>,
+    badges: Vec<Badge>,
+}
+
+impl Look {
+    /// The badge is `hidden` until a conditional fragment shows it, for the
+    /// countries that have Game Pass.
+    fn game_pass(&self) -> bool {
+        self.badges.iter().any(|badge| badge.id == "game_pass")
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Badge {
+    id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -149,22 +173,36 @@ fn themes(fragments: Vec<Fragment>) -> Manifest {
     let label = |code: &str| builtin.get(&ProductCode::from(code.to_owned())).map(|entry| entry.label.clone());
     let mut files: BTreeMap<&str, &str> = BTreeMap::new();
     let mut tact: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut strings: BTreeMap<&str, &str> = BTreeMap::new();
     for fragment in &fragments {
         let pictures = fragment.files.get("default").into_iter().flatten();
         files.extend(pictures.map(|(name, file)| (name.as_str(), file.hash.as_str())));
         let installs = fragment.installs.iter();
         tact.extend(installs.filter_map(|(uid, install)| Some((uid.as_str(), install.tact_product.as_deref()?))));
+        let texts = fragment.strings.get("default").into_iter().flatten();
+        strings.extend(texts.map(|(name, text)| (name.as_str(), text.as_str())));
     }
 
     let mut products = BTreeMap::new();
+    let mut unsupported = BTreeMap::new();
     for base in fragments.iter().flat_map(|fragment| &fragment.products).map(|product| &product.base) {
-        for look in base.types.values() {
+        for (kind, look) in &base.types {
             let Some(uid) = look.uid.as_deref().or(base.look.uid.as_deref()) else { continue };
             let code = tact.get(uid).copied().unwrap_or(uid);
-            let Some(label) = label(code) else { continue };
+            let game_pass = look.game_pass() || base.look.game_pass();
             let picture = |pick: fn(&Look) -> Option<&String>| {
                 let name = pick(look).or_else(|| pick(&base.look))?;
                 asset(files.get(name.as_str())?)
+            };
+            let icon = picture(|look| look.play_selector_icon.as_ref()).or_else(|| picture(|look| look.icon_svg.as_ref()));
+            let Some(label) = label(code) else {
+                let name = base.name.as_deref().and_then(|name| strings.get(name));
+                if let Some(name) = name.filter(|_| kind == "retail" && (game_pass || ALSO_LISTED.contains(&code))) {
+                    let label = (*name).to_owned();
+                    let theme = Theme { label, line: None, branch: None, logo: None, background: None, icon, game_pass };
+                    unsupported.insert(code.to_owned(), theme);
+                }
+                continue;
             };
             let theme = Theme {
                 label,
@@ -172,7 +210,8 @@ fn themes(fragments: Vec<Fragment>) -> Manifest {
                 branch: None,
                 logo: picture(|look| look.logo.as_ref()),
                 background: picture(|look| look.background.as_ref()),
-                icon: picture(|look| look.play_selector_icon.as_ref()).or_else(|| picture(|look| look.icon_svg.as_ref())),
+                icon,
+                game_pass,
             };
             // Battle.net's own name for a game can be the one we go by:
             // Hearthstone's `hs_beta`, where the CDN has `hsb`.
@@ -183,7 +222,8 @@ fn themes(fragments: Vec<Fragment>) -> Manifest {
             products.insert(code.to_owned(), theme);
         }
     }
-    Manifest { schema: SCHEMA_VERSION, default: Some(ProductCode::Retail.as_str().to_owned()), products, build: None }
+    let default = Some(ProductCode::Retail.as_str().to_owned());
+    Manifest { schema: SCHEMA_VERSION, default, products, unsupported, build: None }
 }
 
 fn asset(md5: &str) -> Option<AssetRef> {
@@ -195,7 +235,7 @@ fn asset(md5: &str) -> Option<AssetRef> {
 mod tests {
     use super::*;
 
-    /// Three games' fragments of 2026-12-24, cut to what is read here.
+    /// Six games' fragments of 2026-12-24, cut to what is read here.
     fn catalogue() -> Manifest {
         themes(serde_json::from_str(include_str!("../../tests/fixtures/catalogue/fragments.json")).unwrap())
     }
@@ -221,6 +261,23 @@ mod tests {
         assert_ne!(manifest.products["wow"].logo, manifest.products["wow_classic_era"].logo);
         assert_ne!(icon(&manifest, "wow"), icon(&manifest, "wow_classic_era"));
         assert_eq!(icon(&manifest, "wow"), icon(&manifest, "wowt"));
+    }
+
+    #[test]
+    fn games_lightforge_cannot_install_are_listed_apart_from_the_products() {
+        let manifest = catalogue();
+        let listed: Vec<(&str, &str, bool)> =
+            manifest.unsupported.iter().map(|(code, t)| (code.as_str(), t.label.as_str(), t.game_pass)).collect();
+        assert_eq!(listed, [("aqua", "Avowed", true), ("gryphon", "Warcraft Rumble", false)]);
+        assert!(manifest.unsupported.values().all(|theme| theme.icon.is_some()));
+        assert!(manifest.catalog().get(&ProductCode::from("aqua".to_owned())).is_none());
+    }
+
+    #[test]
+    fn a_game_in_game_pass_is_marked() {
+        let manifest = catalogue();
+        assert!(manifest.products["osi"].game_pass);
+        assert!(!manifest.products["wow"].game_pass && !manifest.products["hsb"].game_pass);
     }
 
     #[test]

@@ -198,27 +198,18 @@ impl Lightforge {
             ));
         }
 
-        // Under the `+`, by its left edge.
-        band = band.push(
-            popover::popover(
-                self.ring(
-                    focus::Target::AddGame,
-                    Some(Message::ToggleBrowse),
-                    band_button(
-                        image(plus_icon())
-                            .width(Length::Fixed(BAND_GLYPH))
-                            .height(Length::Fixed(BAND_GLYPH)),
-                        Message::ToggleBrowse,
-                        self.browse_open,
-                        "All Games".to_owned(),
-                    ),
-                ),
-                // The popover absorbs clicks inside the panel itself, so no
-                // `mouse_area` guard is needed here; see [`popover`].
-                self.browse_open.then(|| self.browse()),
-            )
-            .align_left(),
-        );
+        band = band.push(self.ring(
+            focus::Target::AddGame,
+            Some(Message::Show(Screen::Games)),
+            band_button(
+                image(plus_icon())
+                    .width(Length::Fixed(BAND_GLYPH))
+                    .height(Length::Fixed(BAND_GLYPH)),
+                Message::Show(Screen::Games),
+                false,
+                "All Games".to_owned(),
+            ),
+        ));
         band.into()
     }
 
