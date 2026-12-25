@@ -236,7 +236,7 @@ pub async fn prepare(
     let cdn_text = client.fetch_config(http, &remote.cdn_config).await?;
     // Into the store on the way past: otherwise the client fetches them on
     // first launch (about 1.7 s). Not fatal; that fetch is the fallback.
-    let data_dir = dest.join("Data");
+    let data_dir = dest.join(crate::standalone::data_dir(code));
     for (hash, text) in
         [(&remote.build_config, &build_text), (&remote.cdn_config, &cdn_text)]
     {
@@ -296,7 +296,7 @@ pub async fn prepare(
     });
 
     // The archive indices. Without these nothing can be located.
-    let cache = IndexCache::new(dest.join("Data").join("indices"));
+    let cache = IndexCache::new(data_dir.join("indices"));
     let mut archives = cdn_config.archive_indices();
     if let Some(limit) = options.limit_archives {
         archives.truncate(limit);

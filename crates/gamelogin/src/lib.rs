@@ -24,6 +24,8 @@ pub struct Request {
     /// The game, as a Windows path.
     pub exe: String,
     pub args: Vec<String>,
+    /// `exe` only starts the game and ends, before the game has signed in.
+    pub is_starter: bool,
 }
 
 impl Request {
@@ -44,7 +46,7 @@ mod tests {
     use super::*;
 
     fn json(program: &str) -> String {
-        format!(r#"{{"program":"{program}","token":"SECRET","settings":{{}},"exe":"D:\\Wow.exe","args":[]}}"#)
+        format!(r#"{{"program":"{program}","token":"SECRET","settings":{{}},"exe":"D:\\Wow.exe","args":[],"is_starter":false}}"#)
     }
 
     #[test]

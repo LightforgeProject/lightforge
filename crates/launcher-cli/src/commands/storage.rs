@@ -138,7 +138,7 @@ pub(crate) fn reindex(ctx: Ctx, path: Option<PathBuf>) -> Result<()> {
     store_free(&layout)?;
 
     let install = path.unwrap_or_else(|| default_install(&layout));
-    let data_dir = install.join("Data").join("data");
+    let data_dir = lightforge_core::standalone::data_dir_in(&install).join("data");
 
     let before: Vec<(String, u64)> = std::fs::read_dir(&data_dir)?
         .flatten()

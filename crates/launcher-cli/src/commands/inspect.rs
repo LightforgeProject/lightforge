@@ -175,7 +175,7 @@ pub(crate) fn content(path: PathBuf, code: ProductCode, locale: String, fdid: Op
     let build_key = info.get(&code, lightforge_core::buildinfo::COL_BUILD_KEY)?;
     println!("build key       {build_key}");
 
-    let build = BuildConfig::load(path.join("Data").join("config"), build_key)
+    let build = BuildConfig::load(lightforge_core::standalone::data_dir_in(&path).join("config"), build_key)
         .context("loading the build config")?;
     println!("build name      {}", build.build_name.as_deref().unwrap_or("(unnamed)"));
 
@@ -297,11 +297,8 @@ pub(crate) fn idx(path: PathBuf) -> Result<()> {
 
     // Accept either spelling so this is usable against an install root
     // or a bare data directory.
-    let dir = if path.join("Data").join("data").is_dir() {
-        path.join("Data").join("data")
-    } else {
-        path.clone()
-    };
+    let in_root = lightforge_core::standalone::data_dir_in(&path).join("data");
+    let dir = if in_root.is_dir() { in_root } else { path.clone() };
 
     let files = idx::discover(&dir).with_context(|| format!("scanning {}", dir.display()))?;
     if files.is_empty() {

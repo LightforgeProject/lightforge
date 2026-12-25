@@ -220,7 +220,7 @@ pub(crate) async fn update_check(ctx: Ctx, path: Option<PathBuf>, code: ProductC
     use lightforge_core::net::Http;
     use lightforge_core::tact::version::{self, Status};
 
-    let install = path.unwrap_or_else(|| layout.wow_install(&code));
+    let install = path.unwrap_or_else(|| layout.game_install(&code));
 
     // Local side: whatever .build.info records, if the product is
     // installed at all. A missing file is "not installed", not a fault.

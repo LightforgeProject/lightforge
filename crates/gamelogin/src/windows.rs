@@ -5,14 +5,20 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::ptr::{null, null_mut};
+use std::time::Duration;
 
 use lightforge_gamelogin::{Request, MAX_REQUEST_BYTES};
-use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE};
 use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation, QueryInformationJobObject,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
     REG_BINARY, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 const LAUNCH_OPTIONS: &str = r"Software\Blizzard Entertainment\Battle.net\Launch Options";
 const TOKEN_VALUE: &str = "WEB_TOKEN";
@@ -22,6 +28,9 @@ const TOKEN_VALUE: &str = "WEB_TOKEN";
 /// `crates/openbnet-gamelogin/src/windows.rs`.
 const ENTROPY: [u8; 16] =
     [0xc8, 0x76, 0xf4, 0xae, 0x4c, 0x95, 0x2e, 0xfe, 0xf2, 0xfa, 0x0f, 0x54, 0x19, 0xc0, 0x9c, 0x43];
+
+/// How long the sign-in stays when the started game cannot be followed.
+const STARTED_WITHIN: Duration = Duration::from_secs(60);
 
 pub fn main() -> ExitCode {
     let Some(path) = std::env::args_os().nth(1) else {
@@ -38,6 +47,7 @@ pub fn main() -> ExitCode {
         eprintln!("lightforge-gamelogin: sign-in not stored: {e}");
     }
 
+    let family = request.is_starter.then(Job::around_this_program);
     let mut game = Command::new(&request.exe);
     game.args(&request.args).stdin(Stdio::null());
     // The client writes its logs relative to the folder it starts in.
@@ -45,6 +55,14 @@ pub fn main() -> ExitCode {
         game.current_dir(dir);
     }
     let ended = game.status();
+    match family {
+        Some(Ok(family)) if ended.is_ok() => family.wait_for_the_rest(),
+        Some(Err(e)) => {
+            eprintln!("lightforge-gamelogin: cannot follow the started game: {e}");
+            std::thread::sleep(STARTED_WITHIN);
+        }
+        _ => {}
+    }
 
     if let Ok(key) = &key {
         key.delete(TOKEN_VALUE);
@@ -110,6 +128,55 @@ fn protect(secret: &[u8]) -> io::Result<Vec<u8>> {
         let encrypted = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
         LocalFree(output.pbData.cast());
         Ok(encrypted)
+    }
+}
+
+/// This program, and everything started from it since.
+struct Job(HANDLE);
+
+impl Job {
+    fn around_this_program() -> io::Result<Self> {
+        // SAFETY: a job needs neither a name nor security attributes.
+        let job = unsafe { CreateJobObjectW(null(), null()) };
+        if job.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = Self(job);
+        // SAFETY: the job is open, and the pseudo handle of this process is
+        // always valid.
+        match unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) } {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok(job),
+        }
+    }
+
+    fn wait_for_the_rest(&self) {
+        while self.programs().is_some_and(|count| count > 1) {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
+    fn programs(&self) -> Option<u32> {
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let size = u32::try_from(size_of_val(&info)).ok()?;
+        // SAFETY: the job is open and `info` has room for `size` bytes.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.0,
+                JobObjectBasicAccountingInformation,
+                (&raw mut info).cast(),
+                size,
+                null_mut(),
+            )
+        };
+        (ok != 0).then_some(info.ActiveProcesses)
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: opened in `around_this_program`, closed once.
+        unsafe { CloseHandle(self.0) };
     }
 }
 

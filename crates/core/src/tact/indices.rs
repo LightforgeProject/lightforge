@@ -256,7 +256,7 @@ pub fn prune_unnamed(install: &Path) -> Result<u64, IndexError> {
         let Ok(cdn_key) = info.get(&code, crate::buildinfo::COL_CDN_KEY) else {
             return Ok(0);
         };
-        let Some(text) = super::config::config_path(&install.join("Data").join("config"), cdn_key)
+        let Some(text) = super::config::config_path(&crate::standalone::data_dir_in(install).join("config"), cdn_key)
             .ok()
             .and_then(|path| std::fs::read_to_string(path).ok())
         else {
@@ -273,7 +273,7 @@ pub fn prune_unnamed(install: &Path) -> Result<u64, IndexError> {
         return Ok(0);
     }
 
-    let dir = install.join("Data").join("indices");
+    let dir = crate::standalone::data_dir_in(install).join("indices");
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),

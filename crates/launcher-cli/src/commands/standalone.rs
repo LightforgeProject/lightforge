@@ -1,7 +1,6 @@
 //! `verify` and `uninstall` for a game with a folder of its own
 //! ([`lightforge_core::standalone`]), and `download` for one of plain files.
 
-use std::path::Path;
 use std::time::Instant;
 
 use lightforge_core::net::Http;
@@ -148,8 +147,7 @@ fn install_dir(ctx: &Ctx, given: Option<PathBuf>, code: &ProductCode) -> Result<
 }
 
 pub(crate) fn not_running(layout: &Layout, game: &Standalone) -> Result<()> {
-    let exe = Path::new(game.executable).file_name().unwrap_or_default();
-    match preflight::games_running(layout).iter().find(|running| exe.eq_ignore_ascii_case(&running.name)) {
+    match preflight::games_running(layout).iter().find(|running| running.name.eq_ignore_ascii_case(game.process())) {
         Some(running) => anyhow::bail!("{} is running (pid {}): close it first", game.folder, running.pid),
         None => Ok(()),
     }

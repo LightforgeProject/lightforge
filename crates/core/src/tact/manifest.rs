@@ -33,6 +33,10 @@ use super::storage::EKey;
 const FULL: &str = "hires";
 const REDUCED: &str = "lowres";
 
+/// The programs of Heroes of the Storm and StarCraft II. Their product
+/// configs ask for it; it looks like an extra, in `HighRes`'s category.
+const PROGRAMS: &str = "code";
+
 /// One tag and the entries it covers.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tag {
@@ -178,6 +182,7 @@ impl TagSet {
             .enumerate()
             .filter(|(_, tag)| {
                 !named(&tag.name)
+                    && tag.name != PROGRAMS
                     && !self.allow.iter().any(|a| a == &tag.name)
                     && !tags.iter().any(|t| t.kind == tag.kind && named(&t.name))
                     && !is_choice(tag.kind)
@@ -811,6 +816,19 @@ mod tests {
         let opted = tags.with_optional(["hires"]);
         assert_eq!(manifest.selected_size(&opted), 9300);
         assert_eq!(manifest.optional_names(&opted), ["hires"]);
+    }
+
+    #[test]
+    fn heroes_programs_are_not_an_extra() {
+        // `hero` 2.57.1.98858, reduced.
+        let bytes = download(
+            &[("Windows", 1, &[0, 1]), ("OSX", 1, &[0, 2]), ("enUS", 3, &[0, 1, 2]), ("code", 16384, &[1, 2])],
+            &[(1, 100, 0), (2, 200, 0), (3, 9000, 0)],
+        );
+        let manifest = DownloadManifest::parse(&bytes).unwrap();
+        let tags = TagSet::parse("Windows enUS speech?:Windows enUS text?");
+        assert_eq!(manifest.selected_size(&tags), 300);
+        assert!(manifest.optional_names(&tags).is_empty());
     }
 
     #[test]

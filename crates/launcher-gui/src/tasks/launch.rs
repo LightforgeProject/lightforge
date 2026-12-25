@@ -170,7 +170,7 @@ pub async fn start_game(
         }
         None => None,
     };
-    let standalone = standalone::of(&code).is_some();
+    let standalone = standalone::of(&code);
     off_runtime("game-start", move || -> Result<_, Problem> {
         let dirs = AppDirs::discover().map_err(|e| Problem::of(&e))?;
         let pin = runs.pin(&config, &layout, &code);
@@ -179,7 +179,7 @@ pub async fn start_game(
         if slot > 1 {
             planned.args = lightforge_core::multibox::prepare(&layout.wtf_dir(&code), slot).map_err(|e| Problem::of(&e))?;
         }
-        if !standalone {
+        if standalone.is_none() {
             back_up_before_launch(&layout, &code);
         }
         let exe = planned.exe.clone();
@@ -195,7 +195,7 @@ pub async fn start_game(
         }) {
             None => (None, None),
             Some(Ok(handoff)) => (Some(handoff), None),
-            Some(Err(e)) if standalone => return Err(Problem::of(&e)),
+            Some(Err(e)) if standalone.is_some() => return Err(Problem::of(&e)),
             Some(Err(e)) => (None, Some(Problem::of(&e).message)),
         };
         let mut launch = planned.command();
@@ -215,7 +215,10 @@ pub async fn start_game(
         crate::trace::mark(format!("launch: spawned {}", exe.display()));
         let session = Instant::now();
 
-        let watch = exe.file_name().map(|n| n.to_string_lossy().into_owned());
+        let watch = match standalone {
+            Some(game) => Some(game.process().to_owned()),
+            None => exe.file_name().map(|n| n.to_string_lossy().into_owned()),
+        };
         let Some(watch) = watch else {
             return reap(child).map(Started::Over);
         };

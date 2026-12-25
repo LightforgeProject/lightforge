@@ -264,7 +264,7 @@ pub(crate) async fn cdn_archive(archive: Option<String>, code: ProductCode, regi
     use lightforge_core::tact::content::{Content, Locale};
     use lightforge_core::tact::storage::Storage;
     let local_build = BuildConfig::load(
-        install.join("Data").join("config"),
+        lightforge_core::standalone::data_dir_in(&install).join("config"),
         &remote.build_config,
     )
     .context("loading the build config from the local install")?;

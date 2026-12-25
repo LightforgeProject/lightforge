@@ -72,6 +72,7 @@ pub fn sign_in(
         exe: layout.windows_path(&launch.exe),
         // What the official client starts the game with.
         args: ["-launcherlogin", "-uid", code.as_str()].map(str::to_owned).into(),
+        is_starter: false,
     };
     hand_over(launch, helper, layout, request)
 }
@@ -100,6 +101,7 @@ fn other_request(exe: String, code: &ProductCode, account: &GameAccount, locale:
         settings: settings(&account.region, &account.name, locale),
         exe,
         args: own.iter().chain(&["-uid", uid]).map(|&argument| argument.to_owned()).collect(),
+        is_starter: game.is_some_and(standalone::Standalone::is_started_by_another),
     }
 }
 
@@ -182,6 +184,12 @@ mod tests {
         let hearthstone = ProductCode::from("hsb".to_owned());
         let request = other_request(r"E:\Hearthstone.exe".into(), &hearthstone, &account, "deDE", &token);
         assert_eq!(request.args, ["-launch", "-uid", "hs_beta"]);
+        assert!(!request.is_starter);
+
+        let heroes = ProductCode::from("hero".to_owned());
+        let request = other_request(r"E:\Support64\HeroesSwitcher_x64.exe".into(), &heroes, &account, "deDE", &token);
+        assert_eq!(request.args, ["-sso=1", "-launch", "-uid", "heroes"]);
+        assert!(request.is_starter);
     }
 
     #[test]
@@ -204,6 +212,7 @@ mod tests {
             settings: BTreeMap::new(),
             exe: r"D:\_retail_\Wow.exe".into(),
             args: vec!["-uid".into(), "wow".into()],
+            is_starter: false,
         };
         let file = write(dir.path(), &request).unwrap();
         let path = file.path().to_path_buf();

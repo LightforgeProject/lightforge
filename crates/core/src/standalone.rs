@@ -42,10 +42,15 @@ pub struct Standalone {
     pub subfolder: &'static str,
     /// Below the game's folder.
     pub executable: &'static str,
+    /// The program that is the game, where the executable only starts it and
+    /// ends.
+    started: Option<&'static str>,
     /// What an uninstall deletes there. The rest is the player's.
     owned: &'static [&'static str],
     /// Its data is in a CASC store of its own, not in plain files.
     pub store: bool,
+    /// The folder of that store.
+    data: &'static str,
     /// Its one account plays in the region the launcher names, not in the
     /// account's.
     regional: bool,
@@ -60,8 +65,10 @@ const GAMES: &[Standalone] = &[
         folder: "Warcraft I Remastered",
         subfolder: ".",
         executable: "x86/Warcraft.exe",
+        started: None,
         owned: &["Data", "x86"],
         store: false,
+        data: "Data",
         regional: false,
     },
     Standalone {
@@ -71,6 +78,7 @@ const GAMES: &[Standalone] = &[
         folder: "Hearthstone",
         subfolder: ".",
         executable: "Hearthstone.exe",
+        started: None,
         owned: &[
             "Data", "DBF", "Hearthstone_Data", "Logs", "Mono", "MonoBleedingEdge", "Update", "Updates",
             "Strings", "webviewsupport.cef904430", "token_fetcher", "Imprint", ".agent.db", ".build.db",
@@ -89,6 +97,7 @@ const GAMES: &[Standalone] = &[
             "D3D12", "vcruntime140_1.dll",
         ],
         store: false,
+        data: "Data",
         regional: false,
     },
     Standalone {
@@ -98,6 +107,7 @@ const GAMES: &[Standalone] = &[
         folder: "Diablo II Resurrected",
         subfolder: ".",
         executable: "D2R.exe",
+        started: None,
         owned: &[
             "Data",
             "BlizzardError.exe",
@@ -112,6 +122,7 @@ const GAMES: &[Standalone] = &[
             "D2R_loader.dll",
         ],
         store: true,
+        data: "Data",
         regional: true,
     },
     Standalone {
@@ -121,6 +132,7 @@ const GAMES: &[Standalone] = &[
         folder: "Diablo IV",
         subfolder: ".",
         executable: "Diablo IV.exe",
+        started: None,
         owned: &[
             "BlizzardBrowser", "BlizzardError", "D3D12", "Data", "GPUCache", "bink2w64.dll", "BuildRevision.txt",
             "CUESDK.x64_2015.dll", "curl-ca-bundle.crt", "d3d12on7.dll", "Diablo IV.exe", "Diablo IV Launcher.exe",
@@ -137,6 +149,7 @@ const GAMES: &[Standalone] = &[
             "xess_sdk_license.txt",
         ],
         store: true,
+        data: "Data",
         // One world for all regions: its account says `GLOBAL`, and so does the launcher.
         regional: false,
     },
@@ -147,6 +160,7 @@ const GAMES: &[Standalone] = &[
         folder: "Diablo III",
         subfolder: ".",
         executable: "x64/Diablo III64.exe",
+        started: None,
         owned: &[
             "Bnet", "Data", "Data_D3", "InspectorReporter", "Logs", "Updates", "x64", "Scene", "Versions",
             "Diablo III.mfil", "Diablo III.pfil", "Diablo III.tfil", "D3Debug.txt", ".agent.db", ".build.db",
@@ -179,6 +193,7 @@ const GAMES: &[Standalone] = &[
             "TechSupport.url",
         ],
         store: true,
+        data: "Data",
         // It has an account in every region, of which the web site lists only the US one.
         regional: true,
     },
@@ -189,6 +204,7 @@ const GAMES: &[Standalone] = &[
         folder: "Warcraft III",
         subfolder: "_retail_",
         executable: "_retail_/x86_64/Warcraft III.exe",
+        started: None,
         owned: &[
             "Data", "Warcraft III Launcher.exe",
             // Battle.net's own, where it did the install.
@@ -196,6 +212,39 @@ const GAMES: &[Standalone] = &[
             "_retail_/.flavor.info", "_retail_/x86", "_retail_/x86_64",
         ],
         store: true,
+        data: "Data",
+        regional: false,
+    },
+    Standalone {
+        code: "hero",
+        uid: "heroes",
+        // The first is what its config has for a start with a sign-in.
+        arguments: &["-sso=1", "-launch"],
+        folder: "Heroes of the Storm",
+        subfolder: ".",
+        executable: "Support64/HeroesSwitcher_x64.exe",
+        started: Some("HeroesOfTheStorm_x64.exe"),
+        owned: &[
+            "HeroesData", "Mods", "Support", "Support64", "Versions", ".agent.db", ".patch.result", ".build.db",
+            "Heroes of the Storm.exe", "Blizzard All-Stars.exe", "Blizzard All-Stars Editor.exe", "Launcher.db",
+            "maps/Heroes/(10)TryMeMode.StormMap", "SetupWin.mpq",
+        ],
+        store: true,
+        data: "HeroesData",
+        // Its progress is kept per region, as Diablo III's.
+        regional: true,
+    },
+    Standalone {
+        code: "w2r",
+        uid: "w2r",
+        arguments: &[],
+        folder: "Warcraft II Remastered",
+        subfolder: ".",
+        executable: "x86/Warcraft II.exe",
+        started: None,
+        owned: &["Data", "x86"],
+        store: false,
+        data: "Data",
         regional: false,
     },
 ];
@@ -218,6 +267,17 @@ pub fn cdn_code(code: &ProductCode) -> Option<ProductCode> {
 /// Whether `code` is a standalone game without a CASC store.
 pub fn is_plain_files(code: &ProductCode) -> bool {
     of(code).is_some_and(|game| !game.store)
+}
+
+/// The folder in an install that `code`'s CASC store is in.
+pub fn data_dir(code: &ProductCode) -> &'static str {
+    of(code).map_or("Data", |game| game.data)
+}
+
+/// [`data_dir`] of whichever game is in `install`.
+pub fn data_dir_in(install: &Path) -> PathBuf {
+    let own = GAMES.iter().map(|game| game.data).find(|data| *data != "Data" && install.join(data).is_dir());
+    install.join(own.unwrap_or("Data"))
 }
 
 /// The standalone games that have a folder in `library`, whoever put it there.
@@ -470,6 +530,16 @@ pub struct Removal {
 }
 
 impl Standalone {
+    /// The file name the running game goes by.
+    pub fn process(&self) -> &'static str {
+        self.started.unwrap_or_else(|| self.executable.rsplit('/').next().unwrap_or(self.executable))
+    }
+
+    /// Whether the executable ends once the game itself is up.
+    pub fn is_started_by_another(&self) -> bool {
+        self.started.is_some()
+    }
+
     /// The region to sign in to, `None` for the account's own.
     pub fn play_region(&self, configured: Region) -> Option<&'static str> {
         self.regional.then(|| region_name(configured))
@@ -614,6 +684,53 @@ mod tests {
         }
     }
 
+    /// `hero` as the US CDN served it on 2026-12-25.
+    #[test]
+    fn heroes_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("hero".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/hero.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "ngdp");
+        assert_eq!(text("/all/config/data_dir"), format!("{}/", game.data));
+        assert_eq!(text("/all/config/form/game_dir/dirname"), game.folder);
+        assert_eq!(text("/platform/win/config/binaries/game/relative_path"), game.executable);
+        assert!(text("/platform/win/config/binaries/game/regex").contains("HeroesOfTheStorm_x64"));
+        assert_eq!(game.process(), "HeroesOfTheStorm_x64.exe");
+        let sso = text("/all/config/opaque_product_specific/sso_launch_argument");
+        assert_eq!(game.arguments, [sso, text("/platform/win/config/binaries/game/launch_arguments/0")]);
+        let steps = config.pointer("/platform/win/config/uninstall").and_then(Value::as_array).unwrap();
+        for list in ["/delete_folder/relative_paths", "/delete_file/relative_paths"] {
+            let deleted = steps.iter().find_map(|step| step.pointer(list)).and_then(Value::as_array).unwrap();
+            for path in deleted.iter().map(|path| path.as_str().unwrap()) {
+                assert!(path == ".build.info" || game.owned.contains(&path), "{path}");
+            }
+        }
+    }
+
+    /// `w2r` as the US CDN served it on 2026-12-25.
+    #[test]
+    fn warcraft_2_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("w2r".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/w2r.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "containerless ngdp");
+        assert_eq!(text("/all/config/form/game_dir/dirname"), game.folder);
+        assert_eq!(text("/platform/win/config/binaries/game/relative_path"), game.executable);
+        assert_eq!(game.process(), "Warcraft II.exe");
+        let steps = config.pointer("/platform/win/config/uninstall").and_then(Value::as_array).unwrap();
+        let deleted = steps.iter().find_map(|step| step.pointer("/delete_folder/relative_paths")).unwrap();
+        assert_eq!(deleted, &serde_json::json!(game.owned));
+    }
+
+    #[test]
+    fn a_store_is_found_under_the_name_its_game_gives_it() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(data_dir_in(dir.path()), dir.path().join("Data"));
+        std::fs::create_dir(dir.path().join("HeroesData")).unwrap();
+        assert_eq!(data_dir_in(dir.path()), dir.path().join("HeroesData"));
+        assert_eq!(data_dir(&ProductCode::Retail), "Data");
+    }
+
     #[test]
     fn removing_warcraft_3_leaves_no_empty_folder_and_no_file_of_the_players_missing() {
         let game = of(&ProductCode::from("w3".to_owned())).unwrap();
@@ -674,11 +791,12 @@ mod tests {
     }
 
     #[test]
-    fn only_diablo_2_and_3_are_told_where_to_play() {
+    fn games_with_progress_per_region_are_told_where_to_play() {
         let region = |code: &str, region| of(&ProductCode::from(code.to_owned())).unwrap().play_region(region);
         assert_eq!(region("osi", Region::Us), Some("US"));
         assert_eq!(region("osi", Region::Tw), Some("KR"));
         assert_eq!(region("d3", Region::Eu), Some("EU"));
+        assert_eq!(region("hero", Region::Eu), Some("EU"));
         assert_eq!(region("w1r", Region::Us), None);
         assert_eq!(region("w3", Region::Us), None);
         assert_eq!(region("hsb", Region::Us), None);
@@ -687,7 +805,7 @@ mod tests {
 
     #[test]
     fn world_of_warcraft_and_untried_games_are_not_standalone() {
-        for code in ["wow", "wowf", "osit", "w2r", "w3t"] {
+        for code in ["wow", "wowf", "osit", "s2", "w3t"] {
             assert_eq!(of(&ProductCode::from(code.to_owned())), None, "{code}");
         }
     }

@@ -81,7 +81,7 @@ pub async fn deep_scan(
 ) -> Result<lightforge_core::tact::verify::Report, String> {
     tokio::task::spawn_blocking(move || {
         tracing::info!("deep scan of {} started", code.as_str());
-        let report = lightforge_core::tact::verify::deep_scan(layout.wow_install(&code), &cancel, |progress| {
+        let report = lightforge_core::tact::verify::deep_scan(layout.game_install(&code), &cancel, |progress| {
             let _ = tx.send(progress);
         })
         .map_err(|e| chain(&e));
@@ -118,7 +118,7 @@ pub async fn repair(
         if !lightforge_core::preflight::scan(&layout).is_empty() {
             return Err(Unrepaired::InUse);
         }
-        let data_dir = layout.wow_install(&code).join("Data").join("data");
+        let data_dir = standalone::data_dir_in(&layout.game_install(&code)).join("data");
         let repaired = lightforge_core::tact::verify::repair_unchanged(&data_dir, &report)
             .map_err(|e| Unrepaired::Failed(chain(&e)));
         match &repaired {
@@ -229,8 +229,7 @@ pub(super) async fn remove_standalone(
     game: &'static Standalone,
 ) -> Result<u64, Problem> {
     tokio::task::spawn_blocking(move || {
-        let exe = std::path::Path::new(game.executable).file_name().unwrap_or_default();
-        if lightforge_core::preflight::games_running(&layout).iter().any(|p| exe.eq_ignore_ascii_case(&p.name)) {
+        if lightforge_core::preflight::games_running(&layout).iter().any(|p| p.name.eq_ignore_ascii_case(game.process())) {
             return Err(format!("close {} first", game.folder).into());
         }
         let dest = layout.game_install(&code);

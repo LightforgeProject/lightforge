@@ -252,15 +252,13 @@ pub(crate) fn archive_id_of(name: &str) -> Option<u16> {
     digits.parse().ok()
 }
 
-/// Accept an install root, a `Data` directory, or `Data/data` itself.
+/// Accept an install root, its `Data` directory, or `Data/data` itself.
 pub(crate) fn resolve_data_dir(path: &Path) -> PathBuf {
-    for suffix in [["Data", "data"].as_slice(), ["data"].as_slice(), [].as_slice()] {
-        let candidate = suffix.iter().fold(path.to_path_buf(), |p, s| p.join(s));
-        if candidate.is_dir() && has_index(&candidate) {
-            return candidate;
-        }
-    }
-    path.join("Data").join("data")
+    let in_root = crate::standalone::data_dir_in(path).join("data");
+    [in_root.clone(), path.join("data"), path.to_path_buf()]
+        .into_iter()
+        .find(|candidate| candidate.is_dir() && has_index(candidate))
+        .unwrap_or(in_root)
 }
 
 fn has_index(dir: &Path) -> bool {

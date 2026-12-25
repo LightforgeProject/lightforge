@@ -57,7 +57,7 @@ pub async fn execute(
         Err(source) => return Err(InstallError::Unwritable { dir: dest.to_path_buf(), source }),
     }
 
-    let mut writer = StoreWriter::create(dest.join("Data").join("data"))?;
+    let mut writer = StoreWriter::create(dest.join(crate::standalone::data_dir(code)).join("data"))?;
     // Before the first byte: a cancel later removes this build's data by it.
     if !options.stage {
         crate::tact::staged::begin_fetch(

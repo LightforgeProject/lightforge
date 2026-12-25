@@ -3225,6 +3225,14 @@ fn warcraft_1s_page_menu_and_settings_draw() {
     let _ = app.game_settings_card(app.game_settings.as_ref().unwrap());
 }
 
+#[tokio::test]
+async fn a_deep_scan_of_diablo_2_reads_its_own_store() {
+    let (app, _scratch) = signed_in_app();
+    let (tx, _rx) = tokio::sync::watch::channel(Default::default());
+    let error = tasks::deep_scan(app.layout.clone(), osi(), Cancel::new(), tx).await.unwrap_err();
+    assert!(error.contains("Diablo II Resurrected"), "{error}");
+}
+
 #[test]
 fn scan_and_repair_reads_diablo_2s_store_and_only_downloads_warcraft_1() {
     let (mut app, _scratch) = signed_in_app();
