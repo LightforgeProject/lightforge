@@ -2553,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "lightforge-bnet"
-version = "1.0.0-beta.15"
+version = "1.0.0-beta.16"
 dependencies = [
  "futures-util",
  "getrandom 0.4.3",
@@ -2576,7 +2576,7 @@ dependencies = [
 
 [[package]]
 name = "lightforge-cli"
-version = "1.0.0-beta.15"
+version = "1.0.0-beta.16"
 dependencies = [
  "anyhow",
  "clap",
@@ -2590,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "lightforge-core"
-version = "1.0.0-beta.15"
+version = "1.0.0-beta.16"
 dependencies = [
  "blte",
  "directories",
@@ -2621,7 +2621,7 @@ dependencies = [
 
 [[package]]
 name = "lightforge-gamelogin"
-version = "1.0.0-beta.15"
+version = "1.0.0-beta.16"
 dependencies = [
  "serde",
  "serde_json",
@@ -2630,7 +2630,7 @@ dependencies = [
 
 [[package]]
 name = "lightforge-gui"
-version = "1.0.0-beta.15"
+version = "1.0.0-beta.16"
 dependencies = [
  "ashpd",
  "base64",
