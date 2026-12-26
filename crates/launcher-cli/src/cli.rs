@@ -110,7 +110,41 @@ pub(crate) enum Command {
         /// Print what would run and exit.
         #[arg(long)]
         dry_run: bool,
+        /// Start the game signed in, after `account-sign-in`.
+        #[arg(long, hide = true, conflicts_with = "dry_run")]
+        signed_in: bool,
+        /// Which World of Warcraft account to play on, e.g. `WoW1` or
+        /// `WoW1 (EU)`. Needed only when there are several and none was picked
+        /// in Lightforge.
+        #[arg(long, hide = true, requires = "signed_in")]
+        wow_account: Option<String>,
     },
+    /// Sign Lightforge itself in to Battle.net, and keep that in the keyring.
+    #[command(hide = true)]
+    AccountSignIn {
+        /// Use a Chrome or Chromium window with a throw-away profile instead
+        /// of the default browser.
+        #[arg(long)]
+        window: bool,
+        /// Go ahead although Blizzard's licence agreement forbids it and the
+        /// account could be suspended.
+        #[arg(long)]
+        accept_risk: bool,
+    },
+    /// List the game accounts of whoever is signed in.
+    #[command(hide = true)]
+    AccountGames,
+    /// Ask whether Blizzard's login server gives out a sign-in for a game.
+    /// It is thrown away unshown.
+    #[command(hide = true)]
+    AccountToken {
+        /// Product code, e.g. `w1r`.
+        #[arg(value_parser = commands::product_code)]
+        product: ProductCode,
+    },
+    /// Delete the sign-in from the keyring.
+    #[command(hide = true)]
+    AccountSignOut,
     /// Clean the prefix up the way a launch would, without launching anything.
     Preflight {
         /// Proton build whose `wineserver` shuts the prefix down.
@@ -164,8 +198,10 @@ pub(crate) enum Command {
         archive: Option<String>,
         #[arg(long, default_value = "wow", value_parser = commands::product_code)]
         product: ProductCode,
-        #[arg(long, default_value = "eu")]
-        region: String,
+        /// Blizzard region. Default: the one the game logs into, else
+        /// `region` in config.toml.
+        #[arg(long)]
+        region: Option<Region>,
         /// How many entries to fetch and verify.
         #[arg(long, default_value_t = 5)]
         fetch: usize,
@@ -180,8 +216,10 @@ pub(crate) enum Command {
         /// Product code, e.g. `wow`.
         #[arg(long, default_value = "wow", value_parser = commands::product_code)]
         product: ProductCode,
-        #[arg(long, default_value = "eu")]
-        region: String,
+        /// Blizzard region. Default: the one the game logs into, else
+        /// `region` in config.toml.
+        #[arg(long)]
+        region: Option<Region>,
         /// Hash to fetch. Defaults to the current build config.
         hash: Option<String>,
         /// Where the hash lives: `config`, `data` or `patch`.
@@ -193,15 +231,18 @@ pub(crate) enum Command {
     },
     /// Download a product from Blizzard's CDN into a CASC store.
     Download {
-        /// Install root to build. Created if absent.
-        dest: PathBuf,
+        /// Install root to build. Created if absent. Default: the game's own
+        /// install, which is then registered with Battle.net as the GUI does.
+        dest: Option<PathBuf>,
         #[arg(long, default_value = "wow", value_parser = commands::product_code)]
         product: ProductCode,
-        #[arg(long, default_value = "eu")]
-        region: String,
-        /// Locale to install, e.g. `enUS`.
-        #[arg(long, default_value = "enUS")]
-        locale: String,
+        /// Blizzard region. Default: the one the game logs into, else
+        /// `region` in config.toml.
+        #[arg(long)]
+        region: Option<Region>,
+        /// Locale to install, e.g. `enUS`. Default: the game's in config.toml.
+        #[arg(long)]
+        locale: Option<String>,
         /// Flavor directory the install files go in. Default: the one the
         /// product config names, e.g. `_forever_` for `wowf`.
         #[arg(long)]
@@ -242,12 +283,12 @@ pub(crate) enum Command {
         checkpoint_mib: u64,
         /// With `--dry-run`, list the install-manifest files this build would
         /// extract, and where each would land.
-        #[arg(long)]
+        #[arg(long, requires = "dry_run")]
         show_install: bool,
         /// Trip the cancel token after this many seconds, the same path the
         /// GUI's pause button takes. For measuring how long a pause takes to
         /// come to rest.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "dry_run")]
         cancel_after: Option<u64>,
     },
     #[command(hide = true)]
@@ -258,8 +299,10 @@ pub(crate) enum Command {
         dest: PathBuf,
         #[arg(long, default_value = "wow", value_parser = commands::product_code)]
         product: ProductCode,
-        #[arg(long, default_value = "eu")]
-        region: String,
+        /// Blizzard region. Default: the one the game logs into, else
+        /// `region` in config.toml.
+        #[arg(long)]
+        region: Option<Region>,
         #[arg(long, default_value = "enUS")]
         locale: String,
         #[arg(long)]
@@ -408,6 +451,10 @@ pub(crate) enum Command {
     Verify {
         /// Install to check. Defaults to the configured one.
         path: Option<PathBuf>,
+        /// A game with a folder of its own, e.g. `w1r` or `osi`: its files are
+        /// hashed, and its store checked if it has one. Default: World of Warcraft.
+        #[arg(long, value_parser = commands::product_code)]
+        product: Option<ProductCode>,
         /// Also hash every stored byte against its chunk table and key. Reads
         /// the whole store, minutes rather than seconds, and is safe while
         /// the game runs.
@@ -465,8 +512,10 @@ pub(crate) enum Command {
         /// `.build.info` lists for `--product`.
         #[arg(long)]
         build_key: Option<String>,
-        #[arg(long, default_value = "eu")]
-        region: String,
+        /// Where to look `--build-key` up. Default: the one the game logs
+        /// into, else `region` in config.toml.
+        #[arg(long, requires = "build_key")]
+        region: Option<Region>,
         /// Install root. Defaults to the managed WoW install.
         #[arg(long)]
         path: Option<PathBuf>,
@@ -563,8 +612,9 @@ pub(crate) enum Command {
     /// There is no listing endpoint any more, so this asks about a built-in
     /// list of candidate codes and reports what answers.
     Products {
-        #[arg(long, default_value = "eu")]
-        region: String,
+        /// Blizzard region. Default: `region` in config.toml.
+        #[arg(long)]
+        region: Option<Region>,
         /// Extra codes to probe beyond the built-in list.
         #[arg(long = "code", value_name = "CODE")]
         codes: Vec<String>,
@@ -590,8 +640,10 @@ pub(crate) enum Command {
         /// Product code, e.g. `wow` or `wow_classic_era`.
         #[arg(long, default_value = "wow", value_parser = commands::product_code)]
         product: ProductCode,
-        #[arg(long, default_value = "eu")]
-        region: String,
+        /// Blizzard region. Default: the one the game logs into, else
+        /// `region` in config.toml.
+        #[arg(long)]
+        region: Option<Region>,
         /// Skip the version service and report what the disk alone implies.
         #[arg(long)]
         offline: bool,
@@ -603,9 +655,10 @@ pub(crate) enum Command {
         /// Product code, e.g. `wow`.
         #[arg(long, default_value = "wow", value_parser = commands::product_code)]
         product: ProductCode,
-        /// Blizzard region to ask.
-        #[arg(long, default_value = "eu")]
-        region: String,
+        /// Blizzard region. Default: the one the game logs into, else
+        /// `region` in config.toml.
+        #[arg(long)]
+        region: Option<Region>,
     },
     #[command(hide = true)]
     /// Resolve files through an install's root and encoding manifests.
@@ -654,4 +707,36 @@ pub(crate) enum Command {
         #[arg(long)]
         version: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    fn parses(args: &[&str]) -> bool {
+        Cli::try_parse_from(std::iter::once("lightforge").chain(args.iter().copied())).is_ok()
+    }
+
+    #[test]
+    fn every_argument_reference_names_a_real_argument() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn show_install_is_refused_without_dry_run() {
+        assert!(!parses(&["download", "--show-install"]));
+        assert!(parses(&["download", "--show-install", "--dry-run"]));
+    }
+
+    #[test]
+    fn cancel_after_is_refused_with_dry_run() {
+        assert!(!parses(&["download", "--dry-run", "--cancel-after", "5"]));
+    }
+
+    #[test]
+    fn reclaim_region_is_refused_without_a_build_key() {
+        assert!(!parses(&["reclaim", "--product", "wow", "--region", "us"]));
+        assert!(parses(&["reclaim", "--product", "wow", "--region", "us", "--build-key", "abc"]));
+    }
 }

@@ -4,17 +4,17 @@ use crate::*;
 
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
-    Refreshed(ProductCode, Box<Refreshed>),
+    /// The product, which [`Lightforge::reload`] this answers, and the answer.
+    Refreshed(ProductCode, u64, Box<Refreshed>),
     Themed(ProductCode, Box<tasks::Themed>),
     /// Open the Battle.net client on its own, the other-titles path.
     OpenBattleNet,
     /// Show or hide the download manager.
     ToggleManager,
-    /// Show or hide the catalog of products that could be added.
-    ToggleBrowse,
+    GamesFilter(GamesFilter),
     ToggleStrip,
     ToggleHints,
-    /// What Battle.net reports as installed, for the catalog's labels.
+    /// What [`tasks::installed_versions`] found.
     InstalledVersions(HashMap<String, String>),
     /// Time to look at Agent's registry again; see [`RegistryWatch`].
     RegistryPoll,
@@ -147,6 +147,10 @@ pub(crate) enum Message {
     ResizeTraced(iced::Size),
     /// The optimistic, cache-only paint that precedes [`Message::Themed`].
     CachedTheme(ProductCode, Box<tasks::Themed>),
+    /// A frame of the fade from one game's art to the next.
+    ArtFrame,
+    /// What is installed, ahead of the version service's half.
+    LocalRead(ProductCode, u64, Box<Local>),
     Primary,
     Tick,
     Downloaded(ProductCode, Result<Box<Complete>, Problem>),
@@ -249,6 +253,8 @@ pub(crate) enum Message {
     ReportContact(String),
     /// What the report is about, which also decides what a bug carries.
     ReportCategory(report::Category),
+    /// What the picked category attaches, read off disk.
+    ReportAttached(report::Category, String),
     ReportSend,
     /// Whether it actually left the machine.
     ReportSent(bool),
@@ -264,9 +270,8 @@ pub(crate) enum Message {
     Tweak(Scope, Tweak, bool),
     /// The environment-variable editor was typed in.
     EnvEdit(Scope, iced::widget::text_editor::Action),
-    /// Typing in the env editor or the launch options paused; the number says
-    /// after which edit.
-    EnvSettled(u64),
+    /// Typing in a setting paused; the number says after which edit.
+    TypingPaused(u64),
     /// The launch options in Game Settings were typed in.
     LaunchOptionsTyped(String),
     /// Typing in the folder to move the Wine prefix to.
@@ -308,13 +313,13 @@ pub(crate) enum Message {
     /// Work out what deleting the texture pack would free, then ask.
     DeleteTextures,
     /// What deleting an optional download's files would free.
-    OptionalPlanned(Result<Box<lightforge_core::tact::reclaim::Reclaim>, String>),
+    OptionalPlanned(ProductCode, Result<Box<lightforge_core::tact::reclaim::Reclaim>, String>),
     /// Leave the files an option fetched where they are.
     KeepOptional,
     /// Delete the files the question was asked about.
     RemoveOptional,
     /// The deletion finished, with the bytes it freed.
-    OptionalRemoved(Result<u64, Problem>),
+    OptionalRemoved(ProductCode, Result<u64, Problem>),
     /// The cog beside the primary button.
     ToggleGear,
     /// The cog's "Show in Explorer": the game's folder in the file manager.
@@ -382,6 +387,12 @@ pub(crate) enum Message {
     PinDefaultProton(ProtonChoice),
     /// The build Battle.net and Agent launch under.
     PinBattleNetProton(ProtonChoice),
+    /// Ask whether to remove the client Lightforge's own sign-in replaces.
+    AskUninstallClient,
+    UninstallClientDismiss,
+    UninstallClientConfirm,
+    /// The bytes it freed.
+    ClientUninstalled(Result<u64, Problem>),
     /// One product's own pin; the Proton page lists every game.
     PinProductProton(ProductCode, ProtonChoice),
     /// The download cap field changed.
@@ -403,6 +414,25 @@ pub(crate) enum Message {
     BattleNetInBackground(bool),
     /// Whether closing Lightforge closes everything in the prefix.
     ClosePrefixOnExit(bool),
+    /// Whether Lightforge may sign in to Battle.net itself. On asks first.
+    OwnLogin(bool),
+    OwnLoginAccept,
+    OwnLoginDecline,
+    /// Whether the keyring holds a sign-in.
+    AccountChecked(Result<bool, Problem>),
+    AccountSignIn(lightforge_bnet::Method),
+    AccountSignInCancel,
+    AccountSignedIn(Result<(), Problem>),
+    /// Time to renew the saved sign-in.
+    AccountRefresh,
+    /// Read the games and World of Warcraft accounts again.
+    AccountRead,
+    /// `None` when Battle.net no longer takes the saved sign-in.
+    AccountsRead(Result<Option<tasks::AccountGames>, Problem>),
+    AccountSignOut,
+    AccountSignedOut(Result<(), Problem>),
+    /// The play card's account dropdown.
+    WowAccountPicked(WowAccount),
     /// Restart now, for the mode just switched.
     ModeRestart,
     /// Not now: the mode just switched applies without a restart.
@@ -502,9 +532,9 @@ pub(crate) enum Message {
     ExportAddons,
     /// Put the built token on the clipboard.
     CopyExport,
-    /// Typing in the export box. Kept so the field can be selected and copied
-    /// from; the token is rebuilt by Export, never by editing.
-    ExportEdited(String),
+    /// Typing in the export box, which changes nothing. The field takes input
+    /// so it can be selected and copied from; only Export makes the token.
+    ExportEdited,
     /// Show the product's AddOns folder in the file manager.
     OpenAddonsDir,
     AddonRemoved(Result<Vec<String>, String>),
@@ -547,7 +577,7 @@ pub(crate) enum Message {
     /// Something pressed in Game Settings that belongs to the page behind
     /// it: the popup closes, then the message runs as if sent from there.
     FromGameSettings(Box<Message>),
-    BackupsListed(Result<Vec<lightforge_core::backup::Backup>, String>),
+    BackupsListed(ProductCode, Result<Vec<lightforge_core::backup::Backup>, String>),
     BackupNow,
     AskRestore(PathBuf),
     /// Delete was pressed on a backup; it waits for its confirmation.
@@ -557,7 +587,7 @@ pub(crate) enum Message {
     /// Restore the asked-about backup: every account, or the one named.
     ConfirmRestore(Option<String>),
     ConfirmDeleteBackup,
-    BackupFinished(Result<String, String>),
+    BackupFinished(ProductCode, Result<String, String>),
     /// Open the detail view for one addon: provider, id, name, and the build
     /// whose changelog to show (the newest when `None`).
     ShowAddonDetail(String, String, String, Option<String>),
@@ -583,7 +613,7 @@ pub(crate) enum Message {
     /// Search Browse for an addon by name: a missing dependency.
     FindAddon(String),
     RunSearch,
-    SearchDone(Box<addonwork::SearchOutcome>),
+    SearchDone(ProductCode, Box<addonwork::SearchOutcome>),
     InstallAddon(String, String),
     CheckAddonUpdates,
     AddonUpdatesChecked(ProductCode, Result<Vec<lightforge_core::addons::manage::UpdateStatus>, String>),
@@ -693,7 +723,7 @@ impl std::fmt::Display for BranchChoice {
         match self.configured {
             true => f.write_str(name),
             // In words: pick_list cannot style one entry.
-            false => write!(f, "{name} — add"),
+            false => write!(f, "{name}: add"),
         }
     }
 }

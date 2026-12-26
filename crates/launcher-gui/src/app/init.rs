@@ -3,9 +3,8 @@
 use crate::*;
 
 impl Lightforge {
-    /// The state the first frame draws: the config, the layout it resolves
-    /// to, and everything built from those. Nothing is started here.
-    /// The app's state from `dirs`: the user's own, or a test's scratch.
+    /// The state the first frame draws, from `dirs`: the user's own, or a
+    /// test's scratch. Nothing is started here.
     pub(crate) fn load_state(dirs: Option<AppDirs>) -> Self {
         // Missing: a first run. Unloadable: stop, not save defaults over it.
         let loaded = dirs.as_ref().map(|d| Config::load_or_default(&d.config_file()));
@@ -21,7 +20,9 @@ impl Lightforge {
             _ => Config::with_default_products(),
         };
         // Seeded for an older config, not saved (`Config::ensure_libraries`).
-        let _ = config.ensure_libraries();
+        if let Err(e) = config.ensure_libraries() {
+            tracing::warn!("could not seed the storage libraries: {}", chain(&e));
+        }
         let config = config;
         // Honours `blizzard_root`, the same way the CLI does.
         let layout = config.layout().unwrap_or_else(|e| {
@@ -34,7 +35,7 @@ impl Lightforge {
             config.products.len(),
             layout.libraries().all().len(),
         );
-        let bnet_icon = layout.battle_net_icon().and_then(|path| art::try_mark(&path));
+        let bnet_icon = layout.battle_net_icon().and_then(tasks::Mark::try_decode);
         // Opened at the chosen size before the screen is known; `fit_window`
         // shrinks it once it is, if it has to.
         let ui_scale = match fit::owned() || config.steamos_use == Some(SteamOsUse::Console) {
@@ -69,6 +70,7 @@ impl Lightforge {
             .map(|dirs| Pipeline::new(config.asset_origin(), Store::new(dirs.asset_cache_dir())));
 
         let limit_input = config.download_limit_mbps.map(|v| v.to_string()).unwrap_or_default();
+        let download_limit = lightforge_core::tact::download::RateLimit::new(config.download_limit_bytes());
         Self {
             layout,
             dirs,
@@ -85,9 +87,11 @@ impl Lightforge {
             remote: None,
             bgdl: None,
             branding: None,
+            art_fade: None,
+            seen: HashMap::new(),
             queue: Vec::new(),
             manager_open: false,
-            browse_open: false,
+            games_filter: GamesFilter::All,
             strip_open: false,
             tile_menu: None,
             tile_hover: None,
@@ -124,6 +128,10 @@ impl Lightforge {
             quitting_client: false,
             quit_client_dialog: None,
             mode_restart: None,
+            account: Account::default(),
+            account_problem: None,
+            own_login_risk: false,
+            uninstall_client_dialog: None,
             scan_rx: None,
             scan_sample: lightforge_core::tact::verify::Progress::default(),
             scanning: false,
@@ -160,6 +168,7 @@ impl Lightforge {
             setup_running: false,
             setup_after_proton: false,
             limit_input,
+            download_limit,
             bnet_limit_input: String::new(),
             proton_notice: None,
             tested_proton_asked: false,
@@ -191,6 +200,7 @@ impl Lightforge {
             diagnostics: Diagnostics::default(),
             delete_after_cancel: Vec::new(),
             discarding: None,
+            removing_textures: None,
             launching: None,
             playing: Vec::new(),
             stop_dialog: None,
@@ -208,11 +218,16 @@ impl Lightforge {
             unused: HashMap::new(),
             library_empty: false,
             drive_states: HashMap::new(),
+            drive_free: HashMap::new(),
             tools: HostTools::detect(),
             env_editor: iced::widget::text_editor::Content::new(),
             bnet_env_editor: iced::widget::text_editor::Content::new(),
-            env_edits: 0,
-            env_unsaved: false,
+            env_unused: Vec::new(),
+            bnet_env_unused: Vec::new(),
+            typed_edits: 0,
+            refreshes: 0,
+            config_unsaved: false,
+            bnet_limit_unsaved: false,
             addons: addonwork::Listing::default(),
             token_input: String::new(),
             addon_filter: String::new(),
@@ -264,14 +279,8 @@ impl Lightforge {
         self.restore_queue();
 
         // What is provisioned decides which screen opens.
-        let probe = Task::perform(
-            provision::status(self.layout.clone(), self.config.clone()),
-            |status| Message::SetupStatus(status.map(Box::new)),
-        );
-        let installed = Task::perform(
-            tasks::installed_versions(self.layout.clone()),
-            Message::InstalledVersions,
-        );
+        let probe = self.setup_status();
+        let installed = self.read_installed_versions();
         let codes = Task::perform(
             tasks::known_codes(self.layout.clone(), self.config.prefix_user.clone()),
             Message::KnownCodes,
@@ -283,11 +292,7 @@ impl Lightforge {
         // What was downloading when the app closed carries on, as it does in
         // Battle.net.
         let resume = self.pump();
-        // Which tile each product belongs to, for the games Battle.net runs.
-        let families = Task::perform(
-            tasks::game_families(self.layout.clone(), self.config.prefix_user.clone(), self.config.region),
-            |families| Message::FamiliesRead(Box::new(families)),
-        );
+        let families = self.read_families();
         // Once: the flag is written when the wizard ends.
         let first_run = match self.config.setup_complete {
             true => Task::none(),
@@ -295,7 +300,13 @@ impl Lightforge {
         };
         // The splash is this art fetch; the wizard's first slide counts it.
         let artwork = self.open_splash();
+        // Switched on together only by hand: each ends the other's session.
+        if self.config.own_login && self.config.battle_net_in_background {
+            self.config.battle_net_in_background = false;
+            self.save_config();
+        }
         let client = self.warm_client();
+        let account = self.check_account();
         Task::batch([
             self.reload(self.selected.code.clone()),
             families,
@@ -306,6 +317,7 @@ impl Lightforge {
             resume,
             artwork,
             client,
+            account,
             first_run,
             iced::system::information().map(|info| Message::SystemInfo(Box::new(info))),
         ])

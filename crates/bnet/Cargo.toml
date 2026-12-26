@@ -1,0 +1,34 @@
+[package]
+name = "lightforge-bnet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lightforge's own Battle.net sign-in: login server, keyring, game hand-off"
+
+[dependencies]
+lightforge-core.workspace = true
+lightforge-gamelogin.workspace = true
+futures-util = { workspace = true, features = ["sink"] }
+getrandom.workspace = true
+# The account site's session lives in a cookie jar, for one exchange.
+reqwest = { workspace = true, features = ["cookies"] }
+secret-service.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+webpki-roots.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

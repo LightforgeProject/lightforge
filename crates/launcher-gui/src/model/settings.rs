@@ -37,6 +37,9 @@ pub(crate) enum SettingsTab {
     General,
     Setup,
     Proton,
+    /// Lightforge's own sign-in.
+    Account,
+    /// The client's settings; not there while the own sign-in is on.
     BattleNet,
     Downloads,
     Addons,
@@ -47,8 +50,9 @@ pub(crate) enum SettingsTab {
 impl SettingsTab {
     /// In page order: the switches people change most first, then the
     /// longer cards, then the ones visited once.
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::General,
+        Self::Account,
         Self::Downloads,
         Self::Addons,
         Self::BattleNet,
@@ -63,6 +67,7 @@ impl SettingsTab {
     pub(crate) fn anchor(self) -> &'static str {
         match self {
             Self::General => "settings General",
+            Self::Account => "settings Account",
             Self::Setup => "settings Setup",
             Self::Proton => "settings Proton",
             Self::BattleNet => "settings Battle.net",
@@ -76,6 +81,7 @@ impl SettingsTab {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Account => "Account",
             Self::Setup => "Setup",
             Self::Proton => "Proton",
             Self::BattleNet => "Battle.net",

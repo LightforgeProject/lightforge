@@ -28,6 +28,15 @@
 use super::config::CKey;
 use super::storage::EKey;
 
+/// Diablo IV's textures: every file is tagged `hires`, those of an install
+/// without the 4K pack `lowres` too.
+const FULL: &str = "hires";
+const REDUCED: &str = "lowres";
+
+/// The programs of Heroes of the Storm and StarCraft II. Their product
+/// configs ask for it; it looks like an extra, in `HighRes`'s category.
+const PROGRAMS: &str = "code";
+
 /// One tag and the entries it covers.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tag {
@@ -129,7 +138,7 @@ impl TagSet {
 
     /// Names in this set that `tags` does not define, so selection ignores
     /// them. Surfaced: a typo looks exactly like a geoip fact.
-    pub fn unknown_names<'a>(&'a self, tags: &[Tag]) -> Vec<&'a str> {
+    pub(crate) fn unknown_names<'a>(&'a self, tags: &[Tag]) -> Vec<&'a str> {
         let mut unknown: Vec<&str> = self
             .groups
             .iter()
@@ -144,6 +153,7 @@ impl TagSet {
 
     /// Bind this expression to one manifest's tag table of `entries` entries.
     pub fn against<'a>(&self, tags: &'a [Tag], entries: usize) -> Selection<'a> {
+        let reduced = self.reduced(tags);
         let groups = self
             .groups
             .iter()
@@ -151,6 +161,7 @@ impl TagSet {
                 group
                     .iter()
                     .filter_map(|name| tags.iter().position(|t| t.name == *name))
+                    .chain(reduced)
                     .collect()
             })
             .collect();
@@ -159,23 +170,35 @@ impl TagSet {
         // category named nowhere become gates: they must *not* cover an
         // entry unless opted in, or a 37 GiB texture pack slips in.
         //
-        // Except a tag covering the whole manifest, which separates nothing:
-        // Warcraft I Remastered tags all 746 entries `Debug` and `Release`.
+        // Except a category whose tags cover the whole manifest between them.
+        // That is a choice, not an extra: Warcraft I Remastered tags all 746
+        // entries `Debug` and `Release`, Hearthstone each by app store.
         let named = |name: &str| self.groups.iter().flatten().any(|n| n == name);
-        let covers_everything = |tag: &Tag| entries > 0 && (0..entries).all(|i| tag.covers(i));
+        let is_choice = |kind: u16| {
+            entries > 0 && (0..entries).all(|i| tags.iter().any(|tag| tag.kind == kind && tag.covers(i)))
+        };
         let gates = tags
             .iter()
             .enumerate()
             .filter(|(_, tag)| {
                 !named(&tag.name)
+                    && tag.name != PROGRAMS
                     && !self.allow.iter().any(|a| a == &tag.name)
                     && !tags.iter().any(|t| t.kind == tag.kind && named(&t.name))
-                    && !covers_everything(tag)
+                    && !is_choice(tag.kind)
             })
             .map(|(i, _)| i)
             .collect();
 
         Selection { groups, gates, tags, unconstrained: self.groups.is_empty() }
+    }
+
+    /// Position of [`REDUCED`], when the manifest has it and [`FULL`] was not
+    /// asked for.
+    fn reduced(&self, tags: &[Tag]) -> Option<usize> {
+        let asked = self.groups.iter().flatten().chain(&self.allow).any(|name| name == FULL);
+        let position = |name: &str| tags.iter().position(|tag| tag.name == name);
+        position(FULL).and(position(REDUCED)).filter(|_| !asked)
     }
 
     /// The optional content a manifest offers that this expression is silent
@@ -187,6 +210,7 @@ impl TagSet {
             .iter()
             .map(|&i| tags[i].name.clone())
             .collect();
+        names.extend(self.reduced(tags).map(|_| FULL.to_owned()));
         // Opted-in names stop being gates, but are still what is on offer.
         names.extend(self.allow.iter().filter(|a| tags.iter().any(|t| t.name == **a)).cloned());
         names.sort_unstable();
@@ -404,31 +428,24 @@ impl DownloadManifest {
         (0..self.entries.len()).filter(|i| selection.selects(*i)).collect()
     }
 
+    /// The entries `tags` selects, in manifest order, for a pass that only
+    /// counts or sums: [`DownloadManifest::select`] collects and sorts.
+    pub fn selecting<'a>(&'a self, tags: &TagSet) -> impl Iterator<Item = &'a DownloadEntry> + 'a {
+        let selection = tags.against(&self.tags, self.entries.len());
+        self.entries.iter().enumerate().filter(move |(i, _)| selection.selects(*i)).map(|(_, e)| e)
+    }
+
     /// The entries `tags` selects, by priority then key: deterministic, which
     /// resume depends on.
     pub fn select(&self, tags: &TagSet) -> Vec<DownloadEntry> {
-        let selection = tags.against(&self.tags, self.entries.len());
-        let mut selected: Vec<DownloadEntry> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| selection.selects(*i))
-            .map(|(_, e)| *e)
-            .collect();
+        let mut selected: Vec<DownloadEntry> = self.selecting(tags).copied().collect();
         selected.sort_unstable_by_key(|e| (e.priority, e.ekey));
         selected
     }
 
-    /// Total encoded bytes `tags` selects, without materialising the list.
     #[cfg(test)]
     pub fn selected_size(&self, tags: &TagSet) -> u64 {
-        let selection = tags.against(&self.tags, self.entries.len());
-        self.entries
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| selection.selects(*i))
-            .map(|(_, e)| e.size)
-            .sum()
+        self.selecting(tags).map(|e| e.size).sum()
     }
 
     /// Optional content this build offers that `tags` does not ask for.
@@ -438,19 +455,19 @@ impl DownloadManifest {
 
     /// The entries present only because `name` was opted in to, with the rest
     /// of `base` held fixed: what switching the option off leaves unneeded.
-    pub fn only_with(&self, base: &TagSet, name: &str) -> Vec<DownloadEntry> {
+    pub(crate) fn only_with(&self, base: &TagSet, name: &str) -> Vec<DownloadEntry> {
         let with = base
             .clone()
             .with_optional(base.optional().iter().cloned().chain([name.to_owned()]));
         let without = base
             .clone()
             .with_optional(base.optional().iter().filter(|n| *n != name).cloned());
-        let kept: std::collections::HashSet<_> =
-            self.selected_indices(&without).into_iter().collect();
-        self.selected_indices(&with)
-            .into_iter()
-            .filter(|i| !kept.contains(i))
-            .map(|i| self.entries[i])
+        let (with, without) = (with.against(&self.tags, self.entries.len()), without.against(&self.tags, self.entries.len()));
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| with.selects(*i) && !without.selects(*i))
+            .map(|(_, e)| *e)
             .collect()
     }
 }
@@ -758,9 +775,60 @@ mod tests {
         assert_eq!(manifest.selected_size(&tags), 600);
         assert!(
             manifest.optional_names(&tags).is_empty(),
-            "a category that covers everything is not on offer either — there is \
+            "a category that covers everything is not on offer either: there is \
              nothing to offer, and listing it invites opting in to the install itself"
         );
+    }
+
+    #[test]
+    fn a_category_nobody_names_is_a_choice_when_every_entry_has_one_of_it() {
+        // Hearthstone, reduced: entries for some app stores only, and the
+        // expression of a PC install names no store.
+        let bytes = download(
+            &[
+                ("Windows", 1, &[0, 1]),
+                ("Android", 1, &[2]),
+                ("enUS", 3, &[0, 1, 2]),
+                ("Google", 7, &[0, 1]),
+                ("CN_Huawei", 7, &[1, 2]),
+            ],
+            &[(1, 100, 0), (2, 200, 0), (3, 300, 0)],
+        );
+        let manifest = DownloadManifest::parse(&bytes).unwrap();
+        let tags = TagSet::parse("Windows enUS");
+        assert_eq!(manifest.selected_size(&tags), 300);
+        assert!(manifest.optional_names(&tags).is_empty());
+    }
+
+    #[test]
+    fn diablo_4s_4k_textures_are_left_out_unless_asked_for() {
+        // `fenris` 3.3.1.74542, reduced: `hires` is on everything.
+        let bytes = download(
+            &[("Windows", 1, &[0, 1, 2]), ("hires", 3, &[0, 1, 2]), ("lowres", 3, &[0, 1]), ("enUS", 5, &[0, 1, 2])],
+            &[(1, 100, 0), (2, 200, 0), (3, 9000, 0)],
+        );
+        let manifest = DownloadManifest::parse(&bytes).unwrap();
+        let tags = TagSet::parse("Windows enUS speech?:Windows enUS text?");
+        assert_eq!(manifest.selected_size(&tags), 300);
+        assert_eq!(manifest.optional_names(&tags), ["hires"]);
+        assert_eq!(manifest.only_with(&tags, "hires").len(), 1);
+
+        let opted = tags.with_optional(["hires"]);
+        assert_eq!(manifest.selected_size(&opted), 9300);
+        assert_eq!(manifest.optional_names(&opted), ["hires"]);
+    }
+
+    #[test]
+    fn heroes_programs_are_not_an_extra() {
+        // `hero` 2.57.1.98858, reduced.
+        let bytes = download(
+            &[("Windows", 1, &[0, 1]), ("OSX", 1, &[0, 2]), ("enUS", 3, &[0, 1, 2]), ("code", 16384, &[1, 2])],
+            &[(1, 100, 0), (2, 200, 0), (3, 9000, 0)],
+        );
+        let manifest = DownloadManifest::parse(&bytes).unwrap();
+        let tags = TagSet::parse("Windows enUS speech?:Windows enUS text?");
+        assert_eq!(manifest.selected_size(&tags), 300);
+        assert!(manifest.optional_names(&tags).is_empty());
     }
 
     #[test]

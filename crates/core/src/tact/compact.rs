@@ -56,7 +56,7 @@ impl Usage {
     }
 
     /// Whether the space it would free is worth the copy: a quarter or more.
-    pub fn worth_rewriting(&self) -> bool {
+    fn worth_rewriting(&self) -> bool {
         let files = self.size.saturating_sub(ARCHIVE_RESERVED as u64);
         !self.tangled && (self.live == 0 || self.dead() * 4 >= files)
     }
@@ -259,10 +259,7 @@ fn on_disk(data_dir: &Path) -> Vec<u16> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.strip_prefix("data.").filter(|n| n.len() == 3).and_then(|n| n.parse().ok())
-        })
+        .filter_map(|e| super::storage::archive_id_of(&e.file_name().to_string_lossy()))
         .collect()
 }
 

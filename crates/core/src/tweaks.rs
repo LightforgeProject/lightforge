@@ -87,8 +87,6 @@ impl Tweaks {
     }
 }
 
-/// Which optional tools this machine actually has.
-///
 /// Whether a game gets DXVK-NVAPI. Proton decides unless told: GE-Proton 11
 /// turns it on for every game (its `proton` script sets `DXVK_ENABLE_NVAPI`
 /// unless `disablenvapi`), Valve's Proton only for the games it lists.
@@ -131,7 +129,8 @@ fn nvapi_setting<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Nvapi, D:
     })
 }
 
-/// Detected, so the panel can say what is missing.
+/// Which optional tools this machine has, so the panel can say what is
+/// missing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostTools {
     /// CachyOS' performance-governor wrapper.
@@ -151,14 +150,15 @@ pub struct HostTools {
 
 impl HostTools {
     pub fn detect() -> Self {
+        let cards = crate::debug::cards();
         Self {
             game_performance: on_path("game-performance"),
             mangohud: on_path("mangohud"),
             wayland: std::env::var_os("WAYLAND_DISPLAY").is_some(),
             nvidia: crate::debug::nvidia_version()
                 .and_then(|version| version.split('.').next()?.parse().ok()),
-            hybrid: is_hybrid(&crate::debug::cards()),
-            nvidia_card: crate::debug::cards().iter().any(|card| is_nvidia(card)),
+            hybrid: is_hybrid(&cards),
+            nvidia_card: cards.iter().any(|card| is_nvidia(card)),
         }
     }
 
@@ -236,7 +236,7 @@ pub fn env_text(env: &BTreeMap<String, String>) -> String {
 /// Find an executable on `PATH`.
 ///
 /// Without `which`, which may not be installed.
-pub(crate) fn on_path(program: &str) -> Option<PathBuf> {
+pub fn on_path(program: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|dir| dir.join(program))

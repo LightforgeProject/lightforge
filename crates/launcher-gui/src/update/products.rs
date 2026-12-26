@@ -38,26 +38,34 @@ impl Lightforge {
                 self.select(choice)
             }
 
-            Message::Refreshed(code, refreshed) => {
-                if code != self.selected.code {
+            Message::Refreshed(code, generation, refreshed) => {
+                // Two refreshes can land out of order: only the last says
+                // what is on disk now.
+                if code != self.selected.code || generation != self.refreshes {
                     return Ok(Task::none());
                 }
                 // A drive can go away between two refreshes, and this is the
                 // moment the panel is being rebuilt anyway.
                 self.check_drives();
-                self.local = refreshed.local.clone();
-                self.remote = refreshed.remote.clone();
-                self.bgdl = refreshed.bgdl.clone();
-                self.status = match &refreshed.offline {
-                    // Rule 2 of the resolver: offline never blocks a launch, so
-                    // it is a note, not an error.
-                    Some(_) => "version service unreachable — offline".to_owned(),
-                    None => refreshed
-                        .remote
-                        .as_ref()
-                        .map(|r| format!("latest {}", r.versions_name))
-                        .unwrap_or_default(),
-                };
+                self.seen.insert(code.clone(), (*refreshed).clone());
+                let status = std::mem::take(&mut self.status);
+                self.show_refreshed(*refreshed);
+                // PLAY does not wait for this, and says how the start is going.
+                if self.launching.as_ref() == Some(&code) {
+                    self.status = status;
+                }
+                Task::none()
+            }
+
+            Message::LocalRead(code, generation, local) => {
+                if code == self.selected.code && generation == self.refreshes {
+                    self.local = *local;
+                }
+                Task::none()
+            }
+
+            Message::ArtFrame => {
+                self.art_fade.take_if(|fade| fade.began.is_some_and(|began| began.elapsed() >= ART_FADE));
                 Task::none()
             }
 
@@ -67,12 +75,12 @@ impl Lightforge {
                     code.as_str(),
                     match &themed.branding {
                         Some(_) => "hit",
-                        None => "MISS — nothing usable on disk",
+                        None => "MISS: nothing usable on disk",
                     },
                     themed.icons.len(),
                 ));
-                // Strictly a gap-filler: the revalidated answer wins whenever
-                // it happens to arrive first, so none of this overwrites it.
+                // Strictly a gap-filler: an earlier pass may have revalidated
+                // already, so none of this overwrites it.
                 if self.manifest.is_none() {
                     self.manifest = themed.manifest;
                     self.refresh_catalog();
@@ -82,7 +90,7 @@ impl Lightforge {
                 }
                 let selected = code == self.selected.code;
                 if selected && self.branding.is_none() {
-                    self.branding = themed.branding;
+                    self.show_art(themed.branding);
                 }
                 match selected {
                     true => self.splash_decide(themed.warm),
@@ -99,7 +107,9 @@ impl Lightforge {
                 ));
                 // The manifest describes every product, so it is kept even
                 // when a switch has already moved on from the one it themed.
-                if themed.manifest.is_some() {
+                // Without one the catalogue was out of reach: the cached art stays.
+                let read = themed.manifest.is_some();
+                if read {
                     self.manifest = themed.manifest;
                     self.refresh_catalog();
                 }
@@ -107,17 +117,19 @@ impl Lightforge {
                 if !themed.icons.is_empty() && !tasks::same_marks(&self.icons, &themed.icons) {
                     self.icons = themed.icons;
                 }
-                if code == self.selected.code {
-                    // Only different art, compared by [`Branding`]: new handles
+                if read && code == self.selected.code {
+                    // Only different art, compared by [`Art::shows`]: new handles
                     // re-upload and the page blinks.
-                    let same = self.branding.as_ref().map(|art| &art.branding)
-                        == themed.branding.as_ref().map(|art| &art.branding);
+                    let same = match (&self.branding, &themed.branding) {
+                        (Some(art), Some(new)) => art.shows(&new.branding),
+                        (art, new) => art.is_none() && new.is_none(),
+                    };
                     trace::mark(match same {
                         true => "branding unchanged, keeping the decoded art",
                         false => "branding changed, swapping the art",
                     });
                     if !same {
-                        self.branding = themed.branding;
+                        self.show_art(themed.branding);
                     }
                 }
                 Task::none()
@@ -132,7 +144,6 @@ impl Lightforge {
             Message::ToggleManager => {
                 self.manager_open = !self.manager_open;
                 if self.manager_open {
-                    self.browse_open = false;
                     self.strip_open = false;
                 }
                 Task::none()
@@ -141,7 +152,6 @@ impl Lightforge {
             Message::ToggleStrip => {
                 self.strip_open = !self.strip_open;
                 if self.strip_open {
-                    self.browse_open = false;
                     self.manager_open = false;
                 }
                 Task::none()
@@ -243,19 +253,9 @@ impl Lightforge {
                 }
             }
 
-            Message::ToggleBrowse => {
-                self.browse_open = !self.browse_open;
-                self.strip_open = false;
-                if !self.browse_open {
-                    return Ok(Task::none());
-                }
-                self.manager_open = false;
-                // Read on open, so the list says what is already on the
-                // machine without anything running in the background.
-                Task::perform(
-                    tasks::installed_versions(self.layout.clone()),
-                    Message::InstalledVersions,
-                )
+            Message::GamesFilter(filter) => {
+                self.games_filter = filter;
+                Task::none()
             }
             other => return Err(other),
         })
@@ -293,18 +293,8 @@ impl Lightforge {
                     // The game families come from the client's cached
                     // catalogue, which the same session fills.
                     true => Task::batch([
-                        Task::perform(
-                            tasks::installed_versions(self.layout.clone()),
-                            Message::InstalledVersions,
-                        ),
-                        Task::perform(
-                            tasks::game_families(
-                                self.layout.clone(),
-                                self.config.prefix_user.clone(),
-                                self.config.region,
-                            ),
-                            |families| Message::FamiliesRead(Box::new(families)),
-                        ),
+                        self.read_installed_versions(),
+                        self.read_families(),
                     ]),
                     false => Task::none(),
                 }
@@ -317,6 +307,10 @@ impl Lightforge {
             }
 
             Message::RemoveProduct(code) => {
+                if !self.leaves_a_game(&code) {
+                    self.error = Some("that is the only game left: add another first".into());
+                    return Ok(Task::none());
+                }
                 // A tile is a line: Remove takes its branches too.
                 let line = self.catalog.line_of(&code);
                 let going: Vec<ProductCode> = self
@@ -325,14 +319,6 @@ impl Lightforge {
                     .filter(|c| self.catalog.line_of(&c.code) == line)
                     .map(|c| c.code.clone())
                     .collect();
-
-                // The header cannot be empty: with nothing tracked there is no
-                // product to show and no way back to this panel.
-                if going.len() >= self.choices.len() {
-                    self.error =
-                        Some("that is the only game left — add another first".into());
-                    return Ok(Task::none());
-                }
 
                 for code in &going {
                     // An untracked product's transfer stops.

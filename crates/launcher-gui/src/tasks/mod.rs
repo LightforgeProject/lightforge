@@ -31,6 +31,8 @@ use lightforge_core::tweaks::HostTools;
 
 use crate::art::Art;
 
+mod account;
+mod attachment;
 mod branding;
 mod catalog;
 mod transfer;
@@ -43,6 +45,8 @@ mod companions;
 mod client;
 pub(crate) mod upgrade;
 
+pub(crate) use account::*;
+pub(crate) use attachment::*;
 pub(crate) use branding::*;
 pub(crate) use catalog::*;
 pub(crate) use transfer::*;
@@ -316,16 +320,9 @@ fn in_battle_net_container(
 /// profile, and no per-product shader cache, since every game it goes on to
 /// start inherits this environment.
 fn lone_client_runner(config: &Config, layout: &Layout) -> Result<lightforge_core::prefix::ProtonRunner, String> {
-    use lightforge_core::prefix::ProtonRunner;
-    use lightforge_core::proton;
-
     let dirs = AppDirs::discover().map_err(|e| chain(&e))?;
-    let steam = lightforge_core::steam::SteamRoot::discover();
-    let builds = proton::discover_all(steam.as_ref(), &dirs.proton_dir());
-    let build = proton::select(&builds, config.battle_net_proton_version())
-        .ok_or_else(|| "no supported Proton-GE build installed".to_owned())?;
-    let mut runner =
-        ProtonRunner::new(build, layout, ProtonRunner::steam_client_path(steam.as_ref(), &dirs));
+    let (mut runner, _) = lightforge_core::launch::prefix_runner(layout, &dirs, config.battle_net_proton_version())
+        .map_err(|e| chain(&e))?;
     for (key, value) in config.battle_net_tweaks.environment(&HostTools::detect()) {
         runner = runner.with_env(key, value);
     }

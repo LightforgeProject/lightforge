@@ -4,137 +4,72 @@ use crate::*;
 use iced::widget::column;
 
 impl Lightforge {
-    /// What a bug report in this category carries beyond the base bundle.
-    ///
-    /// The addon list, the queue and drives, or the settings; read when the
-    /// category is picked, shown, and scrubbed.
-    pub(crate) fn report_attachment(&self, category: report::Category) -> String {
-        use std::fmt::Write as _;
+    /// What a bug report in this category carries beyond the base bundle,
+    /// scrubbed: the addon list, the queue and drives, or the settings. The
+    /// folder and drives are read off the UI thread.
+    pub(crate) fn report_attachment(&self, category: report::Category) -> Task<Message> {
         use report::Category;
 
-        let code = &self.selected.code;
-        let mut out = String::new();
+        let attached = move |text| Message::ReportAttached(category, text);
         match category {
             Category::Addons => {
-                let dir = self.layout.addons_dir(code);
-                let _ = writeln!(out, "\n--- addons: {} ---", dir.display());
-                let _ = writeln!(out, "{:<16}{}", "flavor", lightforge_core::addons::flavor_of(code));
-                let installed = match lightforge_core::addons::scan(&dir, &lightforge_core::addons::Client::default()) {
-                    Ok(installed) => installed,
-                    Err(e) => {
-                        let _ = writeln!(out, "the folder could not be read: {}", chain(&e));
-                        Vec::new()
-                    }
-                };
-                // Read-only: the Addons page prunes the ledger as it lists, a
-                // report must not change what it is reporting on.
-                let ledger = AppDirs::discover()
-                    .ok()
-                    .map(|dirs| manage::ledger_path(dirs.data_dir(), &dir, code))
-                    .map(|path| lightforge_core::addons::Ledger::load(&path));
-                let ledger = match ledger {
-                    Some(Ok(ledger)) => ledger,
-                    Some(Err(e)) => {
-                        let _ = writeln!(out, "the ledger could not be read: {}", chain(&e));
-                        lightforge_core::addons::Ledger::default()
-                    }
-                    None => lightforge_core::addons::Ledger::default(),
-                };
-                let rows = addonwork::rows_from(&installed, &ledger);
-                let managed = rows.iter().filter(|r| r.managed.is_some() && r.child_of.is_none()).count();
-                let _ = writeln!(out, "{:<16}{} folders, {managed} managed", "installed", rows.len());
-                for row in rows.iter().filter(|r| r.child_of.is_none()) {
-                    let owner = match &row.managed {
-                        Some(m) => {
-                            let mut owner = format!("{}:{}", m.provider, m.id);
-                            if let Some(file) = &m.file_id {
-                                let _ = write!(owner, " file {file}");
-                            }
-                            if let Some(channel) = m.channel {
-                                let _ = write!(owner, " {}", channel.as_str());
-                            }
-                            if m.pinned.is_some() {
-                                owner.push_str(" pinned");
-                            }
-                            if m.ignored {
-                                owner.push_str(" ignored");
-                            }
-                            owner
-                        }
-                        None => "not managed".to_owned(),
-                    };
-                    let children = rows
-                        .iter()
-                        .filter(|r| r.child_of.as_deref() == Some(row.folder.as_str()))
-                        .count();
-                    let children = match children {
-                        0 => String::new(),
-                        n => format!(" (+{n} folders)"),
-                    };
-                    let _ = writeln!(out, "{}{children}  {}  {owner}", row.folder, row.version);
-                }
+                Task::perform(tasks::addon_attachment(self.layout.clone(), self.selected.code.clone()), attached)
             }
-            Category::Downloader => {
-                let _ = writeln!(out, "\n--- downloads ---");
-                if self.queue.is_empty() {
-                    let _ = writeln!(out, "nothing queued");
-                }
-                for download in &self.queue {
-                    let stage = match &download.stage {
-                        Stage::Queued => "queued".to_owned(),
-                        Stage::Running { .. } => "running".to_owned(),
-                        Stage::Paused(p) => {
-                            format!("paused at {} of {}", size_of(p.downloaded_bytes), size_of(p.total_bytes))
-                        }
-                    };
-                    let planned = download.job.total.map_or("not planned yet".to_owned(), size_of);
-                    let _ = writeln!(out, "{} ({})  {stage}  job {planned}", download.label, download.code.as_str());
-                }
-                let _ = writeln!(out, "\n--- libraries ---");
-                for library in &self.config.libraries {
-                    let disk = library.disk().map_or("size unavailable".to_owned(), |d| {
-                        format!("{} free of {}", size_of(d.free), size_of(d.total))
-                    });
-                    let _ = writeln!(
-                        out,
-                        "{} {}  {}  {:?}  {disk}",
-                        library.id,
-                        library.label,
-                        library.games().display(),
-                        library.state()
-                    );
-                }
-            }
-            Category::Settings => {
-                // The contact is in the report already, where it belongs.
-                // Env values can be tokens: a flag like `1` or `+fps` helps
-                // with the bug, anything longer or with a path stays here.
-                let mut config = self.config.clone();
-                config.contact = None;
-                let flag = |value: &str| {
-                    value.len() <= 16
-                        && value.chars().all(|c| c.is_ascii_alphanumeric() || "_.,=:+-".contains(c))
-                };
-                let tweaks = std::iter::once(&mut config.battle_net_tweaks)
-                    .chain(config.products.iter_mut().map(|p| &mut p.profile.tweaks));
-                for value in tweaks.flat_map(|t| t.env.values_mut()) {
-                    if !flag(value) {
-                        *value = "(hidden)".to_owned();
-                    }
-                }
-                let _ = writeln!(out, "\n--- config.toml ---");
-                match config.to_toml() {
-                    Ok(toml) => out.push_str(&toml),
-                    Err(e) => {
-                        let _ = writeln!(out, "could not be rendered: {}", chain(&e));
-                    }
-                }
-            }
+            Category::Downloader => Task::perform(
+                tasks::drive_attachment(self.queue_attachment(), self.config.libraries.clone()),
+                attached,
+            ),
+            Category::Settings => Task::done(attached(lightforge_core::debug::scrub(&self.settings_attachment()))),
             // The base bundle covers it. Battle.net's log names the account,
             // so it stays on the machine.
-            Category::Game | Category::BattleNet | Category::Launcher | Category::General => {}
+            Category::Game | Category::BattleNet | Category::Launcher | Category::General => {
+                Task::done(attached(String::new()))
+            }
         }
-        lightforge_core::debug::scrub(&out)
+    }
+
+    fn queue_attachment(&self) -> String {
+        use std::fmt::Write as _;
+
+        let mut out = String::new();
+        let _ = writeln!(out, "\n--- downloads ---");
+        if self.queue.is_empty() {
+            let _ = writeln!(out, "nothing queued");
+        }
+        for download in &self.queue {
+            let stage = match &download.stage {
+                Stage::Queued => "queued".to_owned(),
+                Stage::Running { .. } => "running".to_owned(),
+                Stage::Paused(p) => {
+                    format!("paused at {} of {}", size_of(p.downloaded_bytes), size_of(p.total_bytes))
+                }
+            };
+            let planned = download.job.total.map_or("not planned yet".to_owned(), size_of);
+            let _ = writeln!(out, "{} ({})  {stage}  job {planned}", download.label, download.code.as_str());
+        }
+        out
+    }
+
+    /// The config as sent: the contact is in the report already, where it
+    /// belongs. Env values can be tokens: a flag like `1` or `+fps` helps with
+    /// the bug, anything longer or with a path stays here.
+    pub(crate) fn settings_attachment(&self) -> String {
+        let mut config = self.config.clone();
+        config.contact = None;
+        let flag = |value: &str| {
+            value.len() <= 16 && value.chars().all(|c| c.is_ascii_alphanumeric() || "_.,=:+-".contains(c))
+        };
+        let tweaks = std::iter::once(&mut config.battle_net_tweaks)
+            .chain(config.products.iter_mut().map(|p| &mut p.profile.tweaks));
+        for value in tweaks.flat_map(|t| t.env.values_mut()) {
+            if !flag(value) {
+                *value = "(hidden)".to_owned();
+            }
+        }
+        match config.to_toml() {
+            Ok(toml) => format!("\n--- config.toml ---\n{toml}"),
+            Err(e) => format!("\n--- config.toml ---\ncould not be rendered: {}\n", chain(&e)),
+        }
     }
 
     /// The bug report and the feedback dialog, one card: they differ in the
@@ -153,7 +88,10 @@ impl Lightforge {
         let mut body = column![
             self.picker(
                 "report category".to_owned(),
-                report::Category::ALL.to_vec(),
+                report::Category::ALL
+                    .into_iter()
+                    .filter(|category| *category != report::Category::BattleNet || self.config.uses_battle_net())
+                    .collect(),
                 dialog.category,
                 "What is it about?",
                 Message::ReportCategory,
@@ -218,16 +156,16 @@ impl Lightforge {
         };
 
         if let Some((note, color)) = match dialog.stage {
-            ReportStage::Sent => Some(("Sent — thank you.".to_owned(), theme::OK)),
+            ReportStage::Sent => Some(("Sent. Thank you.".to_owned(), theme::OK)),
             ReportStage::Failed => Some((
                 "It could not be sent. Try again, or copy it and send it on Discord \
-                 instead — closing this loses it."
+                 instead: closing this loses it."
                     .to_owned(),
                 theme::ERROR,
             )),
             ReportStage::TooSoon => Some((
                 "That exact report just went out. Add what changed, or close this.".to_owned(),
-                theme::PLAY,
+                theme::WARN,
             )),
             _ => None,
         } {
@@ -236,11 +174,7 @@ impl Lightforge {
 
         let actions = report_actions(dialog, writing);
 
-        container(column![section(title, body.into()), actions].spacing(theme::LG))
-            .width(Length::Fixed(560.0))
-            .padding(theme::LG)
-            .style(theme::dialog)
-            .into()
+        dialog_card(560.0, column![section(title, body.into()), actions].spacing(theme::LG))
     }
 
     /// The screenshot line of the bug report card.
@@ -299,10 +233,14 @@ impl Lightforge {
 
 /// Cancel, Send, and Copy once a send has failed; Close once it has arrived.
 fn report_actions(dialog: &ReportDialog, writing: bool) -> Element<'_, Message> {
-    let choice = |label: &'static str| {
-        button(text(label).size(theme::LABEL).width(Length::Fill).center())
-            .width(Length::Fixed(150.0))
-            .padding(theme::tap([theme::SM, theme::MD]))
+    let send_label = match dialog.stage {
+        ReportStage::Sending => "Sending…",
+        ReportStage::Failed => "Try again",
+        ReportStage::TooSoon => "Just sent",
+        _ => match dialog.kind {
+            ReportKind::Bug => "Send Bug Report",
+            ReportKind::Feedback => "Send Feedback",
+        },
     };
     // Once it has arrived there is nothing left to cancel, so the card
     // offers one button that says what it does.
@@ -312,7 +250,7 @@ fn report_actions(dialog: &ReportDialog, writing: bool) -> Element<'_, Message> 
             tappable(
                 "close",
                 Some(Message::ReportCancel),
-                choice("Close").style(theme::filled(theme::ACCENT)),
+                dialog_choice("Close", 150.0).style(theme::filled(theme::ACCENT)),
             ),
         ],
         _ => row![
@@ -322,26 +260,17 @@ fn report_actions(dialog: &ReportDialog, writing: bool) -> Element<'_, Message> 
                 ReportStage::Failed => tappable(
                     "copy report",
                     Some(Message::ReportCopy),
-                    choice("Copy report").style(theme::outlined),
+                    dialog_choice("Copy report", 150.0).style(theme::outlined),
                 ),
                 _ => Element::from(Space::new().width(Length::Shrink)),
             },
-            tappable("cancel", Some(Message::ReportCancel), choice("Cancel").style(theme::outlined)),
+            tappable("cancel", Some(Message::ReportCancel), dialog_choice("Cancel", 150.0).style(theme::outlined)),
             tappable(
                 "send",
                 // A description, a category, and for a bug a contact.
                 (writing && dialog.stage != ReportStage::TooSoon && dialog.can_send())
                     .then_some(Message::ReportSend),
-                choice(match dialog.stage {
-                    ReportStage::Sending => "Sending…",
-                    ReportStage::Failed => "Try again",
-                    ReportStage::TooSoon => "Just sent",
-                    _ => match dialog.kind {
-                        ReportKind::Bug => "Send Bug Report",
-                        ReportKind::Feedback => "Send Feedback",
-                    },
-                })
-                .style(theme::filled(theme::ACCENT)),
+                dialog_choice(send_label, 150.0).style(theme::filled(theme::ACCENT)),
             ),
         ],
     }

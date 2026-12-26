@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind};
 
-use super::games::{games_running, games_running_with_paths};
+use super::games::{games_running, games_running_with_paths, Seen};
 use super::gate::Timing;
 use super::scan::{belongs_to, collect, owned_prefixes, refresh, scan, PrefixProcess, ProcKind};
 use super::{io, PreflightError, POLL};
@@ -40,25 +40,19 @@ pub fn shutdown(
     layout: &Layout,
     grace: Duration,
 ) -> Result<Vec<Outcome>, PreflightError> {
-    shutdown_timed(runner, layout, grace, &mut Vec::new())
+    shutdown_timed(runner, layout, grace, Seen::now(layout), &mut Vec::new())
 }
 
-/// [`shutdown`], stamping how long each stage took into `timings` (a scan is
-/// about 2 ms, a signal grace up to five seconds).
+/// [`shutdown`] of what `seen` found, stamping how long each stage took into
+/// `timings` (a signal grace is up to five seconds).
 pub(super) fn shutdown_timed(
     runner: &ProtonRunner,
     layout: &Layout,
     grace: Duration,
+    seen: Seen,
     timings: &mut Vec<Timing>,
 ) -> Result<Vec<Outcome>, PreflightError> {
-    let mut at = Instant::now();
-    let mut stamp = |timings: &mut Vec<Timing>, stage: &'static str| {
-        timings.push(Timing { stage, took: at.elapsed() });
-        at = Instant::now();
-    };
-
-    let found = scan(layout);
-    stamp(timings, "scan");
+    let Seen { found, games } = seen;
     if found.is_empty() {
         return Ok(Vec::new());
     }
@@ -70,7 +64,6 @@ pub(super) fn shutdown_timed(
 
     // `wineserver -k` would take a running game with it; the CLI could get
     // here mid-raid.
-    let games = games_running(layout);
     if !games.is_empty() {
         return Err(PreflightError::GameRunning(games));
     }
@@ -253,6 +246,11 @@ pub(super) fn signal_all(
 
     for &target in targets {
         let pid = Pid::from_u32(target);
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+        );
         let Some(proc) = system.process(pid) else {
             continue;
         };

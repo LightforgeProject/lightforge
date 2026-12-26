@@ -220,6 +220,15 @@ pub(crate) struct QuitClientDialog {
     pub(crate) games: Vec<String>,
 }
 
+/// The offer to remove Battle.net, once Lightforge signs in by itself.
+#[derive(Debug, Clone)]
+pub(crate) struct UninstallClientDialog {
+    /// Installed games that only start through it, by name.
+    pub(crate) games: Vec<String>,
+    /// Deleting: the buttons are held until it answers.
+    pub(crate) working: bool,
+}
+
 /// The Game Settings popup, for the game that was selected when it opened.
 #[derive(Debug, Clone)]
 pub(crate) struct GameSettings {
@@ -259,8 +268,6 @@ pub(crate) enum TexturesStep {
     Planning,
     /// Waiting for the answer to "delete them too?".
     Ask(Box<lightforge_core::tact::reclaim::Reclaim>),
-    /// Deleting, which rewrites archives and takes a while.
-    Removing,
 }
 
 /// One addon's builds, while the user chooses between them.
@@ -274,4 +281,26 @@ pub(crate) struct VersionPicker {
     /// `None` while the catalogue is still answering.
     pub(crate) builds: Option<Vec<lightforge_core::addons::catalog::FileInfo>>,
     pub(crate) problem: Option<String>,
+}
+
+/// One open dialog, borrowed; see [`Lightforge::top_dialog`].
+pub(crate) enum Dialog<'a> {
+    Stop(&'a StopDialog),
+    QuitClient(&'a QuitClientDialog),
+    ModeRestart(bool),
+    OwnLoginRisk,
+    UninstallClient(&'a UninstallClientDialog),
+    Version(&'a VersionDialog),
+    Modify(&'a ModifyDialog),
+    Install(&'a InstallDialog),
+    Uninstall(&'a UninstallDialog),
+    CancelDownload(&'a CancelDialog),
+    Downgrade(&'a DowngradeDialog),
+    VersionPicker(&'a VersionPicker),
+    AddonDetail(&'a AddonDetail),
+    Report(&'a ReportDialog),
+    GameSettings(&'a GameSettings),
+    ProtonInstaller(ProtonCategory),
+    PatchNotes(&'a PatchNotes),
+    UpdateNotice(&'a lightforge_core::update::Available),
 }

@@ -4,30 +4,62 @@ use crate::*;
 
 // One parameter per command-line flag.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn download(dest: PathBuf, code: ProductCode, region: String, locale: String, flavor: String, dry_run: bool, optional: Vec<String>, limit_archives: Option<usize>, limit_runs: Option<usize>, skip_loose: bool, install_files: bool, stage: bool, concurrency: usize, gap_kib: u32, checkpoint_mib: u64, cancel_after: Option<u64>, show_install: bool) -> Result<()> {
+pub(crate) async fn download(ctx: Ctx, dest: Option<PathBuf>, code: ProductCode, region: Region, locale: Option<String>, flavor: Option<String>, dry_run: bool, optional: Vec<String>, limit_archives: Option<usize>, limit_runs: Option<usize>, skip_loose: bool, install_files: bool, stage: bool, concurrency: usize, gap_kib: u32, checkpoint_mib: u64, cancel_after: Option<u64>, show_install: bool) -> Result<()> {
     use lightforge_core::net::Http;
     use lightforge_core::tact::download::Cancel;
+    use lightforge_core::preflight::{self, ProcKind};
     use lightforge_core::tact::install::{self, Event, Options as InstallOptions};
-    use lightforge_core::tact::version::Region;
     use std::time::Instant;
 
-    let region: Region = region.parse().context("parsing --region")?;
+    let standalone = lightforge_core::standalone::of(&code);
+    if let Some(game) = standalone.filter(|game| !game.store) {
+        if stage || cancel_after.is_some() || show_install {
+            anyhow::bail!("--stage, --cancel-after and --show-install are for games with a CASC store only");
+        }
+        let locale = locale.unwrap_or_else(|| ctx.config.locale_for(&code).to_owned());
+        return super::standalone::download(&ctx, game, dest, &code, region, &locale, concurrency, dry_run).await;
+    }
+
     let gib = |b: u64| b as f64 / 1024f64.powi(3);
 
+    let Ctx { layout, config, .. } = ctx;
+    let own = layout.game_install(&code);
+    let dest = match dest {
+        Some(dest) => std::path::absolute(&dest).with_context(|| format!("reading {}", dest.display()))?,
+        None => own.clone(),
+    };
+    // Only the game's own install is Battle.net's to list; a scratch folder
+    // registered there would replace the real one.
+    let base = match dest == own {
+        true => InstallOptions::for_managed(&layout, &config, &code, region),
+        false => InstallOptions {
+            region,
+            locale: config.locale_for(&code).to_owned(),
+            limit: lightforge_core::tact::download::RateLimit::new(config.download_limit_bytes()),
+            ..InstallOptions::default()
+        },
+    };
+    // Agent writes this same store, and beside it a download can corrupt
+    // both (GlitchTip #41).
+    if let Some(game) = standalone.filter(|_| !dry_run) {
+        super::standalone::not_running(&layout, game)?;
+    } else if dest == own && !dry_run && preflight::scan(&layout).iter().any(|p| matches!(p.kind, ProcKind::BattleNet | ProcKind::Agent)) {
+        anyhow::bail!("Battle.net is running in the prefix and writes the same files: close it and run this again");
+    }
     let options = InstallOptions {
-        region,
-        locale,
-        flavor,
+        locale: locale.unwrap_or(base.locale),
+        flavor: flavor.unwrap_or(base.flavor),
         concurrency,
         optional_tags: optional,
         gap_bytes: gap_kib * 1024,
         checkpoint_bytes: checkpoint_mib * 1024 * 1024,
-        install_files,
+        // A game with a folder of its own has nobody else to put them there.
+        install_files: install_files || standalone.is_some(),
         stage,
         limit_archives,
         limit_runs,
         skip_loose,
-        ..InstallOptions::default()
+        ..base
     };
 
     // Event printing, shared by the dry run and the real one. The
@@ -118,7 +150,7 @@ pub(crate) async fn download(dest: PathBuf, code: ProductCode, region: String, l
             println!("registered      {code} in Agent's product.db")
         }
         Event::Incomplete { reasons } => {
-            println!("\n.build.info     NOT written — this run is not a complete install");
+            println!("\n.build.info     NOT written: this run is not a complete install");
             for reason in reasons {
                 println!("                ({reason})");
             }
@@ -165,7 +197,7 @@ pub(crate) async fn download(dest: PathBuf, code: ProductCode, region: String, l
     );
     for failure in summary.outcome.failed.iter().take(10) {
         eprintln!(
-            "  FAILED {} — {}",
+            "  FAILED {}: {}",
             lightforge_core::text::hex(&failure.ekey),
             failure.reason
         );
@@ -187,24 +219,15 @@ pub(crate) async fn download(dest: PathBuf, code: ProductCode, region: String, l
     Ok(())
 }
 
-pub(crate) async fn cdn_archive(archive: Option<String>, code: ProductCode, region: String, fetch: usize, verify_with: Option<PathBuf>) -> Result<()> {
+pub(crate) async fn cdn_archive(archive: Option<String>, code: ProductCode, region: Region, fetch: usize, verify_with: Option<PathBuf>) -> Result<()> {
     use lightforge_core::net::Http;
     use lightforge_core::tact::archive::ArchiveIndex;
-    use lightforge_core::tact::cdn::{Client, Kind};
+    use lightforge_core::tact::cdn::Kind;
     use lightforge_core::tact::config::{BuildConfig, CdnConfig};
     use lightforge_core::text::hex;
-    use lightforge_core::tact::version::{self, Region};
-
-    let region: Region = region.parse().context("parsing --region")?;
 
     let http = Http::new()?;
-    let versions = version::versions(&http, region, code.as_str()).await?;
-    let remote = version::for_region(&versions, region, |v| &v.region)
-        .context("the version table is empty")?;
-    let cdns = version::cdns(&http, region, code.as_str()).await?;
-    let cdn = version::for_region(&cdns, region, |c| &c.name)
-        .context("the CDN table is empty")?;
-    let client = Client::from_cdn(cdn)?;
+    let (remote, client) = live_build(&http, &code, region).await?;
 
     let cdn_config = CdnConfig::parse(
         &client.fetch_config(&http, &remote.cdn_config).await
@@ -241,7 +264,7 @@ pub(crate) async fn cdn_archive(archive: Option<String>, code: ProductCode, regi
     use lightforge_core::tact::content::{Content, Locale};
     use lightforge_core::tact::storage::Storage;
     let local_build = BuildConfig::load(
-        install.join("Data").join("config"),
+        lightforge_core::standalone::data_dir_in(&install).join("config"),
         &remote.build_config,
     )
     .context("loading the build config from the local install")?;
@@ -278,12 +301,10 @@ pub(crate) async fn cdn_archive(archive: Option<String>, code: ProductCode, regi
     Ok(())
 }
 
-pub(crate) async fn cdn_fetch(code: ProductCode, region: String, hash: Option<String>, kind: String, compare: Option<PathBuf>) -> Result<()> {
+pub(crate) async fn cdn_fetch(code: ProductCode, region: Region, hash: Option<String>, kind: String, compare: Option<PathBuf>) -> Result<()> {
     use lightforge_core::net::Http;
-    use lightforge_core::tact::cdn::{Client, Kind};
-    use lightforge_core::tact::version::{self, Region};
+    use lightforge_core::tact::cdn::Kind;
 
-    let region: Region = region.parse().context("parsing --region")?;
     let kind = match kind.as_str() {
         "config" => Kind::Config,
         "data" => Kind::Data,
@@ -292,14 +313,7 @@ pub(crate) async fn cdn_fetch(code: ProductCode, region: String, hash: Option<St
     };
 
     let http = Http::new()?;
-    let versions = version::versions(&http, region, code.as_str()).await?;
-    let remote = version::for_region(&versions, region, |v| &v.region)
-        .context("the version table is empty")?;
-    let cdns = version::cdns(&http, region, code.as_str()).await?;
-    let cdn = version::for_region(&cdns, region, |c| &c.name)
-        .context("the CDN table is empty")?;
-
-    let client = Client::from_cdn(cdn)?;
+    let (remote, client) = live_build(&http, &code, region).await?;
     for endpoint in client.endpoints() {
         println!("endpoint        {}/{}", endpoint.origin, endpoint.path);
     }
@@ -330,16 +344,32 @@ pub(crate) async fn cdn_fetch(code: ProductCode, region: String, hash: Option<St
     Ok(())
 }
 
+/// The build `region` serves for `code`, and a CDN client for it.
+async fn live_build(
+    http: &lightforge_core::net::Http,
+    code: &ProductCode,
+    region: Region,
+) -> Result<(lightforge_core::tact::version::Version, lightforge_core::tact::cdn::Client)> {
+    use lightforge_core::tact::cdn::Client;
+    use lightforge_core::tact::version;
+
+    let versions = version::versions(http, region, code.as_str()).await?;
+    let remote = version::for_region(&versions, region, |v| &v.region)
+        .context("the version table is empty")?
+        .clone();
+    let cdns = version::cdns(http, region, code.as_str()).await?;
+    let cdn = version::for_region(&cdns, region, |c| &c.name).context("the CDN table is empty")?;
+    Ok((remote, Client::from_cdn(cdn)?))
+}
+
 // One parameter per command-line flag.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn plan(dest: PathBuf, code: ProductCode, region: String, locale: String, flavor: String, cpu: Option<String>, explain: bool, optional: Vec<String>, limit_archives: Option<usize>, concurrency: usize) -> Result<()> {
+pub(crate) async fn plan(dest: PathBuf, code: ProductCode, region: Region, locale: String, flavor: String, cpu: Option<String>, explain: bool, optional: Vec<String>, limit_archives: Option<usize>, concurrency: usize) -> Result<()> {
     use lightforge_core::net::Http;
     use lightforge_core::tact::explain as tact_explain;
     use lightforge_core::tact::storage::Storage;
     use lightforge_core::tact::install::{self, Cpu, Event, Options as InstallOptions};
-    use lightforge_core::tact::version::Region;
 
-    let region: Region = region.parse().context("parsing --region")?;
     let cpu = match cpu.as_deref() {
         None => Cpu::host(),
         Some("x86_64") => Cpu::X86_64,
@@ -418,7 +448,7 @@ pub(crate) async fn plan(dest: PathBuf, code: ProductCode, region: String, local
     let store = Storage::open(&dest).ok();
     if !prepared.probe.opened() {
         println!(
-            "\nstore           WOULD NOT OPEN at {} — every key counts as absent",
+            "\nstore           WOULD NOT OPEN at {}: every key counts as absent",
             dest.display()
         );
     }
@@ -491,18 +521,16 @@ pub(crate) async fn plan(dest: PathBuf, code: ProductCode, region: String, local
             row.covered.files,
         );
     }
-    match by_tag.unconstrained_kinds.as_slice() {
-        [] => println!("  every tag category the manifest defines is constrained"),
-        kinds => println!(
-            "  UNCONSTRAINED categories: {kinds:?} — every value of these is selected"
-        ),
+    match by_tag.gated_kinds.as_slice() {
+        [] => println!("  every tag category the manifest defines is named"),
+        kinds => println!("  GATED categories: {kinds:?}: their files are left out unless opted in"),
     }
 
     println!("\nprobe cross-check");
     match report.false_missing {
         0 => println!("  the store agrees: every planned file really is absent"),
         n => {
-            println!("  {n} planned files ARE in the store — the probe is wrong");
+            println!("  {n} planned files ARE in the store: the probe is wrong");
             for ekey in &report.examples {
                 println!("    {}", lightforge_core::text::hex(ekey));
             }

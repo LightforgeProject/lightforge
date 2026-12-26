@@ -7,8 +7,7 @@
 //! Cached in `Data/indices/<hash>.index`, where Agent keeps them, so Agent
 //! reuses them.
 //!
-//! No usable declared size ([`super::config::CdnConfig::archives_index_size`]),
-//! so each index is checked by its geometry at parse time. The file index
+//! No usable declared size ([`super::config::CdnConfig`]), so each index is checked by its geometry at parse time. The file index
 //! has a single `file-index-size`.
 
 use std::collections::HashMap;
@@ -16,8 +15,8 @@ use std::path::{Path, PathBuf};
 
 use futures_util::stream::{self, StreamExt};
 
-use super::archive::{ArchiveError, ArchiveIndex};
-use super::cdn::{CdnError, Client};
+use super::archive::ArchiveIndex;
+use super::cdn::Client;
 use crate::net::Http;
 
 /// A directory of `.index` files, fetched on demand and kept.
@@ -57,20 +56,10 @@ pub struct Report {
     pub failed: Vec<(String, String)>,
 }
 
-impl Report {
-    pub fn is_complete(&self) -> bool {
-        self.failed.is_empty()
-    }
-}
-
 impl IndexCache {
     /// Open the cache in `dir`, e.g. `<install>/Data/indices`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
     }
 
     pub fn path_of(&self, hash: &str) -> PathBuf {
@@ -78,7 +67,7 @@ impl IndexCache {
     }
 
     /// Whether `hash` is cached at its declared size, or at all without one.
-    pub fn is_cached(&self, hash: &str, expect_size: Option<u64>) -> bool {
+    fn is_cached(&self, hash: &str, expect_size: Option<u64>) -> bool {
         match std::fs::metadata(self.path_of(hash)) {
             Ok(meta) => expect_size.is_none_or(|want| meta.len() == want),
             Err(_) => false,
@@ -129,17 +118,14 @@ impl IndexCache {
                     return (hash, Fetched::Cached, Some(index));
                 }
                 let failed = |detail: String| (hash, Fetched::Failed { detail }, None);
-                let bytes = match client.fetch_index(http, hash, size).await {
-                    Ok(bytes) => bytes,
+                let (bytes, index) = match client.fetch_index(http, hash, size, |bytes| ArchiveIndex::parse(bytes, hash)).await {
+                    Ok(fetched) => fetched,
                     Err(e) => return failed(e.to_string()),
                 };
                 if let Err(e) = self.store(hash, &bytes) {
                     return failed(e.to_string());
                 }
-                match ArchiveIndex::parse(&bytes, hash) {
-                    Ok(index) => (hash, Fetched::Downloaded { bytes: bytes.len() as u64 }, Some(index)),
-                    Err(e) => failed(e.to_string()),
-                }
+                (hash, Fetched::Downloaded { bytes: bytes.len() as u64 }, Some(index))
             })
             .buffered(concurrency.max(1));
 
@@ -211,13 +197,11 @@ impl Locations {
         kept
     }
 
-    /// Where a key lives: its archive hash and the bytes to request.
-    pub fn get(&self, ekey: &super::storage::EKey) -> Option<(&str, super::archive::Located)> {
+    /// Where a key lives: its archive, as a position in
+    /// [`Locations::archives`], and the bytes to request.
+    pub fn get(&self, ekey: &super::storage::EKey) -> Option<(u32, super::archive::Located)> {
         let (archive, offset, size) = *self.entries.get(ekey)?;
-        Some((
-            self.archives[archive as usize].as_str(),
-            super::archive::Located { ekey: *ekey, size, offset },
-        ))
+        Some((archive, super::archive::Located { ekey: *ekey, size, offset }))
     }
 
     pub fn len(&self) -> usize {
@@ -231,16 +215,6 @@ impl Locations {
     pub fn archives(&self) -> &[String] {
         &self.archives
     }
-
-    /// Every located key, as `(archive hash, location)`.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, super::archive::Located)> + '_ {
-        self.entries.iter().map(|(ekey, (archive, offset, size))| {
-            (
-                self.archives[*archive as usize].as_str(),
-                super::archive::Located { ekey: *ekey, size: *size, offset: *offset },
-            )
-        })
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -251,16 +225,6 @@ pub enum IndexError {
         #[source]
         source: std::io::Error,
     },
-
-    #[error("{path} is not a usable index")]
-    Parse {
-        path: PathBuf,
-        #[source]
-        source: ArchiveError,
-    },
-
-    #[error(transparent)]
-    Cdn(#[from] CdnError),
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> IndexError + '_ {
@@ -292,7 +256,7 @@ pub fn prune_unnamed(install: &Path) -> Result<u64, IndexError> {
         let Ok(cdn_key) = info.get(&code, crate::buildinfo::COL_CDN_KEY) else {
             return Ok(0);
         };
-        let Some(text) = super::config::config_path(&install.join("Data").join("config"), cdn_key)
+        let Some(text) = super::config::config_path(&crate::standalone::data_dir_in(install).join("config"), cdn_key)
             .ok()
             .and_then(|path| std::fs::read_to_string(path).ok())
         else {
@@ -309,7 +273,7 @@ pub fn prune_unnamed(install: &Path) -> Result<u64, IndexError> {
         return Ok(0);
     }
 
-    let dir = install.join("Data").join("indices");
+    let dir = crate::standalone::data_dir_in(install).join("indices");
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -334,6 +298,7 @@ pub fn prune_unnamed(install: &Path) -> Result<u64, IndexError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tact::archive::fixture;
     use std::collections::HashSet;
 
     /// An install whose one product's CDN config names `named`, with an
@@ -389,33 +354,6 @@ mod tests {
         k
     }
 
-    /// An archive index with the real container shape around the entries.
-    fn index_bytes(entries: &[(super::super::storage::EKey, u32, u32)]) -> Vec<u8> {
-        let (block_size, entry_size) = (4096usize, 24usize);
-        let per_block = block_size / entry_size;
-        let blocks = entries.len().div_ceil(per_block).max(1);
-
-        let mut out = vec![0u8; blocks * block_size];
-        for (i, (ekey, size, offset)) in entries.iter().enumerate() {
-            let at = (i / per_block) * block_size + (i % per_block) * entry_size;
-            out[at..at + 16].copy_from_slice(ekey);
-            out[at + 16..at + 20].copy_from_slice(&size.to_be_bytes());
-            out[at + 20..at + 24].copy_from_slice(&offset.to_be_bytes());
-        }
-        for b in 0..blocks {
-            let last = ((b + 1) * per_block - 1).min(entries.len().saturating_sub(1));
-            out.extend_from_slice(&entries.get(last).map_or([0u8; 16], |e| e.0));
-        }
-        out.extend(std::iter::repeat_n(0u8, blocks * 8));
-
-        let mut footer = vec![0u8; 8];
-        footer.extend_from_slice(&[1, 0, 0, (block_size / 1024) as u8, 4, 4, 16, 8]);
-        footer.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-        footer.extend_from_slice(&[0u8; 8]);
-        out.extend_from_slice(&footer);
-        super::super::archive::seal(&mut out);
-        out
-    }
 
     #[test]
     fn a_cached_index_is_recognised_only_at_the_declared_size() {
@@ -434,7 +372,7 @@ mod tests {
     fn a_damaged_cached_index_of_the_right_size_is_fetched_again() {
         let dir = scratch("damaged");
         let cache = IndexCache::new(&dir);
-        let mut bytes = index_bytes(&[(key(1), 100, 30)]);
+        let mut bytes = fixture::index(&[(key(1), 100, 30)], 4096);
         let name = super::super::archive::seal(&mut bytes);
         cache.store(&name, &bytes).unwrap();
         let size = Some(bytes.len() as u64);
@@ -450,7 +388,7 @@ mod tests {
     fn an_index_round_trips_through_the_cache_under_agents_own_name() {
         let dir = scratch("roundtrip");
         let cache = IndexCache::new(&dir);
-        let mut bytes = index_bytes(&[(key(1), 100, 30), (key(2), 200, 130)]);
+        let mut bytes = fixture::index(&[(key(1), 100, 30), (key(2), 200, 130)], 4096);
         let name = super::super::archive::seal(&mut bytes);
         cache.store(&name, &bytes).unwrap();
 
@@ -468,7 +406,7 @@ mod tests {
     #[test]
     fn locations_keep_only_wanted_keys() {
         let index = ArchiveIndex::parse(
-            &index_bytes(&[(key(1), 10, 0), (key(2), 20, 10), (key(3), 30, 30)]),
+            &fixture::index(&[(key(1), 10, 0), (key(2), 20, 10), (key(3), 30, 30)], 4096),
             "archive-a",
         )
         .unwrap();
@@ -479,15 +417,15 @@ mod tests {
         assert_eq!(locations.len(), 2);
 
         let (archive, located) = locations.get(&key(3)).unwrap();
-        assert_eq!(archive, "archive-a");
+        assert_eq!(locations.archives()[archive as usize], "archive-a");
         assert_eq!((located.offset, located.size), (30, 30));
         assert!(locations.get(&key(2)).is_none());
     }
 
     #[test]
     fn a_key_in_two_archives_keeps_the_first() {
-        let first = ArchiveIndex::parse(&index_bytes(&[(key(1), 10, 0)]), "archive-a").unwrap();
-        let second = ArchiveIndex::parse(&index_bytes(&[(key(1), 99, 500)]), "archive-b").unwrap();
+        let first = ArchiveIndex::parse(&fixture::index(&[(key(1), 10, 0)], 4096), "archive-a").unwrap();
+        let second = ArchiveIndex::parse(&fixture::index(&[(key(1), 99, 500)], 4096), "archive-b").unwrap();
         let wanted: HashSet<_> = [key(1)].into_iter().collect();
 
         let mut locations = Locations::default();
@@ -495,16 +433,8 @@ mod tests {
         assert_eq!(locations.absorb(&second, &wanted), 0);
 
         let (archive, located) = locations.get(&key(1)).unwrap();
-        assert_eq!(archive, "archive-a");
+        assert_eq!(locations.archives()[archive as usize], "archive-a");
         assert_eq!(located.size, 10);
         assert_eq!(locations.archives().len(), 2);
-    }
-
-    #[test]
-    fn a_report_is_incomplete_exactly_when_something_failed() {
-        let mut report = Report { cached: 3, downloaded: 2, bytes: 100, failed: Vec::new() };
-        assert!(report.is_complete());
-        report.failed.push(("abc".into(), "connection reset".into()));
-        assert!(!report.is_complete());
     }
 }

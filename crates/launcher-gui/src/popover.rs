@@ -32,7 +32,7 @@ pub fn popover<'a, Message, Theme, Renderer>(
 where
     Renderer: iced::advanced::Renderer,
 {
-    Popover { anchor: anchor.into(), panel, edge: Edge::Right, below: false }
+    Popover { anchor: anchor.into(), panel, edge: Edge::Right, below: false, dropdown: None }
 }
 
 pub struct Popover<'a, Message, Theme, Renderer> {
@@ -42,6 +42,8 @@ pub struct Popover<'a, Message, Theme, Renderer> {
     edge: Edge,
     /// Hang under the anchor, not over it.
     below: bool,
+    /// See [`Popover::dropdown`].
+    dropdown: Option<f32>,
 }
 
 impl<'a, Message, Theme, Renderer> Popover<'a, Message, Theme, Renderer> {
@@ -49,6 +51,13 @@ impl<'a, Message, Theme, Renderer> Popover<'a, Message, Theme, Renderer> {
     pub fn align_left(mut self) -> Self {
         self.edge = Edge::Left;
         self
+    }
+
+    /// Exactly as wide as the anchor, or `content` where that needs more. The
+    /// panel has to fill what it is given.
+    pub fn dropdown(mut self, content: f32) -> Self {
+        self.dropdown = Some(content);
+        self.align_left()
     }
 
     /// Open downwards, the way a menu reads, not above the anchor.
@@ -188,6 +197,7 @@ where
             anchor: layout.bounds() + translation,
             edge: self.edge,
             below: self.below,
+            dropdown: self.dropdown,
         }));
 
         Some(match beneath {
@@ -204,6 +214,7 @@ struct Pinned<'a, 'b, Message, Theme, Renderer> {
     anchor: Rectangle,
     edge: Edge,
     below: bool,
+    dropdown: Option<f32>,
 }
 
 impl<Message, Theme, Renderer> overlay::Overlay<Message, Theme, Renderer>
@@ -212,10 +223,11 @@ where
     Renderer: iced::advanced::Renderer,
 {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
+        let width = self.dropdown.map_or(bounds.width, |content| content.max(self.anchor.width).min(bounds.width));
         let node = self.panel.as_widget_mut().layout(
             self.tree,
             renderer,
-            &layout::Limits::new(Size::ZERO, bounds),
+            &layout::Limits::new(Size::ZERO, Size::new(width, bounds.height)),
         );
         let size = node.size();
 
@@ -329,5 +341,36 @@ where
 {
     fn from(popover: Popover<'a, Message, Theme, Renderer>) -> Self {
         Element::new(popover)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::widget::{Container, Space};
+    use iced::Theme;
+
+    /// The panel's bounds under an anchor `box_width` wide at x = 100.
+    fn dropped_down(box_width: f32, content: f32) -> Rectangle {
+        let sized = |width: Length, height: f32| Container::<(), Theme, ()>::new(Space::new().width(width).height(height));
+        let mut popover = popover(sized(box_width.into(), 24.0), Some(sized(Length::Fill, 60.0).into())).dropdown(content);
+        let mut tree = Tree::new(&popover as &dyn Widget<(), Theme, ()>);
+        let window = Size::new(800.0, 600.0);
+        let node = popover.layout(&mut tree, &(), &layout::Limits::new(Size::ZERO, window));
+        let node = node.move_to(Point::new(100.0, 300.0));
+        let viewport = Rectangle::with_size(window);
+        let mut overlay = popover.overlay(&mut tree, Layout::new(&node), &(), &viewport, Vector::ZERO).unwrap();
+        overlay.as_overlay_mut().layout(&(), window).bounds()
+    }
+
+    #[test]
+    fn a_dropdown_is_as_wide_as_the_box_it_opens_from() {
+        let panel = dropped_down(92.0, 70.0);
+        assert_eq!((panel.x, panel.width), (100.0, 92.0));
+    }
+
+    #[test]
+    fn a_dropdown_grows_for_an_option_wider_than_the_box() {
+        assert_eq!(dropped_down(50.0, 130.0).width, 130.0);
     }
 }

@@ -63,15 +63,17 @@ of that code was wrong, and a real test showed it.
 
 ## The shape of it
 
-A Cargo workspace with three crates, depending in one direction:
+A Cargo workspace with five crates, depending in one direction:
 
 | Crate | Lines | What it is |
 | --- | --- | --- |
-| `lightforge-core` | ~40,000 | All the domain logic. Knows nothing about any UI. |
-| `lightforge-gui` | ~27,000 | The iced application. |
-| `lightforge-cli` | ~4,000 | A thin `clap` front end over the same core. |
+| `lightforge-core` | ~47,000 | All the domain logic. Knows nothing about any UI. |
+| `lightforge-bnet` | ~1,800 | The optional Battle.net sign-in: login server, keyring, game hand-off. |
+| `lightforge-gamelogin` | ~250 | The Windows program that signs a game in from inside the prefix, and the request the two sides share. |
+| `lightforge-gui` | ~32,000 | The iced application. |
+| `lightforge-cli` | ~4,000 | A thin `clap` front end over the same crates. |
 
-Both front ends use `core`. `core` depends on neither, and never on iced or
+Both front ends use `core` and `bnet`, and `bnet` uses `core`. `core` depends on none of them, and never on iced or
 clap. That rule is what makes the CLI possible, and the CLI made most of this
 debuggable: a protocol bug is much easier to chase from a terminal than
 through a UI.
@@ -83,9 +85,9 @@ async parts on tokio from `tasks/`, and blocking work on `spawn_blocking`, so
 the render thread never waits on either.
 
 **Errors**: each module has a `thiserror` enum for what can go wrong in it
-(`tact::download::DownloadError`, `library::LibraryError`, …), and
-`error::CoreError` collects them at the crate boundary. The CLI and GUI wrap
-those in `anyhow`. Error text ends up in a status line the user reads, so it's
+(`tact::download::DownloadError`, `library::LibraryError`, …), and the
+front ends take them as they are: the CLI wraps them in `anyhow`, the GUI
+turns them into the line it shows with `error::chain`. Error text ends up in a status line the user reads, so it's
 written as a sentence and not as a type name.
 
 **TLS is rustls**, not the system OpenSSL, so it behaves the same whatever
@@ -178,8 +180,8 @@ install's files are spread across ~1400 archives:
   wanted**.
 
 Neither works, so the plan sits in between: it locates every wanted key, sorts
-them by `(archive, offset)`, merges neighbours closer than `max_gap` into a
-**run** of at most `max_run`, then fetches each run with one range request and
+them by `(archive, offset)`, merges neighbours closer than `max_gap` (64 KiB)
+into a **run** of at most `max_run` (8 MiB), then fetches each run with one range request and
 splits it locally. It runs 32 requests at once by default. I measured that at
 2.4× the throughput of 8, because these transfers are limited by latency, not
 bandwidth.
@@ -243,7 +245,7 @@ target product's row is ever changed, because rewriting the whole file would
 overwrite the other products. Writes are atomic (temp file and rename),
 because Agent memory-maps this file and a half-written file would corrupt it.
 
-**`.product.db`** (`tact/productdb.rs`): Agent's protobuf-style registry of
+**`.product.db`** (`tact/productdb/`): Agent's protobuf-style registry of
 what is installed where. Without it, Battle.net shows error 2800 and won't
 adopt an install. Lightforge writes it from `.build.info`, so the two always
 agree, and merges a record into Agent's own registry so the client lists the
@@ -267,7 +269,7 @@ moving any files.
 - **`prefix.rs`** creates the prefix by running Proton itself (`wineboot`),
   then adds the POSIX symlink. Each library gets two drive letters, because the
   in-game browser needs the install to look like a normal Windows path.
-- **`proton.rs`** knows Proton-GE releases, checks GitHub with an ETag so a
+- **`proton/`** knows Proton-GE releases, checks GitHub with an ETag so a
   check is free when nothing changed, and verifies each download against the
   **sha512 published with it** before unpacking. Builds can be pinned per
   product, including for the games Battle.net starts.
@@ -277,7 +279,7 @@ moving any files.
   before the Battle.net step. Neither check can prove the 32-bit *graphics*
   stack is there, so the suggested fix names the distribution's 32-bit Wine
   package: its dependencies are what's actually needed.
-- **`preflight.rs`** makes sure everything is ready before Battle.net starts:
+- **`preflight/`** makes sure everything is ready before Battle.net starts:
   no stale Agent holding a lock, no leftover wineserver, and any download that
   writes to the CASC store paused first. Two writers in one store can really
   corrupt it.
@@ -310,7 +312,7 @@ nothing to do with the shop.
 
 ## Battle.net and the hand-off
 
-`battlenet.rs` installs the client into the prefix without user input and
+`battlenet/` installs the client into the prefix without user input and
 sets the registry and config defaults that keep it from getting in the way.
 
 For games outside the WoW family, Lightforge hands off to Battle.net, and the
@@ -348,12 +350,55 @@ it; the release-date message is the only signal. Two rules apply:
   region is checked, against the configured region; fragments with any other
   condition are skipped. The licence condition is why: it gives the Forever
   beta "Available November 4" for accounts that don't own Forever, and
-  Lightforge doesn't look at what an account owns.
+  Lightforge doesn't compare those licences with an account.
 
 It only changes a label and a caption; it never blocks anything. PLAY stays
 enabled: Blizzard's servers decide whether you get in, the cache only
 refreshes when the client runs, and starting the game early lets you check the
 install works before the servers open.
+
+## The Battle.net sign-in
+
+Optional, off by default, and against Blizzard's terms;
+[DISCLAIMER.md](DISCLAIMER.md#the-optional-battlenet-sign-in) has the risk and
+[SECURITY.md](SECURITY.md#how-the-battlenet-sign-in-is-kept) how the tokens are
+kept. `lightforge-bnet` does it in three steps:
+
+1. **Sign in, once.** Blizzard's own login page takes an address to return to.
+   Lightforge gives it one on `localhost`, and the page comes back with a login
+   token (`?ST=…`). The fallback is a Chromium window whose address is watched
+   over a pipe. The token is tried against the login server
+   (`us.actual.battle.net:1119`, protobuf messages in a WebSocket) and kept in
+   the keyring only if it was accepted. After a break of about a day the server
+   answers with a page to load first, as it does to the official client. That
+   page finishes by itself, so it is loaded in a headless Chromium; if that
+   fails, Play opens the browser at the login page again.
+2. **A token for the game, on every Play.** The login server trades the login
+   token for one that signs a single program (`WoW`) in, once. Another one,
+   for `App`, opens the account site for the list of games: the
+   World of Warcraft accounts to pick from, and what else is owned.
+3. **The hand-over.** The game takes a sign-in only from the Windows registry,
+   DPAPI-encrypted for the user of that prefix, so something has to run in
+   there. `lightforge-gamelogin.exe` is started in the game's place, writes
+   `WEB_TOKEN` and the chosen account under `Battle.net\Launch Options\WoW`,
+   starts the game with `-launcherlogin -uid <product>`, and removes the token
+   when the game exits.
+
+A sign-in that fails anywhere along the way never stops the game: it starts
+with its own login screen, and the launcher says why.
+
+**The official client and Lightforge sign in as the same program**, and the
+later one ends the other's session. So Play closes Battle.net first, and
+Seamless Battle.net Mode is off while this is on.
+
+**The helper is compiled into both binaries** (`crates/bnet/build.rs`) and
+written to `~/.local/share/lightforge/` when a game needs it. A file of its own
+would not reach everyone: the in-place update up to beta.15 takes only the two
+binaries out of a release.
+
+The protocol was learned from [openbnet](https://github.com/GloriousEggroll/openbnet)
+(GPL-3.0-or-later). The code is Lightforge's own, except the 16 constant bytes
+the games expect as DPAPI's second input.
 
 ## Storage libraries
 
@@ -406,11 +451,16 @@ The rest:
 
 ## Assets and the catalogue
 
-`assets.rs` gets a product's artwork through a hosted manifest, cached by URL
-and revalidated with ETags, so the check at startup costs a `304`. The
-**product catalogue is in that manifest too**, not in the binary: a new PTR is
-one line in a published table plus a deploy, no release. Only a product's
-*identity* (its name and art) comes from the server.
+`assets/` gets a game's logo, icon and background from Blizzard's own
+catalogue, the one Battle.net draws from (`assets/blizzard.rs`). It is
+published like a game build, as the product `catalogs`: one version request
+at startup, and nothing more while its build is the one in the cache. Files
+are named by their MD5 and checked against it. The backgrounds are upright;
+`art.rs` mirrors them to the right-hand side.
+
+Names and codes of the products are in the binary (`Catalog::builtin`).
+`assets_source` in the config replaces all of it with a `manifest.json` of
+one's own, in a folder or on a server, for trying out art.
 
 The install folder and executable come from Blizzard's product config for
 that product (`tact/product_config.rs`), with the product code as the fallback.
@@ -459,7 +509,7 @@ the addon ledger.
 
 ## Tests
 
-`cargo test` runs 892 tests in a few seconds. The kinds:
+`cargo test` runs over 1,100 tests in a few seconds. The kinds:
 
 - **Unit tests** next to the code, testing behaviour, not implementation.
   Many are regression tests with a comment naming the bug.
@@ -499,8 +549,16 @@ gilrs) and nothing else; Vulkan, Wayland and X11 are all loaded at runtime.
 ## Non-goals
 
 - **Linux only.** No Windows build, and no abstraction layer for one.
-- **WoW first.** Other Blizzard games are handed off to Battle.net.
-- **Nothing inside the game.** No memory access, no injection, no handling of
-  credentials; see [DISCLAIMER.md](DISCLAIMER.md). This rule shapes the whole
+- **WoW first.** Other Blizzard games are handed off to Battle.net. The exceptions,
+  while Lightforge signs in itself, are Hearthstone, Warcraft I and II: Remastered,
+  Diablo Immortal, Diablo II: Resurrected, Diablo III, Diablo IV,
+  Warcraft III: Reforged, Heroes of the Storm, Overwatch, StarCraft: Remastered
+  and StarCraft II
+  (`Kind::Standalone`, `core/src/standalone.rs`). Each has a folder of its own and no
+  record in Agent's `product.db`; the first four are plain files, the others have a
+  CASC store each. Diablo IV comes without its
+  4K textures (`hires`), 71 GiB of its 160.
+- **Nothing inside the game.** No memory access, no injection; see
+  [DISCLAIMER.md](DISCLAIMER.md). This rule shapes the whole
   architecture: everything here is about files, prefixes and processes,
   because that's all Lightforge is allowed to touch.

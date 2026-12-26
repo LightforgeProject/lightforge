@@ -1,52 +1,5 @@
-//! Error types for `core`.
-//!
-//! Each submodule owns a `thiserror` enum describing what can actually go
-//! wrong there; [`CoreError`] is the aggregate the crate boundary exposes.
-//! Application-level orchestration (CLI/GUI) wraps these in `anyhow`.
-
-use std::path::PathBuf;
-
-pub type Result<T, E = CoreError> = std::result::Result<T, E>;
-
-#[derive(Debug, thiserror::Error)]
-pub enum CoreError {
-    #[error(transparent)]
-    Paths(#[from] crate::paths::PathError),
-
-    #[error(transparent)]
-    Config(#[from] crate::config::ConfigError),
-
-    #[error(transparent)]
-    BuildInfo(#[from] crate::buildinfo::BuildInfoError),
-
-    #[error(transparent)]
-    Product(#[from] crate::product::ProductError),
-
-    #[error(transparent)]
-    Net(#[from] crate::net::NetError),
-
-    #[error(transparent)]
-    Proton(#[from] crate::proton::ProtonError),
-
-    #[error(transparent)]
-    Prefix(#[from] crate::prefix::PrefixError),
-
-    #[error(transparent)]
-    BattleNet(#[from] crate::battlenet::BattleNetError),
-
-    #[error(transparent)]
-    Preflight(#[from] crate::preflight::PreflightError),
-
-    #[error(transparent)]
-    Backup(#[from] crate::backup::BackupError),
-
-    #[error("i/o error at {path}")]
-    Io {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-}
+//! Each module owns a `thiserror` enum for what can go wrong there; the CLI
+//! and GUI wrap those in `anyhow`.
 
 /// Render an error together with everything that caused it, as one line.
 ///
@@ -79,8 +32,15 @@ mod tests {
 
     #[test]
     fn a_cause_is_appended_once_however_deep_it_sits() {
-        let error = CoreError::Io {
-            path: "/games/World of Warcraft".into(),
+        #[derive(Debug, thiserror::Error)]
+        #[error("i/o error at {path}")]
+        struct Io {
+            path: &'static str,
+            source: std::io::Error,
+        }
+
+        let error = Io {
+            path: "/games/World of Warcraft",
             source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
         };
         assert_eq!(

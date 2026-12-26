@@ -34,7 +34,11 @@ impl Lightforge {
                     Message::DiagnosticsDone,
                 )
             }
-            Message::DiagnosticsDone(checks) => {
+            Message::DiagnosticsDone(mut checks) => {
+                // Scrubbed once, for the page and the copy alike.
+                for check in &mut checks {
+                    check.detail = lightforge_core::debug::scrub(&check.detail);
+                }
                 self.diagnostics = Diagnostics::Done(checks);
                 Task::none()
             }
@@ -148,26 +152,33 @@ impl Lightforge {
                 dialog.contact = contact;
                 let contact = dialog.contact.trim().to_owned();
                 self.config.contact = (!contact.is_empty()).then_some(contact);
-                self.save_config();
-                Task::none()
+                self.save_once_typing_pauses()
             }
 
             Message::ReportCategory(category) => {
-                // Gathered before the dialog is borrowed: the attachment reads
-                // the addon folder, the queue and the config off `self`.
-                let attached = match self.report_dialog.as_ref().map(|d| d.kind) {
-                    Some(ReportKind::Bug) => self.report_attachment(category),
-                    _ => String::new(),
-                };
-                if let Some(dialog) = self
+                let Some(dialog) = self
                     .report_dialog
                     .as_mut()
                     .filter(|d| !matches!(d.stage, ReportStage::Sending | ReportStage::Sent))
-                {
-                    dialog.category = Some(category);
-                    if dialog.kind == ReportKind::Bug {
-                        dialog.debug = format!("{}{attached}", dialog.base);
-                    }
+                else {
+                    return Ok(Task::none());
+                };
+                dialog.category = Some(category);
+                if dialog.kind != ReportKind::Bug {
+                    return Ok(Task::none());
+                }
+                // Until this category's lands, the last one's is not sent.
+                dialog.debug = dialog.base.clone();
+                self.report_attachment(category)
+            }
+
+            Message::ReportAttached(category, attached) => {
+                if let Some(dialog) = self.report_dialog.as_mut().filter(|d| {
+                    d.kind == ReportKind::Bug
+                        && d.category == Some(category)
+                        && !matches!(d.stage, ReportStage::Sending | ReportStage::Sent)
+                }) {
+                    dialog.debug = format!("{}{attached}", dialog.base);
                 }
                 Task::none()
             }

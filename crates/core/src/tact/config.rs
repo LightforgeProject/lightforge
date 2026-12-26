@@ -83,24 +83,21 @@ impl BuildConfig {
     }
 }
 
-/// The archives and archive group a CDN config lists.
+/// The archives and file index a CDN config lists.
+///
+/// Left out: `archive-group`, which the CDN answers 403 (Agent builds it
+/// locally), and `archives-index-size`, which is **not aligned with
+/// `archives`**: pairing by position matched 2-4% on three real configs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CdnConfig {
     pub archives: Vec<String>,
-    /// The `archives-index-size` list, **not aligned with `archives`**:
-    /// pairing by position matched 2-4% on three real configs. Indices are
-    /// checked by their geometry instead.
-    pub archives_index_size: Vec<u64>,
-    /// Present in the config but **not fetchable** (403). Agent builds it
-    /// locally from the per-archive indices.
-    pub archive_group: Option<String>,
     pub file_index: Option<String>,
     pub file_index_size: Option<u64>,
 }
 
 impl CdnConfig {
     /// Each archive index to fetch. The size is always `None`, see
-    /// [`CdnConfig::archives_index_size`].
+    /// [`CdnConfig`]: indices are checked by their geometry instead.
     pub fn archive_indices(&self) -> Vec<(&str, Option<u64>)> {
         self.archives.iter().map(|a| (a.as_str(), None)).collect()
     }
@@ -115,18 +112,9 @@ impl CdnConfig {
                 .map(|v| v.split_whitespace().map(str::to_owned).collect())
                 .unwrap_or_default()
         };
-        let sizes = |key: &str| -> Vec<u64> {
-            config
-                .values
-                .get(key)
-                .map(|v| v.split_whitespace().filter_map(|n| n.parse().ok()).collect())
-                .unwrap_or_default()
-        };
 
         Ok(Self {
             archives: list("archives"),
-            archives_index_size: sizes("archives-index-size"),
-            archive_group: config.values.get("archive-group").cloned(),
             file_index: config.values.get("file-index").cloned(),
             file_index_size: config
                 .values
@@ -167,13 +155,14 @@ pub fn store(data_dir: &Path, hash: &str, bytes: &[u8]) -> Result<PathBuf, Confi
 
 /// Parse 32 hex characters into 16 bytes.
 pub fn parse_hash(hex: &str) -> Result<[u8; 16], ConfigError> {
-    if hex.len() != 32 {
+    // Checked by byte first: a multi-byte character would split the slices
+    // below, and `from_str_radix` alone takes a leading `+`.
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(ConfigError::BadHash(hex.to_owned()));
     }
     let mut out = [0u8; 16];
     for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-            .map_err(|_| ConfigError::BadHash(hex.to_owned()))?;
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).expect("checked as hex digits above");
     }
     Ok(out)
 }
@@ -342,10 +331,16 @@ vfs-575-size = 91269105 57905793
     }
 
     #[test]
+    fn a_hash_of_32_bytes_that_are_not_hex_digits_is_refused() {
+        // 30 ASCII bytes and one two-byte character: 32 bytes, 31 characters.
+        assert!(parse_hash("9712ae9c84cc54111e9e3ddf9a6b80é").is_err());
+        assert!(parse_hash("+f12ae9c84cc54111e9e3ddf9a6b8019").is_err());
+    }
+
+    #[test]
     fn a_real_cdn_config_lists_its_archives() {
         let text = "# CDN Configuration\n\narchives = 0017a402f556fbece46c38dc431a2c9b 0095ab2008815140eadb0adfb4b033e5\narchive-group = df4cb2674525671a03db7e5bd7b83f2c\n";
         let cdn = CdnConfig::parse(text).unwrap();
         assert_eq!(cdn.archives.len(), 2);
-        assert_eq!(cdn.archive_group.as_deref(), Some("df4cb2674525671a03db7e5bd7b83f2c"));
     }
 }

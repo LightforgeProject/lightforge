@@ -1,5 +1,7 @@
 //! Scanning, repairing, uninstalling and freeing space.
 
+use lightforge_core::standalone::{self, Standalone};
+
 use super::*;
 
 /// What a scan did.
@@ -29,10 +31,10 @@ pub async fn scan_and_repair(
 
         make_way(&config, &layout);
         if let Some(game) = preflight::games_running(&layout).first() {
-            return Err(format!("close {} first — the store is in use", game.name));
+            return Err(format!("close {} first: the store is in use", game.name));
         }
         if preflight::client_running(&layout) {
-            return Err("close Battle.net first — the store is in use".to_owned());
+            return Err("close Battle.net first: the store is in use".to_owned());
         }
         if !preflight::scan(&layout).is_empty() {
             let runner = runner_for(&config, &layout, &code, Runs::Game)?;
@@ -40,12 +42,13 @@ pub async fn scan_and_repair(
                 .map_err(|e| chain(&e))?;
         }
 
-        let install = layout.wow_install(&code);
+        let install = layout.game_install(&code);
         tracing::info!("scan and repair {} at {}", code.as_str(), install.display());
         let store = Storage::open_skipping_damaged(&install).map_err(|e| chain(&e))?;
         let report = verify::scan(&store, |progress| {
             let _ = tx.send(progress);
-        });
+        })
+        .map_err(|e| chain(&e))?;
         tracing::info!(
             "scan checked {} entries, {} damaged, {} unreadable indices",
             report.checked,
@@ -78,7 +81,7 @@ pub async fn deep_scan(
 ) -> Result<lightforge_core::tact::verify::Report, String> {
     tokio::task::spawn_blocking(move || {
         tracing::info!("deep scan of {} started", code.as_str());
-        let report = lightforge_core::tact::verify::deep_scan(layout.wow_install(&code), &cancel, |progress| {
+        let report = lightforge_core::tact::verify::deep_scan(layout.game_install(&code), &cancel, |progress| {
             let _ = tx.send(progress);
         })
         .map_err(|e| chain(&e));
@@ -115,7 +118,7 @@ pub async fn repair(
         if !lightforge_core::preflight::scan(&layout).is_empty() {
             return Err(Unrepaired::InUse);
         }
-        let data_dir = layout.wow_install(&code).join("Data").join("data");
+        let data_dir = standalone::data_dir_in(&layout.game_install(&code)).join("data");
         let repaired = lightforge_core::tact::verify::repair_unchanged(&data_dir, &report)
             .map_err(|e| Unrepaired::Failed(chain(&e)));
         match &repaired {
@@ -138,32 +141,28 @@ pub struct UninstallPreview {
     pub reclaim: Option<Result<lightforge_core::tact::reclaim::Reclaim, String>>,
 }
 
-/// Plan the store reclaim for `code`, unless the whole store is going.
-pub(crate) async fn reclaim_plan(
-    http: &Http,
-    install: &std::path::Path,
-    code: &ProductCode,
-    plan: &lightforge_core::tact::uninstall::Plan,
-) -> Option<Result<lightforge_core::tact::reclaim::Reclaim, String>> {
-    use lightforge_core::tact::reclaim;
-    if plan.is_whole_install() || !plan.has_row {
-        return None;
-    }
-    let departing = lightforge_core::buildinfo::BuildInfo::load(install.join(".build.info"))
-        .map_err(|e| chain(&e))
-        .and_then(|info| reclaim::Build::installed(&info, code).map_err(|e| chain(&e)));
-    Some(match departing {
-        Ok(build) => reclaim::plan(http, install, &build).await.map_err(|e| chain(&e)),
-        Err(e) => Err(e),
-    })
-}
-
 /// What uninstalling `code` would delete and free. Nothing is touched.
 pub async fn uninstall_plan(
     http: Option<Http>,
     layout: Layout,
     code: ProductCode,
 ) -> Result<UninstallPreview, String> {
+    if let Some(game) = standalone::of(&code) {
+        let dest = layout.game_install(&code);
+        let removal = {
+            let dest = dest.clone();
+            tokio::task::spawn_blocking(move || game.plan_removal(&dest)).await.map_err(|e| chain(&e))?
+        };
+        let plan = lightforge_core::tact::uninstall::Plan {
+            flavor_dir: (!removal.paths.is_empty()).then_some(dest),
+            store: None,
+            has_row: false,
+            remove_build_info: false,
+            remaining: Vec::new(),
+            bytes: removal.bytes,
+        };
+        return Ok(UninstallPreview { plan, reclaim: None });
+    }
     let install = layout.wow_install(&code);
     let plan = {
         let (install, code) = (install.clone(), code.clone());
@@ -174,7 +173,7 @@ pub async fn uninstall_plan(
         .map_err(|e| chain(&e))??
     };
     let reclaim = match &http {
-        Some(http) => reclaim_plan(http, &install, &code, &plan).await,
+        Some(http) => lightforge_core::removal::plan_reclaim(http, &install, &code, &plan).await,
         None => Some(Err(NO_HTTP.to_owned())),
     };
     Ok(UninstallPreview { plan, reclaim })
@@ -194,52 +193,52 @@ pub async fn uninstall(
     code: ProductCode,
     copied: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> Result<u64, Problem> {
-    use lightforge_core::tact::{productdb, reclaim, uninstall};
+    use lightforge_core::{removal, tact::uninstall};
 
-    let alive = layout.clone();
-    let busy = tokio::task::spawn_blocking(move || {
-        make_way(&config, &alive);
-        lightforge_core::preflight::scan(&alive)
-    })
-        .await
-        .map_err(|e| Problem::of(&e))?;
-    if let Some(process) = busy.first() {
-        return Err(format!("close {} first — the game files are in use", process.name).into());
+    if let Some(game) = standalone::of(&code) {
+        return remove_standalone(layout, code, game).await;
     }
 
     let install = layout.wow_install(&code);
-    let windows_path = layout
-        .library(&code)
-        .map(|library| library.windows_wow_path())
-        .unwrap_or_else(|| lightforge_core::paths::WINDOWS_WOW_PATH.to_owned());
     let plan = uninstall::plan(&install, &code).map_err(|e| Problem::of(&e))?;
-    tracing::info!("uninstalling {} from {}", code.as_str(), install.display());
-    // A reclaim that cannot be planned is skipped, not fatal: the uninstall
-    // itself is still exactly what was asked for.
     let reclaim = match &http {
-        Some(http) => reclaim_plan(http, &install, &code, &plan).await.and_then(Result::ok),
+        Some(http) => removal::plan_reclaim(http, &install, &code, &plan).await.and_then(Result::ok),
         None => None,
     };
 
     tokio::task::spawn_blocking(move || -> Result<_, Problem> {
-        let addons_dir = plan.flavor_dir.as_ref().map(|dir| dir.join("Interface").join("AddOns"));
-        let removed = uninstall::execute(&install, &code, &plan, &windows_path)
-            .map_err(|e| Problem::of(&e))?;
-        let reclaimed = match &reclaim {
-            Some(reclaim) => reclaim::execute(&install, reclaim, |bytes| {
-                copied.store(bytes, std::sync::atomic::Ordering::Relaxed)
-            })
-            .map_err(|e| Problem::of(&e))?,
-            None => 0,
-        };
-        productdb::unregister(&layout.agent_dir(), code.as_str()).map_err(|e| Problem::of(&e))?;
-        if let (Some(addons_dir), Ok(dirs)) = (addons_dir, AppDirs::discover()) {
-            if let Err(e) = lightforge_core::addons::manage::forget_ledger(dirs.data_dir(), &code, &addons_dir) {
-                tracing::warn!("the addon ledger for {} stayed after the uninstall: {e}", code.as_str());
-            }
+        make_way(&config, &layout);
+        let dirs = AppDirs::discover().ok();
+        let removed = removal::execute(
+            &layout,
+            &install,
+            &code,
+            &plan,
+            reclaim.as_ref(),
+            dirs.as_ref().map(AppDirs::data_dir),
+            |bytes| copied.store(bytes, std::sync::atomic::Ordering::Relaxed),
+        )
+        .map_err(|e| Problem::of(&e))?;
+        Ok(removed.bytes + removed.reclaimed)
+    })
+    .await
+    .map_err(|e| Problem::of(&e))?
+}
+
+/// Delete a standalone game's files; returns the bytes freed.
+pub(super) async fn remove_standalone(
+    layout: Layout,
+    code: ProductCode,
+    game: &'static Standalone,
+) -> Result<u64, Problem> {
+    tokio::task::spawn_blocking(move || {
+        if game.running(&layout).is_some() {
+            return Err(format!("close {} first", game.folder).into());
         }
-        tracing::info!("uninstalled {}: {} B removed, {reclaimed} B reclaimed", code.as_str(), removed.bytes);
-        Ok(removed.bytes + reclaimed)
+        let dest = layout.game_install(&code);
+        let removal = game.plan_removal(&dest);
+        standalone::remove(&dest, &removal).map_err(|e| Problem::of(&e))?;
+        Ok(removal.bytes)
     })
     .await
     .map_err(|e| Problem::of(&e))?
@@ -277,7 +276,7 @@ pub async fn optional_remove(
         .await
         .map_err(|e| Problem::of(&e))?;
     if let Some(process) = busy.first() {
-        return Err(format!("close {} first — the game files are in use", process.name).into());
+        return Err(format!("close {} first, the game files are in use", process.name).into());
     }
     let install = layout.wow_install(&code);
     tokio::task::spawn_blocking(move || {
@@ -334,7 +333,7 @@ pub async fn free_unused(
         .await
         .map_err(|e| chain(&e))?;
     if let Some(process) = busy.first() {
-        return Err(format!("close {} first — the game files are in use", process.name));
+        return Err(format!("close {} first, the game files are in use", process.name));
     }
 
     let prune = reclaim::plan_unused(&http, &install).await.map_err(|e| chain(&e))?;

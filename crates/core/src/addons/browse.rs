@@ -20,10 +20,9 @@ use crate::net::Http;
 
 /// How long a cached catalogue is considered fresh: listings move slowly, and
 /// the payload is megabytes.
-pub const CATALOGUE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+const CATALOGUE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 
 const WOWI_FILELIST: &str = "https://api.mmoui.com/v4/game/WOW/filelist.json";
-const TUKUI_ADDONS: &str = "https://api.tukui.org/v1/addons";
 
 /// WoWInterface's whole file list is 2.7 MB.
 const MAX_CATALOGUE_BYTES: usize = 32 * 1024 * 1024;
@@ -102,6 +101,20 @@ struct WowiEntry {
 impl WowiEntry {
     fn flavors(&self) -> &[String] {
         self.game_versions.as_deref().unwrap_or_default()
+    }
+
+    fn listing(&self) -> Listing {
+        Listing {
+            provider: Provider::WowInterface,
+            id: self.id.to_string(),
+            name: self.title.clone(),
+            author: self.author.clone(),
+            version: self.version.clone(),
+            downloads: self.downloads,
+            website_url: self.file_info_uri.clone(),
+            opted_out: false,
+            github: None,
+        }
     }
 }
 
@@ -208,17 +221,7 @@ fn top_wowi(entries: &[WowiEntry], flavor: &str, limit: usize) -> Vec<Listing> {
     top.sort_by_key(|e| std::cmp::Reverse(e.downloads));
     top.truncate(limit);
     top.into_iter()
-        .map(|e| Listing {
-            provider: Provider::WowInterface,
-            id: e.id.to_string(),
-            name: e.title.clone(),
-            author: e.author.clone(),
-            version: e.version.clone(),
-            downloads: e.downloads,
-            website_url: e.file_info_uri.clone(),
-            opted_out: false,
-            github: None,
-        })
+        .map(WowiEntry::listing)
         .collect()
 }
 
@@ -272,17 +275,7 @@ fn search_wowi(entries: &[WowiEntry], query: &str, flavor: &str) -> Vec<Listing>
         // An id matches exactly: what a pasted WoWInterface URL becomes.
         .filter(|e| e.id.to_string() == needle || fold(&e.title).contains(&needle))
         .filter(|e| e.flavors().is_empty() || supports(e.flavors(), flavor))
-        .map(|e| Listing {
-            provider: Provider::WowInterface,
-            id: e.id.to_string(),
-            name: e.title.clone(),
-            author: e.author.clone(),
-            version: e.version.clone(),
-            downloads: e.downloads,
-            website_url: e.file_info_uri.clone(),
-            opted_out: false,
-            github: None,
-        })
+        .map(WowiEntry::listing)
         .collect()
 }
 
@@ -428,7 +421,7 @@ async fn wowi_catalogue(http: &Http, cache_dir: &Path) -> Result<Vec<WowiEntry>,
 }
 
 async fn tukui_catalogue(http: &Http, cache_dir: &Path) -> Result<Vec<TukuiEntry>, CatalogError> {
-    cached_json(http, cache_dir, "tukui-addons.json", TUKUI_ADDONS).await
+    cached_json(http, cache_dir, "tukui-addons.json", super::providers::tukui::ADDONS_URL).await
 }
 
 /// Fetch and cache a whole catalogue, re-using it while it is fresh.
@@ -454,7 +447,10 @@ async fn cached_json<T: serde::de::DeserializeOwned>(
         Ok(parsed) => parsed,
         Err(source) => return Err(CatalogError::Fixture { path, source }),
     };
-    let _ = crate::fsutil::write_atomic(&path, &body);
+    // Only a cost: the next start fetches it again.
+    if let Err(e) = crate::fsutil::write_atomic(&path, &body) {
+        tracing::warn!("could not cache {}: {e}", path.display());
+    }
     Ok(parsed)
 }
 

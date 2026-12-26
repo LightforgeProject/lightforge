@@ -1,0 +1,80 @@
+diff -ru a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -75,7 +75,9 @@
+ version = "2.0"
+ 
+ [dependencies.sysinfo]
+-version = "0.33"
++version = "0.36"
++default-features = false
++features = ["system"]
+ optional = true
+ 
+ [dependencies.thiserror]
+@@ -128,6 +130,8 @@
+ useless_conversion = "deny"
+ 
+ [lints.rust]
++# A local crate gets no --cap-lints, and CI builds with -D warnings.
++deprecated = "allow"
+ missing_docs = "deny"
+ unsafe_code = "deny"
+ unused_results = "deny"
+diff -ru a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1446,7 +1446,7 @@
+             }
+             window::Action::Resize(id, size) => {
+                 if let Some(window) = window_manager.get_mut(id) {
+-                    let _ = window.raw.request_inner_size(
++                    let applied = window.raw.request_inner_size(
+                         winit::dpi::LogicalSize {
+                             width: size.width,
+                             height: size.height,
+@@ -1455,6 +1455,35 @@
+                             window.state.scale_factor(),
+                         )),
+                     );
++
++                    // `Some` means winit applied it at once and no `Resized`
++                    // follows, which is every time on Wayland. See PATCHED.md.
++                    if let Some(new_size) = applied {
++                        let current = window.state.physical_size();
++
++                        if new_size.width != current.width
++                            || new_size.height != current.height
++                        {
++                            let window_event =
++                                winit::event::WindowEvent::Resized(new_size);
++
++                            window.state.update(
++                                program,
++                                &window.raw,
++                                &window_event,
++                            );
++
++                            if let Some(event) = conversion::window_event(
++                                window_event,
++                                window.state.scale_factor(),
++                                window.state.modifiers(),
++                            ) {
++                                events.push((id, event));
++                            }
++
++                            window.raw.request_redraw();
++                        }
++                    }
+                 }
+             }
+             window::Action::SetMinSize(id, size) => {
+@@ -1899,7 +1928,7 @@
+         system_version: System::long_os_version(),
+         system_short_version: System::os_version(),
+         cpu_brand,
+-        cpu_cores: system.physical_core_count(),
++        cpu_cores: System::physical_core_count(),
+         memory_total: system.total_memory(),
+         memory_used,
+         graphics_adapter: graphics.adapter,

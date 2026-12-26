@@ -140,7 +140,7 @@ impl Lightforge {
     /// Whether closing now would cut something off: a store being written
     /// winds down through the window's own close, which a restart skips.
     pub(crate) fn can_restart(&self) -> bool {
-        self.store_writer().is_none() && self.running().is_none()
+        self.store_writer().is_none()
     }
 
     /// The watch on the binary, while a terminal installs over it.

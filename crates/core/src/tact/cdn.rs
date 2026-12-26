@@ -107,7 +107,7 @@ impl Endpoint {
 impl Endpoint {
     /// The URL an index lives at: the archive's URL plus `.index`, the file
     /// index included.
-    pub fn index_url(&self, hash: &str) -> Result<String, CdnError> {
+    fn index_url(&self, hash: &str) -> Result<String, CdnError> {
         Ok(format!("{}.index", self.url(Kind::Data, hash)?))
     }
 }
@@ -293,14 +293,17 @@ impl Client {
         String::from_utf8(bytes).map_err(|e| CdnError::NotText { hash: hash.to_owned(), source: e })
     }
 
-    /// Fetch an index, checking it against the size its CDN config declares.
-    /// A wrong length (a truncated mirror) tries the next endpoint.
-    pub async fn fetch_index(
+    /// Fetch an index and `parse` it, which walks every block checksum, so
+    /// a body is hashed once. A wrong length (a truncated mirror), a footer
+    /// that is not `hash`'s or a parse failure tries the next endpoint.
+    pub async fn fetch_index<T>(
         &self,
         http: &Http,
         hash: &str,
         expect_size: Option<u64>,
-    ) -> Result<Vec<u8>, CdnError> {
+        parse: impl Fn(&[u8]) -> Result<T, super::archive::ArchiveError>,
+    ) -> Result<(Vec<u8>, T), CdnError> {
+        let parse = &parse;
         self.across(
             |endpoint| endpoint.index_url(hash),
             |url| async move {
@@ -311,8 +314,8 @@ impl Client {
                 if let Some(want) = expect_size.filter(|want| bytes.len() as u64 != *want) {
                     return Tried::Wrong(CdnError::WrongSize { url, expected: want, found: bytes.len() as u64 });
                 }
-                match super::archive::verify(&bytes, hash) {
-                    Ok(()) => Tried::Got(bytes),
+                match super::archive::check_name(&bytes, hash).and_then(|()| parse(&bytes)) {
+                    Ok(parsed) => Tried::Got((bytes, parsed)),
                     Err(source) => Tried::Wrong(CdnError::BadIndex { url, source }),
                 }
             },

@@ -23,6 +23,12 @@ impl Lightforge {
                     return Ok(Task::none());
                 }
                 self.error = None;
+                // No store to scan: its download checks every file itself.
+                if self.kind_of(&self.selected.code) == Kind::Standalone
+                    && lightforge_core::standalone::is_plain_files(&self.selected.code)
+                {
+                    return Ok(self.enqueue());
+                }
                 self.scanning = true;
                 self.scan_for = Some(self.selected.code.clone());
                 self.busy = true;
@@ -51,11 +57,11 @@ impl Lightforge {
                         // The download refetches what repair dropped.
                         self.status = match scan.damaged {
                             0 => format!(
-                                "{} files verified — none damaged; checking for anything missing",
+                                "{} files verified: none damaged; checking for anything missing",
                                 scan.checked
                             ),
                             n => format!(
-                                "{n} damaged of {} — {} dropped, fetching them again",
+                                "{n} damaged of {}: {} dropped, fetching them again",
                                 scan.checked, scan.removed
                             ),
                         };
@@ -86,7 +92,7 @@ impl Lightforge {
                         .any(|d| matches!(d.stage, Stage::Running { .. } | Stage::Queued));
                 if transferring {
                     self.error = Some(
-                        "pause downloads first — they write to the files being checked".into(),
+                        "pause downloads first: they write to the files being checked".into(),
                     );
                     return Ok(Task::none());
                 }
@@ -100,7 +106,7 @@ impl Lightforge {
                 self.scanning = true;
                 self.owed_repair = None;
                 self.scan_sample = Default::default();
-                self.status = "checking every stored byte — the game can stay open".to_owned();
+                self.status = "checking every stored byte; PLAY is back when it finishes".to_owned();
 
                 let cancel = Cancel::new();
                 self.deep_cancel = Some(cancel.clone());
@@ -127,7 +133,7 @@ impl Lightforge {
                     }
                     Ok(report) if report.is_healthy() => {
                         self.status = format!(
-                            "{} files checked down to the byte — none damaged",
+                            "{} files checked down to the byte: none damaged",
                             report.checked
                         );
                         self.pump()
@@ -135,9 +141,9 @@ impl Lightforge {
                     // Before the queue is released, or the findings go stale.
                     Ok(report) => {
                         self.status = match report.damaged_indices.len() {
-                            0 => format!("{} damaged of {} — repairing…", report.damaged.len(), report.checked),
+                            0 => format!("{} damaged of {}: repairing…", report.damaged.len(), report.checked),
                             n => format!(
-                                "{} damaged of {}, {n} unreadable index files — repairing…",
+                                "{} damaged of {}, {n} unreadable index files: repairing…",
                                 report.damaged.len(),
                                 report.checked
                             ),
@@ -161,7 +167,7 @@ impl Lightforge {
                 };
                 if let Some(held) = held {
                     self.status = format!(
-                        "{} damaged files found — {held}, then choose Repair Damaged Files",
+                        "{} damaged files found: {held}, then choose Repair Damaged Files",
                         report.damaged.len()
                     );
                     return Ok(self.pump());
@@ -178,9 +184,9 @@ impl Lightforge {
                         let replaced = self.owed_repair.take().map_or(0, |(_, r)| r.damaged_indices.len());
                         if code == self.selected.code {
                             self.status = match replaced {
-                                0 => format!("{removed} damaged files dropped — fetching them again"),
+                                0 => format!("{removed} damaged files dropped: fetching them again"),
                                 n => format!(
-                                    "{removed} damaged files dropped, {n} index files replaced — fetching what they held again"
+                                    "{removed} damaged files dropped, {n} index files replaced: fetching what they held again"
                                 ),
                             };
                         }
@@ -189,7 +195,7 @@ impl Lightforge {
                     Err(tasks::Unrepaired::InUse) => {
                         let damaged = self.owed_repair.as_ref().map_or(0, |(_, r)| r.damaged.len());
                         self.status = format!(
-                            "{damaged} damaged files found — close the game and Battle.net, \
+                            "{damaged} damaged files found: close the game and Battle.net, \
                              then choose Repair Damaged Files"
                         );
                         self.pump()

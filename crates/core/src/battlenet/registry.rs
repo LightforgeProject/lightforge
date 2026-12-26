@@ -30,7 +30,7 @@ impl RegValue {
 
 /// Registry tweaks for the Battle.net client. Through `reg add`, which needs
 /// no temp file, no path translation and no guess at `regedit`'s encoding.
-pub fn registry_tweaks() -> Vec<RegValue> {
+pub(crate) fn registry_tweaks() -> Vec<RegValue> {
     vec![
         RegValue {
             key: r"HKEY_CURRENT_USER\Software\Wine\DXVA2",
@@ -54,7 +54,7 @@ pub fn registry_tweaks() -> Vec<RegValue> {
 }
 
 /// Apply registry tweaks, then shut the session down again.
-pub fn apply_registry(runner: &ProtonRunner, values: &[RegValue]) -> Result<(), BattleNetError> {
+pub(crate) fn apply_registry(runner: &ProtonRunner, values: &[RegValue]) -> Result<(), BattleNetError> {
     for value in values {
         runner.run("reg", value.args())?;
     }

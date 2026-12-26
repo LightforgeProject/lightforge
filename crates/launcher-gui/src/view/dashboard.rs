@@ -5,6 +5,14 @@ use iced::widget::{column, Column};
 use lightforge_core::portal::Portal;
 
 impl Lightforge {
+    /// Why the games that need the client cannot be started without it.
+    pub(crate) fn no_hand_offs(&self) -> &'static str {
+        match self.config.own_login {
+            true => "Lightforge cannot install and start every Blizzard game yet. The Games page shows which ones it can.",
+            false => "Battle.net is not installed: add it from Settings › Setup.",
+        }
+    }
+
     /// The action panel for a game Battle.net installs and starts.
     ///
     /// Bare: no Install, no Update, no Play, not even greyed out.
@@ -34,6 +42,12 @@ impl Lightforge {
             // Said out loud, because the button changing word for word is
             // easy to miss on a screen that is mostly key art.
             None => left = left.push(muted("not installed".to_owned(), theme::LABEL)),
+        }
+
+        // One already running keeps its STOP.
+        if !self.config.uses_battle_net() && self.session(&self.selected.code).is_none() {
+            left = left.push(text(self.no_hand_offs()).size(theme::BODY));
+            return container(left).padding(theme::LG).style(theme::floating).into();
         }
 
         let act = self.handoff_act();
@@ -149,47 +163,21 @@ impl Lightforge {
         let action = self.action();
         let kind = self.kind_of(&self.selected.code);
 
-        // A hand-off wears art only when the manifest names it itself: the
-        // `default` fallback would dress Hearthstone in Retail's art.
-        let themed_itself = self.manifest.as_ref().is_some_and(|manifest| {
-            manifest
-                .own_theme(&self.selected.code)
-                .is_some_and(|theme| theme.logo.is_some())
-        });
-        let branding = match kind {
-            Kind::Managed => self.branding.as_ref(),
-            Kind::HandOff => self.branding.as_ref().filter(|_| themed_itself),
+        let art = self.drawn_art();
+        let (from, shown) = match &self.art_fade {
+            Some(fade) => (fade.from.as_ref(), fade.shown()),
+            None => (None, 1.0),
         };
 
         // The wordmark hangs top-left; the centre belongs to the art.
-        let logo: Element<Message> = match branding {
-            // Equal area per mark (see [`theme::logo_size`]) in a box that
-            // never moves: centred down it and near its left edge, with
-            // [`theme::logo_offset`] nudging the narrowest marks in so they
-            // do not hang further out than the rest.
-            Some(b) => {
-                let (width, height) = theme::logo_size(b.logo_aspect, b.logo_ink);
-                container(
-                    image(b.logo.clone())
-                        .content_fit(ContentFit::Contain)
-                        .width(Length::Fixed(width))
-                        .height(Length::Fixed(height)),
-                )
-                .align_x(Alignment::Start)
-                .center_y(Length::Fixed(theme::LOGO_BOX_HEIGHT))
-                .width(Length::Fixed(theme::LOGO_BOX_WIDTH))
-                .padding(iced::Padding {
-                    left: theme::logo_offset(width),
-                    ..iced::Padding::ZERO
-                })
-                .into()
-            }
-            None => column![
+        let logo: Element<Message> = match (from, art) {
+            (None, None) if self.art_fade.is_none() => column![
                 text(self.selected.label.clone()).size(theme::DISPLAY),
                 muted("no artwork configured".to_owned(), theme::LABEL),
             ]
             .spacing(theme::XS)
             .into(),
+            _ => stack![wordmark(from, 1.0 - shown), wordmark(art, shown)].into(),
         };
 
         let content = column![
@@ -215,7 +203,7 @@ impl Lightforge {
                 .height(Length::Fill),
                 // Battle.net's games get the hand-off panel, never INSTALL.
                 match kind {
-                    Kind::Managed => self.action_panel(&action),
+                    Kind::Managed | Kind::Standalone => self.action_panel(&action),
                     Kind::HandOff => self.handoff_panel(),
                 },
             ]
@@ -229,32 +217,18 @@ impl Lightforge {
             }),
         ];
 
-        match branding {
-            Some(b) => stack![
-                image(b.background.clone())
-                    .content_fit(ContentFit::Cover)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-                // A scrim at both ends, bottom 0.0 to top 1.0. The top pair
-                // holds, so the nav row sits on full cover.
-                container(Space::new().height(Length::Fill))
-                    .width(Length::Fill)
-                    .style(|_| container::Style {
-                        background: Some(iced::Background::Gradient(iced::Gradient::Linear(
-                            iced::gradient::Linear::new(0.0)
-                                .add_stop(0.0, iced::Color { a: 0.95, ..theme::BG })
-                                .add_stop(0.45, iced::Color { a: 0.35, ..theme::BG })
-                                .add_stop(0.84, iced::Color { a: 0.12, ..theme::BG })
-                                .add_stop(0.93, iced::Color { a: 0.75, ..theme::BG })
-                                .add_stop(1.0, iced::Color { a: 0.75, ..theme::BG }),
-                        ))),
-                        ..container::Style::default()
-                    }),
-                content,
-            ]
-            .into(),
-            None => content.into(),
-        }
+        // Always four layers: with another count iced drops the state of the
+        // page above, and a press held while a fade ends would be lost.
+        // The old art stays opaque under the new, or the page dims half way.
+        let under = match art.is_some() {
+            true => 1.0,
+            false => 1.0 - shown,
+        };
+        let scrim: Element<Message> = match from.or(art) {
+            Some(_) => scrim(),
+            None => Space::new().into(),
+        };
+        stack![backdrop(from, under), backdrop(art, shown), scrim, content].into()
     }
 
     /// Status, progress, and every action for the selected product.
@@ -300,7 +274,7 @@ impl Lightforge {
             (Some(e), _) => problem(e),
             // The missing drive outranks the version line.
             (None, ActionState::Offline { drive }) => text(format!(
-                "{drive} is not mounted — the game is still on it, untouched"
+                "{drive} is not mounted: the game is still on it, untouched"
             ))
             .size(theme::LABEL)
             .color(theme::ERROR)
@@ -399,7 +373,8 @@ impl Lightforge {
             .padding(theme::tap([theme::XS, theme::SM]))
         };
         let mut links = row![].spacing(theme::XS).align_y(Alignment::Center);
-        if self.config.addon_manager {
+        let managed = self.kind_of(&self.selected.code) == Kind::Managed;
+        if self.config.addon_manager && managed {
             // Disabled until there is an install.
             let manage = self.local.version.is_some().then_some(Message::Show(Screen::Addons));
             links = links.push(self.ring(
@@ -408,21 +383,21 @@ impl Lightforge {
                 link(package_icon(), "Manage Addons", manage),
             ));
         }
-        links = links.extend([
-            self.ring(
-                focus::Target::GameSettings,
-                Some(Message::OpenGameSettings),
-                link(sliders_icon(), "Game Settings", Some(Message::OpenGameSettings)),
-            ),
-            self.ring(
+        links = links.push(self.ring(
+            focus::Target::GameSettings,
+            Some(Message::OpenGameSettings),
+            link(sliders_icon(), "Game Settings", Some(Message::OpenGameSettings)),
+        ));
+        if managed {
+            links = links.push(self.ring(
                 focus::Target::Subscription,
                 Some(Message::ManageSubscription),
                 link(card_icon(), "Manage Subscription", Some(Message::ManageSubscription)),
-            ),
-        ]);
+            ));
+        }
 
         // A direct launch's login server; Battle.net has its own picker.
-        if self.local.version.is_some() && self.kind_of(&self.selected.code) == Kind::Managed {
+        if self.local.version.is_some() && managed {
             links = links.push(self.picker(
                 "login region".to_owned(),
                 Portal::ALL.to_vec(),
@@ -432,6 +407,17 @@ impl Lightforge {
                 Length::Shrink,
                 theme::LABEL,
             ));
+            if let Some((accounts, picked)) = self.account_picker() {
+                links = links.push(self.picker(
+                    "wow account".to_owned(),
+                    accounts,
+                    picked,
+                    "account",
+                    Message::WowAccountPicked,
+                    Length::Shrink,
+                    theme::LABEL,
+                ));
+            }
         }
         links.into()
     }
@@ -463,7 +449,7 @@ impl Lightforge {
         let stoppable = session.is_some_and(|s| !s.stopping);
         let color = if session.is_some() { theme::ERROR } else { color };
         let primary = button(
-            container(text(label).size(theme::HEADING).color(iced::Color::WHITE))
+            container(text(label).size(theme::HEADING).color(theme::on(color)))
                 .center_x(Length::Fill),
         )
         .style(theme::filled_left(color))
@@ -478,25 +464,28 @@ impl Lightforge {
         // asks for a login.
         let clients = self.sessions(&self.selected.code).count();
         let adds_client = clients > 0 && self.multibox(&self.selected.code).is_some();
-        let (second_label, second_press) = match (adds_client, self.plays_via_battle_net(&self.selected.code)) {
-            (true, _) => (
+        let second = match (adds_client, self.plays_via_battle_net(&self.selected.code)) {
+            (true, _) => Some((
                 "Launch additional client",
                 (clients < usize::from(lightforge_core::multibox::MAX_CLIENTS)).then_some(Message::LaunchAdditionalClient),
-            ),
-            (false, true) => ("Launch via Lightforge", matches!(action, ActionState::Play).then_some(Message::LaunchViaLightforge)),
-            (false, false) => ("Launch via Battle.net", Some(Message::BattleNet)),
+            )),
+            (false, true) => {
+                Some(("Launch via Lightforge", matches!(action, ActionState::Play).then_some(Message::LaunchViaLightforge)))
+            }
+            (false, false) => self.config.uses_battle_net().then_some(("Launch via Battle.net", Some(Message::BattleNet))),
         };
-        let second_press = second_press.filter(|_| !self.busy && (adds_client || session.is_none()));
-        let battle_net = button(
-            container(text(second_label).size(theme::tap_text(theme::LABEL))).center_x(Length::Fill),
-        )
-        .style(theme::outlined)
-        .padding(theme::tap([theme::SM, theme::MD]))
-        .width(Length::Fixed(240.0));
+        let second = second.map(|(label, press)| {
+            let press = press.filter(|_| !self.busy && (adds_client || session.is_none()));
+            let launch = button(container(text(label).size(theme::tap_text(theme::LABEL))).center_x(Length::Fill))
+                .style(theme::outlined)
+                .padding(theme::tap([theme::SM, theme::MD]))
+                .width(Length::Fixed(240.0));
+            self.ring(focus::Target::SecondLaunch, press.clone(), launch.on_press_maybe(press))
+        });
 
         // A split button, as Battle.net's. The cog is an image: the font has no U+2699.
         let gear = button(
-            image(gear_icon())
+            image(gear_icon_on(color))
                 .width(Length::Fixed(18.0))
                 .height(Length::Fixed(18.0)),
         )
@@ -531,10 +520,8 @@ impl Lightforge {
             self.gear_open.then(|| self.gear_menu()),
         );
 
-        column![
-            control,
-            self.ring(focus::Target::SecondLaunch, second_press.clone(), battle_net.on_press_maybe(second_press)),
-        ]
+        column![control]
+        .extend(second)
         .push(release_date.map(|date| muted(servers_open(date), theme::CAPTION)))
         .spacing(theme::SM)
         .align_x(Alignment::Center)
@@ -599,4 +586,61 @@ fn transfer_lines<'a>(left: Column<'a, Message>, progress: state::Progress, stag
         true => left,
         false => left.push(muted(stage, theme::CAPTION)),
     }
+}
+
+/// One game's background over the whole page, or an empty layer.
+fn backdrop<'a>(art: Option<&Art>, opacity: f32) -> Element<'a, Message> {
+    match art {
+        Some(art) => image(art.background.clone())
+            .content_fit(ContentFit::Cover)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .opacity(opacity)
+            .into(),
+        None => Space::new().width(Length::Fill).height(Length::Fill).into(),
+    }
+}
+
+/// A scrim at both ends of the art, bottom 0.0 to top 1.0. The top pair holds,
+/// so the nav row sits on full cover.
+fn scrim<'a>() -> Element<'a, Message> {
+    container(Space::new().height(Length::Fill))
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(iced::Background::Gradient(iced::Gradient::Linear(
+                iced::gradient::Linear::new(0.0)
+                    .add_stop(0.0, iced::Color { a: 0.95, ..theme::BG })
+                    .add_stop(0.45, iced::Color { a: 0.35, ..theme::BG })
+                    .add_stop(0.84, iced::Color { a: 0.12, ..theme::BG })
+                    .add_stop(0.93, iced::Color { a: 0.75, ..theme::BG })
+                    .add_stop(1.0, iced::Color { a: 0.75, ..theme::BG }),
+            ))),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Equal area per mark (see [`theme::logo_size`]) in a box that never moves:
+/// centred down it and near its left edge, with [`theme::logo_offset`] nudging
+/// the narrowest marks in so they do not hang further out than the rest.
+fn wordmark<'a>(art: Option<&Art>, opacity: f32) -> Element<'a, Message> {
+    let Some(art) = art else {
+        return Space::new().width(theme::LOGO_BOX_WIDTH).height(theme::LOGO_BOX_HEIGHT).into();
+    };
+    let (width, height) = theme::logo_size(art.logo_aspect, art.logo_ink);
+    container(
+        image(art.logo.clone())
+            .content_fit(ContentFit::Contain)
+            .width(Length::Fixed(width))
+            .height(Length::Fixed(height))
+            .opacity(opacity),
+    )
+    .align_x(Alignment::Start)
+    .center_y(Length::Fixed(theme::LOGO_BOX_HEIGHT))
+    .width(Length::Fixed(theme::LOGO_BOX_WIDTH))
+    .padding(iced::Padding {
+        left: theme::logo_offset(width),
+        ..iced::Padding::ZERO
+    })
+    .into()
 }

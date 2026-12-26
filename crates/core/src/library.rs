@@ -28,7 +28,7 @@ pub const MARKER: &str = ".lightforge-library";
 
 /// Folder created on an added partition, under which `games/` lives. The
 /// first library is the Blizzard root itself and has no such folder.
-pub const DRIVE_FOLDER: &str = "Lightforge";
+const DRIVE_FOLDER: &str = "Lightforge";
 
 /// The `games/` directory inside a library root.
 const GAMES_DIR: &str = "games";
@@ -37,14 +37,14 @@ const GAMES_DIR: &str = "games";
 /// Battle.net and the prefix live.
 ///
 /// Fixed: it is re-seeded every start. `"main"` because existing markers say so.
-pub const DEFAULT_ID: &str = "main";
+const DEFAULT_ID: &str = "main";
 
 /// Drive letter the first library's WoW install has always had. Pinned:
 /// re-lettering an adopted install makes Battle.net stop recognising it.
-pub const DEFAULT_WOW_LETTER: &str = "d:";
+pub(crate) const DEFAULT_WOW_LETTER: &str = "d:";
 /// Drive letter for the first library's `games/` directory, the one that
 /// goes into Battle.net's `DefaultInstallPath`.
-pub const DEFAULT_GAMES_LETTER: &str = "e:";
+pub(crate) const DEFAULT_GAMES_LETTER: &str = "e:";
 
 /// Letters a library pair may be allocated from, in order.
 ///
@@ -212,7 +212,7 @@ impl Library {
     }
 
     /// Here, ours, and safe to write to.
-    pub fn online(&self) -> bool {
+    pub(crate) fn online(&self) -> bool {
         self.state().is_ready()
     }
 
@@ -271,7 +271,7 @@ impl Library {
 }
 
 /// `"d:"` → `"D:"`, the spelling a Windows path wants.
-fn drive(letter: &str) -> String {
+pub(crate) fn drive(letter: &str) -> String {
     letter.trim_end_matches(':').to_uppercase() + ":"
 }
 
@@ -292,7 +292,7 @@ impl Libraries {
     }
 
     /// Record that a product lives in a given library.
-    pub fn assign(&mut self, code: crate::product::ProductCode, id: impl Into<String>) {
+    pub(crate) fn assign(&mut self, code: crate::product::ProductCode, id: impl Into<String>) {
         self.assigned.insert(code, id.into());
     }
 
@@ -523,7 +523,7 @@ pub fn mount_point_of(path: &Path) -> PathBuf {
 /// library sits in when that is not the drive's root: "nvme2 · Battle.net".
 ///
 /// Spelled as [`partitions`] does. `None` when no device backs the path.
-pub fn drive_label(games: &Path) -> Option<String> {
+pub(crate) fn drive_label(games: &Path) -> Option<String> {
     let mount = mount_point_of(games);
     let device = mounts().into_iter().find(|m| m.point == mount)?.device;
     let name = device.file_name()?.to_string_lossy().into_owned();
@@ -536,7 +536,7 @@ pub fn drive_label(games: &Path) -> Option<String> {
 }
 
 /// The filesystem UUID a path is on, when `/dev/disk` names one.
-pub fn uuid_of(path: &Path) -> Option<String> {
+fn uuid_of(path: &Path) -> Option<String> {
     let point = mount_point_of(path);
     let device = mounts().into_iter().find(|m| m.point == point)?.device;
     let name = device.file_name()?.to_string_lossy().into_owned();
@@ -569,7 +569,7 @@ fn read_marker(path: &Path) -> Option<String> {
 
 fn marker_text(id: &str) -> String {
     format!(
-        "# Lightforge storage library — please do not delete.\n\
+        "# Lightforge storage library: do not delete.\n\
          # This file is how Lightforge recognises the drive. Without it the\n\
          # drive looks like a new one, and the games on it look missing.\n\
          id = {id}\n"

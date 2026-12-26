@@ -11,10 +11,13 @@ impl Lightforge {
     /// Ask for the open Game Settings popup's backups.
     pub(crate) fn list_backups(&self) -> Task<Message> {
         match &self.game_settings {
-            Some(settings) => Task::perform(
-                tasks::list_backups(self.layout.clone(), settings.code.clone()),
-                Message::BackupsListed,
-            ),
+            Some(settings) => {
+                let code = settings.code.clone();
+                Task::perform(
+                    tasks::list_backups(self.layout.clone(), code.clone()),
+                    move |result| Message::BackupsListed(code.clone(), result),
+                )
+            }
             None => Task::none(),
         }
     }
@@ -86,31 +89,27 @@ impl Lightforge {
         .spacing(theme::SM)
         .align_y(Alignment::Center);
 
-        container(
+        dialog_card(
+            560.0,
             column![section("What's new in Lightforge".to_owned(), body.into()), actions]
                 .spacing(theme::LG),
         )
-        .width(Length::Fixed(560.0))
-        .padding(theme::LG)
-        .style(theme::dialog)
-        .into()
     }
 
     /// The question before Battle.net is closed under a running game, which
     /// may need it (Overwatch does).
     pub(crate) fn quit_client_card<'a>(&'a self, dialog: &'a QuitClientDialog) -> Element<'a, Message> {
-        let choice = |label: &'static str| {
-            button(text(label).size(theme::LABEL).width(Length::Fill).center())
-                .width(Length::Fixed(170.0))
-                .padding(theme::tap([theme::SM, theme::MD]))
-        };
         let actions = row![
             Space::new().width(Length::Fill),
-            tappable("keep battle.net", Some(Message::QuitBattleNetDismiss), choice("Keep it open").style(theme::outlined)),
+            tappable(
+                "keep battle.net",
+                Some(Message::QuitBattleNetDismiss),
+                dialog_choice("Keep it open", 170.0).style(theme::outlined),
+            ),
             tappable(
                 "quit battle.net",
                 Some(Message::QuitBattleNetConfirm),
-                choice("Quit Battle.net").style(theme::filled(theme::ERROR)),
+                dialog_choice("Quit Battle.net", 170.0).style(theme::filled(theme::ERROR)),
             ),
         ]
         .spacing(theme::SM)
@@ -120,7 +119,8 @@ impl Lightforge {
             [one] => format!("{one} is still running and may need it."),
             many => format!("{} are still running and may need it.", many.join(", ")),
         };
-        container(
+        dialog_card(
+            520.0,
             column![
                 text("Quit Battle.net?").size(theme::HEADING + 2.0),
                 muted(running, theme::BODY),
@@ -128,28 +128,23 @@ impl Lightforge {
             ]
             .spacing(theme::LG),
         )
-        .width(Length::Fixed(520.0))
-        .padding(theme::LG)
-        .style(theme::dialog)
-        .into()
     }
 
     /// The offer to restart after Seamless Battle.net Mode was switched.
     pub(crate) fn mode_restart_card(&self, on: bool) -> Element<'_, Message> {
-        let choice = |label: &'static str| {
-            button(text(label).size(theme::LABEL).width(Length::Fill).center())
-                .width(Length::Fixed(170.0))
-                .padding(theme::tap([theme::SM, theme::MD]))
-        };
         // A restart would lose track of a running game, and stop a download.
         let can_restart = self.can_restart() && !self.in_play() && !self.busy;
         let actions = row![
             Space::new().width(Length::Fill),
-            tappable("mode restart later", Some(Message::ModeRestartLater), choice("Later").style(theme::outlined)),
+            tappable(
+                "mode restart later",
+                Some(Message::ModeRestartLater),
+                dialog_choice("Later", 170.0).style(theme::outlined),
+            ),
             tappable(
                 "mode restart",
                 can_restart.then_some(Message::ModeRestart),
-                choice("Restart Lightforge").style(theme::filled(theme::ACCENT)),
+                dialog_choice("Restart Lightforge", 170.0).style(theme::filled(theme::ACCENT)),
             ),
         ]
         .spacing(theme::SM)
@@ -167,36 +162,109 @@ impl Lightforge {
         if !can_restart {
             body = body.push(muted("A game or a download is running, so restart once it is done.".to_owned(), theme::LABEL));
         }
-        container(body.push(actions))
-            .width(Length::Fixed(520.0))
-            .padding(theme::LG)
-            .style(theme::dialog)
-            .into()
+        dialog_card(520.0, body.push(actions))
     }
 
     /// The question before a running game is stopped.
     pub(crate) fn stop_card<'a>(&'a self, dialog: &'a StopDialog) -> Element<'a, Message> {
-        let choice = |label: &'static str| {
-            button(text(label).size(theme::LABEL).width(Length::Fill).center())
-                .width(Length::Fixed(170.0))
-                .padding(theme::tap([theme::SM, theme::MD]))
-        };
         let actions = row![
             Space::new().width(Length::Fill),
-            tappable("keep playing", Some(Message::StopGameDismiss), choice("Keep playing").style(theme::outlined)),
+            tappable(
+                "keep playing",
+                Some(Message::StopGameDismiss),
+                dialog_choice("Keep playing", 170.0).style(theme::outlined),
+            ),
             tappable(
                 "stop game",
                 Some(Message::StopGameConfirm),
-                choice("Stop game").style(theme::filled(theme::ERROR)),
+                dialog_choice("Stop game", 170.0).style(theme::filled(theme::ERROR)),
             ),
         ]
         .spacing(theme::SM)
         .align_y(Alignment::Center);
 
-        container(column![text(format!("Stop {}?", dialog.label)).size(theme::HEADING + 2.0), actions].spacing(theme::LG))
-            .width(Length::Fixed(520.0))
-            .padding(theme::LG)
-            .style(theme::dialog)
-            .into()
+        let title = text(format!("Stop {}?", dialog.label)).size(theme::HEADING + 2.0);
+        dialog_card(520.0, column![title, actions].spacing(theme::LG))
     }
+}
+
+/// The warning in front of the own sign-in, which stays off until accepted.
+pub(crate) fn own_login_risk_card<'a>(seamless: bool) -> Element<'a, Message> {
+    let actions = row![
+        Space::new().width(Length::Fill),
+        tappable(
+            "own login decline",
+            Some(Message::OwnLoginDecline),
+            dialog_choice("Not now", 170.0).style(theme::outlined),
+        ),
+        tappable(
+            "own login accept",
+            Some(Message::OwnLoginAccept),
+            dialog_choice("Turn it on", 170.0).style(theme::filled(theme::ACCENT)),
+        ),
+    ]
+    .spacing(theme::SM)
+    .align_y(Alignment::Center);
+
+    let seamless = seamless.then(|| muted("Seamless Battle.net Mode is switched off with it.".to_owned(), theme::BODY));
+    dialog_card(
+        520.0,
+        column![
+            text("Use at your own risk").size(theme::HEADING + 2.0),
+            muted(lightforge_bnet::RISK.to_owned(), theme::BODY),
+            muted(
+                "While it is on, Lightforge works without Battle.net and hides it. It installs and starts \
+                 World of Warcraft and most other Blizzard games itself; the Games page dims the ones it cannot. You \
+                 can switch it off at any time."
+                    .to_owned(),
+                theme::BODY,
+            ),
+        ]
+        .extend(seamless.map(Element::from))
+        .push(actions)
+        .spacing(theme::LG),
+    )
+}
+
+/// The offer to remove Battle.net, once Lightforge signs in without it.
+pub(crate) fn uninstall_client_card(dialog: &UninstallClientDialog) -> Element<'_, Message> {
+    let press = |message| (!dialog.working).then_some(message);
+    let actions = row![
+        Space::new().width(Length::Fill),
+        tappable(
+            "keep client",
+            press(Message::UninstallClientDismiss),
+            dialog_choice("Keep it", 170.0).style(theme::outlined),
+        ),
+        tappable(
+            "uninstall client",
+            press(Message::UninstallClientConfirm),
+            dialog_choice(if dialog.working { "Uninstalling…" } else { "Uninstall" }, 170.0)
+                .style(theme::filled(theme::ERROR)),
+        ),
+    ]
+    .spacing(theme::SM)
+    .align_y(Alignment::Center);
+
+    let stranded = (!dialog.games.is_empty()).then(|| {
+        muted(
+            format!("Lightforge cannot start these without it yet: {}. Their files stay.", dialog.games.join(", ")),
+            theme::BODY,
+        )
+    });
+    dialog_card(
+        520.0,
+        column![
+            text("Uninstall Battle.net?").size(theme::HEADING + 2.0),
+            muted(
+                "Lightforge signs you in itself now, so the games it starts no longer need it. Your games stay, \
+                 and so do Battle.net's settings, in case you install it again."
+                    .to_owned(),
+                theme::BODY,
+            ),
+        ]
+        .extend(stranded.map(Element::from))
+        .push(actions)
+        .spacing(theme::LG),
+    )
 }

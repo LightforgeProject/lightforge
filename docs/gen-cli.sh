@@ -2,8 +2,8 @@
 # Regenerate docs/CLI.md from the binary's own --help.
 #
 # Written out rather than hand-maintained for one reason: a page listing
-# forty-four commands by hand is wrong the first time a flag changes, and
-# nobody notices until someone follows it. Everything below the headings is
+# every command by hand is wrong the first time a flag changes, and nobody
+# notices until someone follows it. Everything below the headings is
 # clap's output verbatim.
 #
 #   make cli-doc            (or)   sh docs/gen-cli.sh [path/to/lightforge]
@@ -12,7 +12,7 @@ set -eu
 BIN=${1:-target/release/lightforge}
 OUT=docs/CLI.md
 
-[ -x "$BIN" ] || { echo "no binary at $BIN — cargo build --release first" >&2; exit 1; }
+[ -x "$BIN" ] || { echo "no binary at $BIN: cargo build --release first" >&2; exit 1; }
 
 # Command groups, in the order they appear. A command in none of them stops
 # the run: a new subcommand should be filed deliberately, not dropped on the
@@ -30,7 +30,7 @@ all=$("$BIN" --help | awk '/^  [a-z]/ { print $1 }' | grep -v '^help$')
 # Every command has to be filed somewhere, and nothing may be filed twice.
 for cmd in $all; do
     hits=$(printf '%s\n' $group_cmds | grep -cx "$cmd" || true)
-    [ "$hits" = 1 ] || { echo "$cmd appears $hits times in the group list — fix docs/gen-cli.sh" >&2; exit 1; }
+    [ "$hits" = 1 ] || { echo "$cmd appears $hits times in the group list: fix docs/gen-cli.sh" >&2; exit 1; }
 done
 for cmd in $group_cmds; do
     printf '%s\n' $all | grep -qx "$cmd" || { echo "$cmd is in the group list but not in --help" >&2; exit 1; }
@@ -40,12 +40,13 @@ done
     cat <<'HEADER'
 # The Lightforge CLI
 
-Everything the launcher does, without the launcher — and a fair amount it
+Everything the launcher does, without the launcher, and a fair amount it
 doesn't do at all, because this is also the tool the GUI was debugged with.
 
-**`lightforge --help` lists every command**, and `lightforge <command> --help`
-explains one of them in full. That is the authority; this page is the same
-text, laid out so you can read it in one go.
+**`lightforge --help` lists the everyday commands**, and
+`lightforge <command> --help` explains one of them in full. That is the
+authority; this page is the same text, laid out so you can read it in one go.
+Maintenance and debugging commands are left out of `--help`, and of this page.
 
 ```console
 $ lightforge --help
@@ -58,15 +59,15 @@ One option applies everywhere:
 ```
 
 Most commands take `--product <CODE>` (`wow`, `wow_classic_era`,
-`wow_classic`, …) and default to `wow`. Anything taking a path defaults to the
-install your config points at, so you rarely have to pass one.
+`wow_classic`, …) and default to `wow`. Most commands that take a path default
+to the install your config points at, so you rarely have to pass one.
 
-> Generated from the binary — run `make cli-doc` after changing a command.
+> Generated from the binary: run `make cli-doc` after changing a command.
 HEADER
 
     # Table of contents. `printf '%s\n'`, not `%s`: without the trailing
     # newline `read` discards the last group, which silently cost this page
-    # its CDN section the first time it ran.
+    # its last section the first time it ran.
     echo
     printf '%s\n' "$group_names" | tr '|' '\n' | while IFS= read -r name; do
         anchor=$(printf '%s' "$name" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9 -]//g; s/ /-/g')

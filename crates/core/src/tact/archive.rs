@@ -40,7 +40,8 @@ const CHECKSUM_SIZE: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Located {
     pub ekey: EKey,
-    /// Bytes to request. Covers the CASC entry header and the BLTE payload.
+    /// Bytes to request: the BLTE payload alone, as the CDN serves it. The
+    /// CASC entry header is only added when the file is stored.
     pub size: u32,
     /// Offset from the start of the archive.
     pub offset: u32,
@@ -49,10 +50,15 @@ pub struct Located {
 impl Located {
     /// The HTTP `Range` value for exactly this file; `None` for a zero size.
     pub fn range(&self) -> Option<String> {
-        // Inclusive end (RFC 9110); an off-by-one surfaces later as a BLTE decode error.
-        let last = u64::from(self.offset).checked_add(u64::from(self.size))?.checked_sub(1)?;
-        Some(format!("bytes={}-{last}", self.offset))
+        byte_range(self.offset, self.size)
     }
+}
+
+/// The HTTP `Range` value for `len` bytes from `offset`; `None` for none.
+pub(crate) fn byte_range(offset: u32, len: u32) -> Option<String> {
+    // Inclusive end (RFC 9110); an off-by-one surfaces later as a BLTE decode error.
+    let last = u64::from(offset).checked_add(u64::from(len))?.checked_sub(1)?;
+    Some(format!("bytes={offset}-{last}"))
 }
 
 /// A parsed archive index.
@@ -67,25 +73,22 @@ pub struct ArchiveIndex {
 impl ArchiveIndex {
     pub fn parse(bytes: &[u8], archive: impl Into<String>) -> Result<Self, ArchiveError> {
         let archive = archive.into();
-        let (footer, rows) = walk(bytes)?;
+        let footer = Footer::parse(bytes)?;
+        // The file index has no offset column.
         if footer.offset_bytes == 0 {
-            // The file index has no offset column.
             return Err(ArchiveError::NotAnArchiveIndex);
         }
 
-        let mut entries = rows
-            .into_iter()
+        let mut entries = Vec::new();
+        walk(bytes, |ekey, size, offset| {
             // A zero-size row cannot be range-requested; drop the file, keep the index.
-            .filter(|&(ekey, size, _)| {
-                if size == 0 {
-                    tracing::warn!("archive {archive} lists {} with size 0, skipping it", hex(&ekey));
-                }
-                size != 0
-            })
-            .map(|(ekey, size, offset)| {
-                Ok(Located { ekey, size: narrow(size)?, offset: narrow(offset)? })
-            })
-            .collect::<Result<Vec<_>, ArchiveError>>()?;
+            if size == 0 {
+                tracing::warn!("archive {archive} lists {} with size 0, skipping it", hex(&ekey));
+                return Ok(());
+            }
+            entries.push(Located { ekey, size: narrow(size)?, offset: narrow(offset)? });
+            Ok(())
+        })?;
 
         // Lookups binary search.
         if !entries.windows(2).all(|w| w[0].ekey <= w[1].ekey) {
@@ -141,15 +144,16 @@ pub struct FileIndex {
 
 impl FileIndex {
     pub fn parse(bytes: &[u8]) -> Result<Self, ArchiveError> {
-        let (footer, rows) = walk(bytes)?;
+        let footer = Footer::parse(bytes)?;
         if footer.offset_bytes != 0 {
             return Err(ArchiveError::NotAFileIndex { offset_bytes: footer.offset_bytes });
         }
 
-        let mut entries = rows
-            .into_iter()
-            .map(|(ekey, size, _)| Ok(Loose { ekey, size: narrow(size)? }))
-            .collect::<Result<Vec<_>, ArchiveError>>()?;
+        let mut entries = Vec::new();
+        walk(bytes, |ekey, size, _| {
+            entries.push(Loose { ekey, size: narrow(size)? });
+            Ok(())
+        })?;
         if !entries.windows(2).all(|w| w[0].ekey <= w[1].ekey) {
             entries.sort_unstable_by_key(|e| e.ekey);
         }
@@ -184,14 +188,8 @@ impl FileIndex {
     }
 }
 
-/// Check that `bytes` is the index named `hash`, every checksum included.
-pub fn verify(bytes: &[u8], hash: &str) -> Result<(), ArchiveError> {
-    check_name(bytes, hash)?;
-    walk(bytes).map(drop)
-}
-
-/// Whether `bytes` is the index named `hash`, by the MD5 of its footer. With
-/// a parse, which walks every checksum, this is [`verify`].
+/// Whether `bytes` is the index named `hash`, by the MD5 of its footer. The
+/// rest is checked by a parse, which walks every block checksum.
 pub fn check_name(bytes: &[u8], hash: &str) -> Result<(), ArchiveError> {
     let footer = bytes.get(bytes.len().saturating_sub(FOOTER_SIZE)..).unwrap_or_default();
     let found = hex(&md5::compute(footer).0);
@@ -205,12 +203,11 @@ fn short_md5(bytes: &[u8]) -> [u8; CHECKSUM_SIZE] {
     md5::compute(bytes).0[..CHECKSUM_SIZE].try_into().expect("8 of 16 bytes")
 }
 
-/// Read the block/TOC/footer container both index shapes share.
-///
-/// Returns the footer and every non-padding row as `(key, size, offset)`,
-/// where `offset` is zero for a container that has no offset column.
-#[allow(clippy::type_complexity)]
-fn walk(bytes: &[u8]) -> Result<(Footer, Vec<(EKey, u64, u64)>), ArchiveError> {
+/// Read the block/TOC/footer container both index shapes share, handing
+/// `row` every non-padding row as `(key, size, offset)`, where `offset` is
+/// zero for a container that has no offset column. Every checksum is checked
+/// before the first row.
+fn walk(bytes: &[u8], mut row: impl FnMut(EKey, u64, u64) -> Result<(), ArchiveError>) -> Result<(), ArchiveError> {
     let footer = Footer::parse(bytes)?;
 
     let entry_size = footer.key_size + footer.size_bytes + footer.offset_bytes;
@@ -245,13 +242,13 @@ fn walk(bytes: &[u8]) -> Result<(Footer, Vec<(EKey, u64, u64)>), ArchiveError> {
         return Err(ArchiveError::Checksum("footer"));
     }
 
-    let mut rows = Vec::with_capacity(footer.count);
+    let mut read = 0;
     for block in 0..blocks {
         let start = block * footer.block_size;
         let page = &bytes[start..start + footer.block_size];
 
         for slot in 0..per_block {
-            if rows.len() == footer.count {
+            if read == footer.count {
                 break;
             }
             let at = slot * entry_size;
@@ -264,17 +261,16 @@ fn walk(bytes: &[u8]) -> Result<(Footer, Vec<(EKey, u64, u64)>), ArchiveError> {
             }
             let size = be_uint(&page[at + footer.key_size..at + footer.key_size + footer.size_bytes]);
             let offset = be_uint(&page[at + footer.key_size + footer.size_bytes..at + entry_size]);
-            rows.push((ekey, size, offset));
+            read += 1;
+            row(ekey, size, offset)?;
         }
     }
-
-    Ok((footer, rows))
+    Ok(())
 }
 
 /// The trailing 28 bytes, which describe every field width in the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Footer {
-    version: u8,
     block_size: usize,
     offset_bytes: usize,
     size_bytes: usize,
@@ -297,7 +293,6 @@ impl Footer {
         }
 
         let footer = Self {
-            version,
             block_size: usize::from(f[11]) * 1024,
             offset_bytes: usize::from(f[12]),
             size_bytes: usize::from(f[13]),
@@ -407,21 +402,26 @@ pub enum ArchiveError {
     NotAFileIndex { offset_bytes: usize },
 }
 
+/// Archive and file indices in the real container shape, for tests.
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) mod fixture {
+    use super::{seal, FOOTER_SIZE};
+    use crate::tact::storage::EKey;
 
-    fn key(n: u8) -> EKey {
-        let mut k = [0u8; 16];
-        // Never all-zero: that is the padding marker.
-        k[0] = n.max(1);
-        k[15] = n;
-        k
+    /// An archive index as the CDN serves it: `(key, size, offset)` rows.
+    pub(crate) fn index(entries: &[(EKey, u32, u32)], block_size: usize) -> Vec<u8> {
+        build(entries, block_size, true)
     }
 
-    /// Build an index in the real layout the CDN serves.
-    fn index(entries: &[(EKey, u32, u32)], block_size: usize) -> Vec<u8> {
-        let entry_size = 24;
+    /// The same container with the offset column absent, as `file-index` has it.
+    pub(crate) fn file_index(entries: &[(EKey, u32)], block_size: usize) -> Vec<u8> {
+        let rows: Vec<(EKey, u32, u32)> = entries.iter().map(|&(ekey, size)| (ekey, size, 0)).collect();
+        build(&rows, block_size, false)
+    }
+
+    #[allow(clippy::cast_possible_truncation, reason = "test geometries are small")]
+    fn build(entries: &[(EKey, u32, u32)], block_size: usize, offsets: bool) -> Vec<u8> {
+        let entry_size = if offsets { 24 } else { 20 };
         let per_block = block_size / entry_size;
         let blocks = entries.len().div_ceil(per_block).max(1);
 
@@ -430,7 +430,9 @@ mod tests {
             let at = (i / per_block) * block_size + (i % per_block) * entry_size;
             out[at..at + 16].copy_from_slice(ekey);
             out[at + 16..at + 20].copy_from_slice(&size.to_be_bytes());
-            out[at + 20..at + 24].copy_from_slice(&offset.to_be_bytes());
+            if offsets {
+                out[at + 20..at + 24].copy_from_slice(&offset.to_be_bytes());
+            }
         }
 
         // TOC: last key per block, then a checksum per block.
@@ -440,52 +442,11 @@ mod tests {
         }
         out.extend(std::iter::repeat_n(0u8, blocks * 8));
 
-        let mut footer = vec![0u8; 8]; // toc hash
-        footer.push(1); // version
-        footer.push(0);
-        footer.push(0);
-        footer.push((block_size / 1024) as u8);
-        footer.push(4); // offset bytes
-        footer.push(4); // size bytes
-        footer.push(16); // key size
-        footer.push(8); // checksum size
-        footer.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-        footer.extend_from_slice(&[0u8; 8]); // footer checksum
-        assert_eq!(footer.len(), FOOTER_SIZE);
-
-        out.extend_from_slice(&footer);
-        seal(&mut out);
-        out
-    }
-
-    /// The same container with the offset column absent, as `file-index` has it.
-    fn file_index(entries: &[(EKey, u32)], block_size: usize) -> Vec<u8> {
-        let entry_size = 20;
-        let per_block = block_size / entry_size;
-        let blocks = entries.len().div_ceil(per_block).max(1);
-
-        let mut out = vec![0u8; blocks * block_size];
-        for (i, (ekey, size)) in entries.iter().enumerate() {
-            let at = (i / per_block) * block_size + (i % per_block) * entry_size;
-            out[at..at + 16].copy_from_slice(ekey);
-            out[at + 16..at + 20].copy_from_slice(&size.to_be_bytes());
-        }
-
-        for b in 0..blocks {
-            let last = ((b + 1) * per_block - 1).min(entries.len().saturating_sub(1));
-            out.extend_from_slice(&entries.get(last).map_or([0u8; 16], |e| e.0));
-        }
-        out.extend(std::iter::repeat_n(0u8, blocks * 8));
-
+        // TOC hash, version 1, two reserved bytes, block KiB, offset, size,
+        // key and checksum widths, the count, and the footer's own checksum.
         let mut footer = vec![0u8; 8];
-        footer.push(1);
-        footer.push(0);
-        footer.push(0);
-        footer.push((block_size / 1024) as u8);
-        footer.push(0); // offset bytes: none
-        footer.push(4); // size bytes
-        footer.push(16); // key size
-        footer.push(8); // checksum size
+        let offset_bytes = if offsets { 4 } else { 0 };
+        footer.extend_from_slice(&[1, 0, 0, (block_size / 1024) as u8, offset_bytes, 4, 16, 8]);
         footer.extend_from_slice(&(entries.len() as u32).to_le_bytes());
         footer.extend_from_slice(&[0u8; 8]);
         assert_eq!(footer.len(), FOOTER_SIZE);
@@ -493,6 +454,20 @@ mod tests {
         out.extend_from_slice(&footer);
         seal(&mut out);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::{file_index, index};
+    use super::*;
+
+    fn key(n: u8) -> EKey {
+        let mut k = [0u8; 16];
+        // Never all-zero: that is the padding marker.
+        k[0] = n.max(1);
+        k[15] = n;
+        k
     }
 
     #[test]
@@ -541,15 +516,23 @@ mod tests {
     }
 
     #[test]
-    fn a_real_footer_geometry_accounts_for_every_byte() {
-        // The numbers from a live index of archive 0017a402…: 7060 entries,
-        // 4 KB blocks, 24-byte entries. 42 blocks x 4096 + 42 x 24 + 28 is
+    fn an_index_the_size_of_a_real_one_parses_every_entry() {
+        // A live index of archive 0017a402…: 7060 entries in 4 KB blocks,
         // exactly the 173,068 bytes the CDN served.
-        let per_block = 4096 / 24;
-        let blocks = 7060usize.div_ceil(per_block);
-        assert_eq!(per_block, 170);
-        assert_eq!(blocks, 42);
-        assert_eq!(blocks * 4096 + blocks * (16 + 8) + FOOTER_SIZE, 173_068);
+        let entries: Vec<(EKey, u32, u32)> = (0..7060u32)
+            .map(|i| {
+                let mut ekey = [0u8; 16];
+                ekey[0] = 1;
+                ekey[12..].copy_from_slice(&i.to_be_bytes());
+                (ekey, 100, i * 100)
+            })
+            .collect();
+        let bytes = index(&entries, 4096);
+        assert_eq!(bytes.len(), 173_068);
+
+        let parsed = ArchiveIndex::parse(&bytes, "0017a402").unwrap();
+        assert_eq!(parsed.len(), 7060);
+        assert_eq!(parsed.lookup(&entries[7059].0).unwrap().offset, 705_900);
     }
 
     #[test]
@@ -673,10 +656,10 @@ mod tests {
         let mut bytes = index(&[(key(1), 10, 30)], 4096);
         let name = seal(&mut bytes);
 
-        assert!(verify(&bytes, &name).is_ok());
-        assert!(verify(&bytes, &name.to_ascii_uppercase()).is_ok());
+        assert!(check_name(&bytes, &name).is_ok());
+        assert!(check_name(&bytes, &name.to_ascii_uppercase()).is_ok());
         assert!(matches!(
-            verify(&bytes, "0017a402f556f4a4b8ec7a0b6e3b5f77"),
+            check_name(&bytes, "0017a402f556f4a4b8ec7a0b6e3b5f77"),
             Err(ArchiveError::NameMismatch { .. })
         ));
     }

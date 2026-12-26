@@ -87,41 +87,58 @@ impl Http {
     }
 
     /// Fetch and deserialize JSON, revalidating against `cache`; `None` on `304`.
-    pub async fn get_json_cached<T: serde::de::DeserializeOwned>(
+    pub(crate) async fn get_json_cached<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         cache: &ETagCache,
     ) -> Result<Option<T>, NetError> {
+        let Some((body, etag)) = self.get_cached(url, cache, MAX_DOCUMENT_BYTES).await? else {
+            return Ok(None);
+        };
+        // Decoded before caching, or a bad body is served on every 304.
+        let value = decode(url, &body)?;
+        cache.store(&body, etag.as_deref())?;
+        Ok(Some(value))
+    }
+
+    /// Fetch a body, revalidating against `cache` when possible.
+    ///
+    /// Returns `None` on `304`; the caller reads [`ETagCache::read`].
+    pub(crate) async fn get_bytes_cached(
+        &self,
+        url: &str,
+        cache: &ETagCache,
+    ) -> Result<Option<Vec<u8>>, NetError> {
+        let Some((body, etag)) = self.get_cached(url, cache, MAX_IMAGE_BYTES).await? else {
+            return Ok(None);
+        };
+        cache.store(&body, etag.as_deref())?;
+        Ok(Some(body))
+    }
+
+    /// A conditional GET: the body and its ETag, or `None` on `304`. Storing
+    /// is the caller's, after whatever check the body has to pass.
+    async fn get_cached(
+        &self,
+        url: &str,
+        cache: &ETagCache,
+        max: usize,
+    ) -> Result<Option<(Vec<u8>, Option<String>)>, NetError> {
         let mut request = self.client.get(url);
         if let Some(etag) = cache.etag() {
             request = request.header(reqwest::header::IF_NONE_MATCH, etag);
         }
-
-        let response = request.send().await.map_err(|e| NetError::Request {
-            url: url.to_owned(),
-            source: e,
-        })?;
-
+        let response = request.send().await.map_err(|e| NetError::Request { url: url.to_owned(), source: e })?;
         if response.status() == reqwest::StatusCode::NOT_MODIFIED {
             return Ok(None);
         }
         let response = check_status(url, response)?;
-
         let etag = response
             .headers()
             .get(reqwest::header::ETAG)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-
-        let body = bounded_body(url, response, MAX_DOCUMENT_BYTES).await?;
-
-        // Decoded before caching, or a bad body is served on every 304.
-        let value = serde_json::from_slice(&body).map_err(|e| NetError::Decode {
-            url: url.to_owned(),
-            source: e,
-        })?;
-        cache.store(&body, etag.as_deref())?;
-        Ok(Some(value))
+        Ok(Some((bounded_body(url, response, max).await?, etag)))
     }
 
     /// POST a body and read a small JSON answer back: a bug report's
@@ -134,9 +151,7 @@ impl Http {
         body: Vec<u8>,
         timeout: Duration,
     ) -> Result<T, NetError> {
-        let body = self.post(url, content_type, &[], body, timeout).await?;
-        serde_json::from_slice(&body)
-            .map_err(|e| NetError::Decode { url: url.to_owned(), source: e })
+        decode(url, &self.post(url, content_type, &[], body, timeout).await?)
     }
 
     /// POST a body with extra headers: a bug report to our Sentry server
@@ -157,111 +172,26 @@ impl Http {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-
-        let response = request
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| NetError::Request { url: url.to_owned(), source: e })?;
-
-        let response = check_status(url, response)?;
-        response
-            .bytes()
-            .await
-            .map(|body| body.to_vec())
-            .map_err(|e| NetError::Request { url: url.to_owned(), source: e })
-    }
-
-    /// Fetch a body, revalidating against `cache` when possible.
-    ///
-    /// Returns `None` on `304`; the caller reads [`ETagCache::read`].
-    pub async fn get_bytes_cached(
-        &self,
-        url: &str,
-        cache: &ETagCache,
-    ) -> Result<Option<Vec<u8>>, NetError> {
-        let mut request = self.client.get(url);
-        if let Some(etag) = cache.etag() {
-            request = request.header(reqwest::header::IF_NONE_MATCH, etag);
-        }
-
-        let response = request.send().await.map_err(|e| NetError::Request {
-            url: url.to_owned(),
-            source: e,
-        })?;
-
-        if response.status() == reqwest::StatusCode::NOT_MODIFIED {
-            return Ok(None);
-        }
-        let response = check_status(url, response)?;
-
-        let etag = response
-            .headers()
-            .get(reqwest::header::ETAG)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-
-        let body = bounded_body(url, response, MAX_IMAGE_BYTES).await?;
-
-        cache.store(&body, etag.as_deref())?;
-        Ok(Some(body))
+        send_bounded(url, request.body(body), MAX_DOCUMENT_BYTES).await
     }
 
     /// Fetch and deserialize JSON, without caching.
-    pub async fn get_json<T: serde::de::DeserializeOwned>(
-        &self,
-        url: &str,
-    ) -> Result<T, NetError> {
-        let response = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| NetError::Request { url: url.to_owned(), source: e })?;
-
-        let bytes = bounded_body(url, check_status(url, response)?, MAX_DOCUMENT_BYTES).await?;
-
-        serde_json::from_slice(&bytes).map_err(|e| NetError::Decode {
-            url: url.to_owned(),
-            source: e,
-        })
+    pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T, NetError> {
+        decode(url, &send_bounded(url, self.client.get(url), MAX_DOCUMENT_BYTES).await?)
     }
 
     /// POST JSON and deserialize the reply.
-    pub async fn post_json<B: serde::Serialize, T: serde::de::DeserializeOwned>(
+    pub(crate) async fn post_json<B: serde::Serialize, T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         body: &B,
     ) -> Result<T, NetError> {
-        let response = self
-            .client
-            .post(url)
-            .json(body)
-            .send()
-            .await
-            .map_err(|e| NetError::Request { url: url.to_owned(), source: e })?;
-
-        let bytes = bounded_body(url, check_status(url, response)?, MAX_DOCUMENT_BYTES).await?;
-
-        serde_json::from_slice(&bytes).map_err(|e| NetError::Decode {
-            url: url.to_owned(),
-            source: e,
-        })
+        decode(url, &send_bounded(url, self.client.post(url).json(body), MAX_DOCUMENT_BYTES).await?)
     }
 
     /// Fetch a small document as text, without caching.
-    pub async fn get_text(&self, url: &str) -> Result<String, NetError> {
-        let response = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| NetError::Request {
-                url: url.to_owned(),
-                source: e,
-            })?;
-
-        let body = bounded_body(url, check_status(url, response)?, MAX_DOCUMENT_BYTES).await?;
+    pub(crate) async fn get_text(&self, url: &str) -> Result<String, NetError> {
+        let body = send_bounded(url, self.client.get(url), MAX_DOCUMENT_BYTES).await?;
         Ok(String::from_utf8_lossy(&body).into_owned())
     }
 
@@ -269,20 +199,14 @@ impl Http {
     ///
     /// For manifests and configs; bulk content streams through [`Http::download`].
     pub async fn get_bytes(&self, url: &str, max: usize) -> Result<Vec<u8>, NetError> {
-        let response = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| NetError::Request { url: url.to_owned(), source: e })?;
-        bounded_body(url, check_status(url, response)?, max).await
+        send_bounded(url, self.client.get(url), max).await
     }
 
     /// Fetch a byte range. `range` is a `Range` header value such as
     /// `bytes=0-1023`.
     ///
     /// Anything but 206 fails: a 200 is the whole archive.
-    pub async fn get_range(&self, url: &str, range: &str) -> Result<Vec<u8>, NetError> {
+    pub(crate) async fn get_range(&self, url: &str, range: &str) -> Result<Vec<u8>, NetError> {
         let want = range_len(range).ok_or_else(|| NetError::BadRange(range.to_owned()))?;
         let response = self
             .client
@@ -331,7 +255,7 @@ impl Http {
     /// Stream `url` to a temporary file in `dir`, for a body too big to hold
     /// in memory, failing once it passes `max` bytes. The file deletes itself
     /// when dropped.
-    pub async fn download_temp(&self, url: &str, dir: &Path, max: usize) -> Result<tempfile::NamedTempFile, NetError> {
+    pub(crate) async fn download_temp(&self, url: &str, dir: &Path, max: usize) -> Result<tempfile::NamedTempFile, NetError> {
         let temp = download_file_in(dir).await?;
         let file = tokio::fs::File::from_std(temp.as_file().try_clone().map_err(io(dir))?);
         self.download_to(url, temp.path(), file, max, |_, _| {}).await?;
@@ -396,6 +320,17 @@ async fn download_file_in(dir: &Path) -> Result<tempfile::NamedTempFile, NetErro
     tokio::fs::create_dir_all(dir).await.map_err(io(dir))?;
     sweep_stale_downloads(dir);
     tempfile::Builder::new().prefix(DOWNLOAD_PREFIX).tempfile_in(dir).map_err(io(dir))
+}
+
+/// Send `request` and read its body, refusing an error status or more than
+/// `max` bytes.
+async fn send_bounded(url: &str, request: reqwest::RequestBuilder, max: usize) -> Result<Vec<u8>, NetError> {
+    let response = request.send().await.map_err(|e| NetError::Request { url: url.to_owned(), source: e })?;
+    bounded_body(url, check_status(url, response)?, max).await
+}
+
+fn decode<T: serde::de::DeserializeOwned>(url: &str, body: &[u8]) -> Result<T, NetError> {
+    serde_json::from_slice(body).map_err(|e| NetError::Decode { url: url.to_owned(), source: e })
 }
 
 /// Read a whole body, failing once it passes `max` bytes.
@@ -505,13 +440,20 @@ impl ETagCache {
             .map(|s| s.trim().to_owned())
     }
 
+    /// Drop the body and its ETag, so bytes that failed a check are fetched
+    /// again rather than served from the cache. Best-effort.
+    pub(crate) fn forget(&self) {
+        let _ = std::fs::remove_file(&self.body_path);
+        let _ = std::fs::remove_file(self.etag_path());
+    }
+
     /// The cached body, used when the server reports `304`.
     pub fn read(&self) -> Result<Vec<u8>, NetError> {
         std::fs::read(&self.body_path).map_err(io(&self.body_path))
     }
 
     /// Read and deserialize the cached body.
-    pub fn read_json<T: serde::de::DeserializeOwned>(&self) -> Result<T, NetError> {
+    pub(crate) fn read_json<T: serde::de::DeserializeOwned>(&self) -> Result<T, NetError> {
         let bytes = self.read()?;
         serde_json::from_slice(&bytes).map_err(|e| NetError::Decode {
             url: self.body_path.display().to_string(),
@@ -563,7 +505,7 @@ pub enum NetError {
     #[error("`{0}` is not a single byte range")]
     BadRange(String),
 
-    #[error("GitHub API rate limit reached for {url} — retry within the hour")]
+    #[error("GitHub API rate limit reached for {url}: retry within the hour")]
     RateLimited { url: String },
 
     #[error("could not decode the response from {url}")]

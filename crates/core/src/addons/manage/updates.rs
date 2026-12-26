@@ -96,7 +96,7 @@ pub async fn check_updates(
     options: &Options,
 ) -> Result<Vec<UpdateStatus>, ManageError> {
     let mut ledger = Ledger::load(&options.ledger_path)?;
-    ledger.forget_missing(&options.addons_dir);
+    ledger.prune_missing(&options.addons_dir);
     // No request for an ignored or pinned addon.
     let requests = update_requests(&ledger, options.channel);
     if requests.is_empty() {
@@ -104,7 +104,7 @@ pub async fn check_updates(
     }
 
     tracing::info!("addons: checking {} for updates ({})", requests.len(), options.flavor);
-    let resolved = resolve_everywhere(http, catalog, &requests, &options.flavor).await?;
+    let resolved = resolve_everywhere(http, catalog, &requests, &options.flavor).await;
 
     Ok(ledger
         .addons

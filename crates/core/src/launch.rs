@@ -25,16 +25,10 @@ pub enum LaunchError {
     NoGame(PathBuf),
 }
 
-/// The runner `code` starts under: the build `pin` names (see
-/// [`proton::select`]), the product's own shader cache, and `tweaks`.
-pub fn runner(
-    layout: &Layout,
-    dirs: &AppDirs,
-    code: &ProductCode,
-    pin: Option<&str>,
-    tweaks: &Tweaks,
-    tools: &HostTools,
-) -> Result<(ProtonRunner, ProtonRelease), LaunchError> {
+/// A runner for the shared prefix under the build `pin` names (see
+/// [`proton::select`]), with nothing of any game's: for Battle.net and the
+/// prefix itself.
+pub fn prefix_runner(layout: &Layout, dirs: &AppDirs, pin: Option<&str>) -> Result<(ProtonRunner, ProtonRelease), LaunchError> {
     if layout.prefix_away() {
         return Err(PrefixError::Away(layout.compat_data()).into());
     }
@@ -44,11 +38,27 @@ pub fn runner(
         Some(tag) => LaunchError::NotInstalled(tag.to_owned()),
         None => LaunchError::NoProton,
     })?;
+    let runner = ProtonRunner::new(build, layout, ProtonRunner::steam_client_path(steam.as_ref(), dirs));
+    Ok((runner, build.clone()))
+}
 
+/// The runner `code` starts under: [`prefix_runner`] with the game's folder
+/// mounted, the product's own shader cache, and `tweaks`.
+pub fn runner(
+    layout: &Layout,
+    dirs: &AppDirs,
+    code: &ProductCode,
+    pin: Option<&str>,
+    tweaks: &Tweaks,
+    tools: &HostTools,
+) -> Result<(ProtonRunner, ProtonRelease), LaunchError> {
+    let (runner, build) = prefix_runner(layout, dirs, pin)?;
     // Whatever the symlink resolves to has to be visible inside the prefix,
     // and it is not necessarily under the games root.
-    let target = std::fs::read_link(layout.wow_symlink()).unwrap_or_else(|_| layout.wow_install(code));
-    let mut runner = ProtonRunner::new(build, layout, ProtonRunner::steam_client_path(steam.as_ref(), dirs))
+    let target = layout.standalone_install(code).unwrap_or_else(|| {
+        std::fs::read_link(layout.wow_symlink()).unwrap_or_else(|_| layout.wow_install(code))
+    });
+    let mut runner = runner
         .with_compat_mount(&target)
         // The prefix is shared, so pooling the shader cache would mean one
         // product's Proton swap discarding another's shaders.
@@ -56,7 +66,7 @@ pub fn runner(
     for (key, value) in tweaks.environment(tools) {
         runner = runner.with_env(key, value);
     }
-    Ok((runner, build.clone()))
+    Ok((runner, build))
 }
 
 /// A game Lightforge starts itself, under the product's own settings.
@@ -83,7 +93,7 @@ impl DirectLaunch {
         code: &ProductCode,
         proton: Option<&str>,
     ) -> Result<Self, LaunchError> {
-        let exe = layout.wow_exe(code);
+        let exe = layout.game_exe(code);
         if !exe.is_file() {
             return Err(LaunchError::NoGame(exe));
         }
@@ -122,5 +132,14 @@ mod tests {
         let dirs = AppDirs::with_dirs(dir.path().join("config"), dir.path().join("cache"), dir.path().join("data"));
         let err = DirectLaunch::plan(&Config::default(), &layout, &dirs, &ProductCode::Retail, None).err().unwrap();
         assert!(matches!(err, LaunchError::NoGame(path) if path == layout.wow_exe(&ProductCode::Retail)));
+    }
+
+    #[test]
+    fn a_standalone_game_is_looked_for_in_its_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::with_root(dir.path());
+        let exe = dir.path().join("games/Warcraft I Remastered/x86/Warcraft.exe");
+        assert_eq!(layout.game_exe(&ProductCode::from("w1r".to_owned())), exe);
+        assert_eq!(layout.game_exe(&ProductCode::Retail), layout.wow_exe(&ProductCode::Retail));
     }
 }

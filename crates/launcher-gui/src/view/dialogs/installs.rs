@@ -12,11 +12,14 @@ impl Lightforge {
         }
         let location: Element<Message> = column![drives]
             .extend(
-                self.hint(
-                    "World of Warcraft is installed in a folder of its own on the drive you \
-                     pick. Every WoW version you later put on the same drive shares its game \
-                     data; one on another drive is a separate install.",
-                )
+                self.hint(match lightforge_core::standalone::of(&dialog.code) {
+                    Some(_) => "The game is installed in a folder of its own on the drive you pick.",
+                    None => {
+                        "World of Warcraft is installed in a folder of its own on the drive you \
+                         pick. Every WoW version you later put on the same drive shares its game \
+                         data; one on another drive is a separate install."
+                    }
+                })
                 .map(Element::from),
             )
             .spacing(theme::XS)
@@ -31,7 +34,7 @@ impl Lightforge {
             }
             DialogStage::Failed(e) => {
                 body = body.push(
-                    text(format!("⚠ Could not read this build: {e}"))
+                    text(format!("⚠ Cannot install this now: {e}"))
                         .size(theme::LABEL)
                         .color(theme::ERROR),
                 );
@@ -47,8 +50,13 @@ impl Lightforge {
                     "Download".to_owned(),
                     mono(format!("{} to download", size_of(need))).into(),
                 ));
-                match dialog.target().and_then(|t| t.disk) {
-                    Some(disk) => {
+                let unwritable = dialog.target().and_then(|t| t.state.reason(&t.label));
+                match (unwritable, dialog.target().and_then(|t| t.disk)) {
+                    (Some(reason), _) => {
+                        body = body.push(text(format!("⚠ {reason}.")).size(theme::LABEL).color(theme::ERROR));
+                        ready = false;
+                    }
+                    (None, Some(disk)) => {
                         body = body.push(field_row(
                             "Free space".to_owned(),
                             mono(size_of(disk.free)).into(),
@@ -62,41 +70,33 @@ impl Lightforge {
                             );
                         }
                     }
-                    None => ready = true,
+                    (None, None) => ready = true,
                 }
             }
         }
 
         // A pair, so one size: the same height and width, labels centred,
         // with only the fill telling the default from the way out.
-        let choice = |label: &'static str| {
-            button(text(label).size(theme::LABEL).width(Length::Fill).center())
-                .width(Length::Fixed(150.0))
-                .padding(theme::tap([theme::SM, theme::MD]))
-        };
         let actions = row![
             Space::new().width(Length::Fill),
-            tappable("cancel", Some(Message::InstallCancel), choice("Cancel").style(theme::outlined)),
+            tappable("cancel", Some(Message::InstallCancel), dialog_choice("Cancel", 150.0).style(theme::outlined)),
             tappable(
                 "start install",
                 ready.then_some(Message::InstallStart),
-                choice("Start install").style(theme::filled(theme::INSTALL)),
+                dialog_choice("Start install", 150.0).style(theme::filled(theme::INSTALL)),
             ),
         ]
         .spacing(theme::SM)
         .align_y(Alignment::Center);
 
-        container(
+        dialog_card(
+            640.0,
             column![
                 section(format!("Install {}", dialog.label), body.into()),
                 actions,
             ]
             .spacing(theme::LG),
         )
-        .width(Length::Fixed(640.0))
-        .padding(theme::LG)
-        .style(theme::dialog)
-        .into()
     }
 
     /// The card asking whether to open the shared prefix with an older build.
@@ -124,10 +124,9 @@ impl Lightforge {
             .size(theme::LABEL)
             .color(theme::UPDATE),
             muted(
-                "Every game here shares that one prefix, along with the Battle.net install \
-                 and its login. Proton migrates a prefix forward and never back, so an older \
-                 build can leave it in a state the newer one did not expect — which shows up \
-                 as a game or the client failing to start, not as an error here. If this \
+                "Every game here shares that one prefix. Proton migrates a prefix forward and never back, so an older \
+                 build can leave it in a state the newer one did not expect, which shows up \
+                 as a game failing to start, not as an error here. If this \
                  build is the one the game needs, go ahead; if it is not, pin it back under \
                  Settings › Proton."
                     .to_owned(),
@@ -136,35 +135,27 @@ impl Lightforge {
         ]
         .spacing(theme::MD);
 
-        let choice = |label: String| {
-            button(text(label).size(theme::LABEL).width(Length::Fill).center())
-                .width(Length::Fixed(170.0))
-                .padding(theme::tap([theme::SM, theme::MD]))
-        };
         let actions = row![
             Space::new().width(Length::Fill),
             tappable(
                 "cancel",
                 Some(Message::DowngradeCancel),
-                choice("Cancel".to_owned()).style(theme::outlined),
+                dialog_choice("Cancel", 170.0).style(theme::outlined),
             ),
             tappable(
                 "launch anyway",
                 Some(Message::DowngradeConfirm),
-                choice("Launch anyway".to_owned()).style(theme::filled(theme::UPDATE)),
+                dialog_choice("Launch anyway", 170.0).style(theme::filled(theme::UPDATE)),
             ),
         ]
         .spacing(theme::SM)
         .align_y(Alignment::Center);
 
-        container(
+        dialog_card(
+            560.0,
             column![section("Older Proton than this prefix".to_owned(), body.into()), actions]
                 .spacing(theme::LG),
         )
-        .width(Length::Fixed(560.0))
-        .padding(theme::LG)
-        .style(theme::dialog)
-        .into()
     }
 
     /// The confirmation for giving a download up.
@@ -204,28 +195,19 @@ impl Lightforge {
 
         // One shape for both, so neither reads as the safe one by being
         // bigger. Only the fill says which is which.
-        let choice = |label: &'static str| {
-            button(text(label).size(theme::LABEL).width(Length::Fill).center())
-                .width(Length::Fixed(170.0))
-                .padding(theme::tap([theme::SM, theme::MD]))
-        };
         let actions = row![
             Space::new().width(Length::Fill),
-            tappable("keep", Some(Message::CancelDownloadDismiss), choice(keep).style(theme::outlined)),
+            tappable("keep", Some(Message::CancelDownloadDismiss), dialog_choice(keep, 170.0).style(theme::outlined)),
             tappable(
                 "give up",
                 Some(Message::CancelDownloadConfirm { delete: !updating }),
-                choice(give_up).style(theme::filled(theme::ERROR)),
+                dialog_choice(give_up, 170.0).style(theme::filled(theme::ERROR)),
             ),
         ]
         .spacing(theme::SM)
         .align_y(Alignment::Center);
 
-        container(column![section(title, body.into()), actions].spacing(theme::LG))
-            .width(Length::Fixed(520.0))
-            .padding(theme::LG)
-            .style(theme::dialog)
-            .into()
+        dialog_card(520.0, column![section(title, body.into()), actions].spacing(theme::LG))
     }
 
     /// The uninstall confirmation's card.
@@ -241,9 +223,17 @@ impl Lightforge {
             }
             Some(Ok(preview)) if preview.plan.is_empty() => {
                 body = body.push(muted(
-                    "Nothing to remove — it is not installed here.".to_owned(),
+                    "Nothing to remove: it is not installed here.".to_owned(),
                     theme::LABEL,
                 ));
+            }
+            Some(Ok(preview)) if lightforge_core::standalone::of(&dialog.code).is_some() => {
+                ready = true;
+                let folder = preview.plan.flavor_dir.iter().map(|path| mono(path.display().to_string()).into());
+                body = body
+                    .push(field_row("Deletes".to_owned(), column(folder).into()))
+                    .push(field_row("Frees".to_owned(), mono(size_of(preview.plan.bytes)).into()))
+                    .push(muted("Files you added to the folder stay.".to_owned(), theme::LABEL));
             }
             Some(Ok(preview)) => {
                 ready = true;
@@ -313,44 +303,41 @@ impl Lightforge {
                     body = body.push(muted(line, theme::LABEL));
                 }
                 body = body.push(muted(
-                    "Its addons and settings (Interface, WTF) are deleted with it. Battle.net \
-                     stops listing it too."
-                        .to_owned(),
+                    match self.config.own_login {
+                        true => "Its addons and settings (Interface, WTF) are deleted with it.",
+                        false => {
+                            "Its addons and settings (Interface, WTF) are deleted with it. Battle.net \
+                             stops listing it too."
+                        }
+                    }
+                    .to_owned(),
                     theme::LABEL,
                 ));
             }
         }
 
-        let choice = |label: &'static str| {
-            button(text(label).size(theme::LABEL).width(Length::Fill).center())
-                .width(Length::Fixed(150.0))
-                .padding(theme::tap([theme::SM, theme::MD]))
-        };
         let actions = row![
             Space::new().width(Length::Fill),
             tappable(
                 "cancel",
                 (!dialog.working).then_some(Message::UninstallCancel),
-                choice("Cancel").style(theme::outlined),
+                dialog_choice("Cancel", 150.0).style(theme::outlined),
             ),
             tappable(
                 "uninstall",
                 (ready && !dialog.working).then_some(Message::UninstallConfirm),
-                choice(if dialog.working { "Uninstalling…" } else { "Uninstall" })
+                dialog_choice(if dialog.working { "Uninstalling…" } else { "Uninstall" }, 150.0)
                     .style(theme::filled(theme::ERROR)),
             ),
         ]
         .spacing(theme::SM)
         .align_y(Alignment::Center);
 
-        container(
+        dialog_card(
+            560.0,
             column![section(format!("Uninstall {}", dialog.label), body.into()), actions]
                 .spacing(theme::LG),
         )
-        .width(Length::Fixed(560.0))
-        .padding(theme::LG)
-        .style(theme::dialog)
-        .into()
     }
 }
 

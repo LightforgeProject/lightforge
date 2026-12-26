@@ -1,5 +1,8 @@
 //! What is out there and what is installed: versions, offerings, registry.
 
+use lightforge_core::product::Kind;
+use lightforge_core::standalone;
+
 use super::*;
 
 /// One product's situation, as of a refresh.
@@ -18,27 +21,25 @@ pub struct Refreshed {
 /// Returned in place of a network error when the shared client never built.
 pub const NO_HTTP: &str = "no HTTP client available";
 
-/// Read the disk and, when `check_remote`, ask the version service what is
-/// current.
+/// Read what is installed off the disk.
+///
+/// Opening the store to count files is an index read, but on a 123 GB install
+/// it is still tens of milliseconds, off the UI thread.
+pub async fn inspect(layout: Layout, code: ProductCode) -> Local {
+    tokio::task::spawn_blocking(move || Local::inspect(&layout, &code)).await.unwrap_or_default()
+}
+
+/// Ask the version service what is current, when `check_remote`, for the
+/// `local` just read.
 ///
 /// `check_remote` is `false` where Blizzard serves us no builds.
 pub async fn refresh(
     http: Option<Http>,
-    layout: Layout,
+    local: Local,
     code: ProductCode,
     region: Region,
     check_remote: bool,
 ) -> Refreshed {
-    let local = {
-        let layout = layout.clone();
-        let code = code.clone();
-        // Opening the store to count files is an index read, but on a 123 GB
-        // install it is still tens of milliseconds, off the UI thread.
-        tokio::task::spawn_blocking(move || Local::inspect(&layout, &code))
-            .await
-            .unwrap_or_default()
-    };
-
     if !check_remote {
         return Refreshed { local, remote: None, bgdl: None, offline: None };
     }
@@ -55,7 +56,8 @@ pub async fn refresh(
     };
 
     let bgdl = match (&http, &remote) {
-        (Some(http), Some(_)) => version::bgdl(http, region, code.as_str())
+        // A game of plain files cannot be staged beside the installed build.
+        (Some(http), Some(_)) if !standalone::is_plain_files(&code) => version::bgdl(http, region, code.as_str())
             .await
             .ok()
             .and_then(|rows| version::for_region(&rows, region, |v| &v.region).cloned()),
@@ -75,6 +77,17 @@ pub async fn offerings(
     store: Option<PathBuf>,
 ) -> Result<lightforge_core::tact::install::Offerings, String> {
     let http = http.ok_or_else(|| NO_HTTP.to_owned())?;
+    if standalone::is_plain_files(&code) {
+        let size = standalone::size(&http, &code, region).await.map_err(|e| chain(&e))?;
+        return Ok(lightforge_core::tact::install::Offerings {
+            optional: Vec::new(),
+            wanted_files: size.files,
+            wanted_bytes: size.bytes,
+            base_bytes: size.bytes,
+            optional_present: Vec::new(),
+            remote: size.remote,
+        });
+    }
     let options = InstallOptions { region, ..InstallOptions::default() };
     // Reading the indices is disk work, so it stays off the runtime's
     // threads; a store that will not open is priced as empty.
@@ -205,12 +218,25 @@ pub async fn latest_build(http: Option<Http>, layout: Layout, code: ProductCode)
     version::for_region(&rows, region, |v| &v.region).map(|v| v.versions_name.clone())
 }
 
-/// What Battle.net reports as installed, keyed by product code.
-pub async fn installed_versions(layout: Layout) -> HashMap<String, String> {
+/// What is installed, keyed by product code: Battle.net's record, and the
+/// games it knows nothing of. Without Battle.net that is every one of ours.
+pub async fn installed_versions(config: Config, layout: Layout) -> HashMap<String, String> {
     tokio::task::spawn_blocking(move || {
         use lightforge_core::tact::productdb;
 
-        by_every_name(productdb::read(&layout.agent_dir().join("product.db")).unwrap_or_default())
+        let mut found = by_every_name(productdb::read(&layout.agent_dir().join("product.db")).unwrap_or_default());
+        for code in config.products.iter().map(|p| &p.code).filter(|code| config.kind_of(code) == Kind::Standalone) {
+            match Local::version_of(&layout, code) {
+                Some(version) => found.insert(code.as_str().to_owned(), version),
+                None => found.remove(code.as_str()),
+            };
+        }
+        if !config.uses_battle_net() {
+            for code in config.products.iter().map(|p| &p.code).filter(|code| config.kind_of(code) == Kind::Managed) {
+                found.extend(Local::version_of(&layout, code).map(|version| (code.as_str().to_owned(), version)));
+            }
+        }
+        found
     })
     .await
     .unwrap_or_default()

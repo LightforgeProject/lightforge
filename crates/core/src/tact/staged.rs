@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::product::ProductCode;
 
-const FILE: &str = ".lightforge-staged.toml";
+pub(crate) const FILE: &str = ".lightforge-staged.toml";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StagedError {

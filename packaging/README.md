@@ -1,8 +1,9 @@
 # Packaging
 
 Everything a release needs that is not the binaries themselves: the desktop
-entry, the icons, the AppStream metadata, and the three packages built from
-them.
+entry, the icons, the AppStream metadata, and the packages built from them: a
+tarball, an AppImage, a `.deb` and an `.rpm` from `make packages`, plus the
+COPR spec, the two PKGBUILDs and the Nix package, which build elsewhere.
 
 ```text
 packaging/
@@ -14,10 +15,24 @@ packaging/
 │   ├── lightforge-installer.desktop      the double-click installer
 │   └── install.sh                        what it runs, fetched from main
 ├── rpm/lightforge.spec                   the Fedora COPR package, from source
+├── nix/package.nix                       the Nix package, built by `flake.nix`
 └── aur/
     ├── lightforge/PKGBUILD               builds from the tagged source
     └── lightforge-bin/PKGBUILD           installs the released binaries
 ```
+
+## The Windows helper
+
+`lightforge-gamelogin.exe` signs World of Warcraft in from inside the Wine
+prefix. Every package compiles it into both binaries: whatever builds them sets
+`LIGHTFORGE_GAMELOGIN_EXE` to the full path of the `.exe`, and
+`crates/bnet/build.rs` does the rest. Without it the build works, but Play
+can't sign in.
+
+`make release`, COPR and Nix build it from source with mingw. Arch has no Rust
+that builds for Windows, so the `lightforge` PKGBUILD downloads the one attached
+to the release and checks its sum. `make check-binaries` fails if a release
+binary has none in it.
 
 ## The installer
 
@@ -153,7 +168,7 @@ current even when a push came from somewhere else.
 ```bash
 make check-cli-doc        # docs/CLI.md matches the binary
 make release              # binaries + the glibc floor check
-make packages             # tarball, AppImage, .deb, .rpm, SHA256SUMS
+make packages             # tarball, AppImage, .deb, .rpm, helper .exe, SHA256SUMS
 
 git tag -a v1.0.0-beta.5 -m 'Lightforge 1.0.0-beta.5'
 git push origin v1.0.0-beta.5
@@ -173,6 +188,9 @@ tag exists, because they are sums of files GitHub only generates then:
   to anything produced locally. `updpkgsums` fetches it and fills it in.
 - `lightforge-bin` hashes the tarball `make packages` just built, so its sum
   is already in `target/dist/SHA256SUMS`.
+- `lightforge` also hashes `lightforge-gamelogin.exe`, from the same
+  `SHA256SUMS`. Keep both sums on one line: the in-app update waits while the
+  `sha256sums=` line says `SKIP`.
 
 Last, trigger the COPR build (see below). It fetches the tag from GitHub, so
 it has to come after the push to `github`.

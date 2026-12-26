@@ -38,18 +38,6 @@ pub(super) fn double_field(out: &mut Vec<u8>, field: u32, value: f64) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-/// Read one varint, returning its value and how many bytes it used.
-pub(super) fn read_varint(bytes: &[u8]) -> Option<(u64, usize)> {
-    let mut value = 0u64;
-    for (i, byte) in bytes.iter().enumerate().take(10) {
-        value |= u64::from(byte & 0x7f) << (7 * i);
-        if byte & 0x80 == 0 {
-            return Some((value, i + 1));
-        }
-    }
-    None
-}
-
 /// One protobuf field's payload, in the two forms this file uses.
 pub(super) enum Wire<'a> {
     Bytes(&'a [u8]),
@@ -80,6 +68,11 @@ impl<'a> Fields<'a> {
             }
         }
         None
+    }
+
+    /// What has not been read yet.
+    pub(super) fn rest(&self) -> &'a [u8] {
+        self.rest
     }
 
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {

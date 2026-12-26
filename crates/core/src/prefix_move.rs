@@ -97,7 +97,7 @@ impl Moved {
 /// Where the prefix lands for a chosen folder: a folder of its own inside it,
 /// since the choice is often a shared `prefixes/`. The Blizzard root means
 /// back to where setup puts it.
-pub fn target_in(layout: &Layout, chosen: &Path) -> PathBuf {
+pub(crate) fn target_in(layout: &Layout, chosen: &Path) -> PathBuf {
     match chosen == layout.root() {
         true => layout.default_compat_data(),
         false => chosen.join("lightforge"),

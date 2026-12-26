@@ -7,6 +7,7 @@
 
 use crate::*;
 
+mod account;
 mod products;
 mod launch;
 mod downloads;
@@ -27,7 +28,7 @@ type Area = fn(&mut Lightforge, Message) -> Result<Task<Message>, Message>;
 
 impl Lightforge {
     pub(crate) fn handle(&mut self, message: Message) -> Task<Message> {
-        const AREAS: [Area; 13] = [
+        const AREAS: [Area; 14] = [
             Lightforge::update_products,
             Lightforge::update_launch,
             Lightforge::update_downloads,
@@ -40,6 +41,7 @@ impl Lightforge {
             Lightforge::update_report,
             Lightforge::update_upgrade,
             Lightforge::update_companions,
+            Lightforge::update_account,
             Lightforge::update_app,
         ];
         let mut message = message;
@@ -80,6 +82,7 @@ mod tests {
         ("report", include_str!("report.rs")),
         ("upgrade", include_str!("upgrade.rs")),
         ("companions", include_str!("companions.rs")),
+        ("account", include_str!("account.rs")),
         ("app", include_str!("app.rs")),
     ];
 

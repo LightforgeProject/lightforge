@@ -61,7 +61,7 @@ use lightforge_core::debug::DebugInfo;
 use lightforge_core::library;
 use lightforge_core::net::Http;
 use lightforge_core::paths::{AppDirs, Layout};
-use lightforge_core::product::{Branch, Catalog, Kind, Product, ProductCode, ProductLine};
+use lightforge_core::product::{Branch, Catalog, CatalogEntry, Kind, Product, ProductCode, ProductLine, WowAccount};
 use lightforge_core::state::{self, ActionState, Local};
 use lightforge_core::proton::{self, ProtonPin};
 use lightforge_core::setup::Status as SetupStatus;
@@ -92,6 +92,9 @@ const SPLASH: iced::Size = iced::Size::new(460.0, 280.0);
 
 /// The splash card's minimum time on screen: shorter reads as a glitch.
 const SPLASH_FLOOR: Duration = Duration::from_millis(350);
+
+/// How long one game's art takes to give way to the next one's.
+const ART_FADE: Duration = Duration::from_millis(220);
 
 /// A ceiling on the splash fetch, for a machine with no network; the rest is
 /// fetched on demand.
@@ -228,14 +231,17 @@ struct Lightforge {
     /// The build `/bgdl` lists for the selected product, if any.
     bgdl: Option<lightforge_core::tact::version::Version>,
     branding: Option<Art>,
+    art_fade: Option<ArtFade>,
+    /// Each game's last refresh, shown on returning to it until the next one.
+    seen: HashMap<ProductCode, tasks::Refreshed>,
 
     /// Every transfer this session knows about, in queue order. At most one
     /// is [`Stage::Running`].
     queue: Vec<Download>,
     /// Whether the download manager panel is open.
     manager_open: bool,
-    /// Whether the catalog panel is open.
-    browse_open: bool,
+    /// Which games the Games page is narrowed to.
+    games_filter: GamesFilter,
     /// The band's overflow menu, only ever reachable when something is in it.
     strip_open: bool,
     /// The tile whose right-click menu is open.
@@ -284,9 +290,9 @@ struct Lightforge {
     /// Whether the explanatory prose under the controls is drawn; off unless
     /// [`HINTS_CHORD`] turns it on.
     hints: bool,
-    /// Battle.net's own mark ([`Layout::battle_net_icon`]), decoded once: a
-    /// handle built in `view` is a new texture every frame.
-    bnet_icon: Option<image::Handle>,
+    /// Battle.net's own mark ([`Layout::battle_net_icon`]), decoded once per
+    /// file: a handle built in `view` is a new texture every frame.
+    bnet_icon: Option<tasks::Mark>,
     /// Whether the Battle.net client is up in the prefix, checked every few
     /// seconds: under Wine its tray icon is often nowhere to be seen.
     client_up: bool,
@@ -311,6 +317,8 @@ struct Lightforge {
     update_pending: Option<ProductCode>,
     /// The version service's build for the selected Battle.net game.
     latest_build: Option<(ProductCode, String)>,
+    /// Counts [`Lightforge::reload`]s, so a reply from an older one is dropped.
+    refreshes: u64,
     /// The update being followed.
     client_update: Option<ClientUpdate>,
     /// Battle.net is being closed.
@@ -318,6 +326,12 @@ struct Lightforge {
     quit_client_dialog: Option<QuitClientDialog>,
     /// Seamless Battle.net Mode was just switched to this: offer a restart.
     mode_restart: Option<bool>,
+    /// Lightforge's own Battle.net sign-in, and what last went wrong with it.
+    account: Account,
+    account_problem: Option<Problem>,
+    /// The warning in front of the own sign-in is up.
+    own_login_risk: bool,
+    uninstall_client_dialog: Option<UninstallClientDialog>,
     /// Whether the cog menu beside the primary button is open.
     gear_open: bool,
     /// Live progress of a store scan, and whether one is running.
@@ -335,7 +349,7 @@ struct Lightforge {
     scan_for: Option<ProductCode>,
     /// A repair of damaged entries is rewriting the store's indices.
     repairing: Option<ProductCode>,
-    /// Versions Battle.net reports installed, read when the catalog opens.
+    /// What is installed, by [`tasks::installed_versions`].
     installed_versions: HashMap<String, String>,
     /// Agent's registry is being watched for Battle.net writing to it.
     registry_watch: Option<RegistryWatch>,
@@ -402,6 +416,9 @@ struct Lightforge {
     setup_after_proton: bool,
     /// Editable copy of the download cap, in MB/s. Empty means unlimited.
     limit_input: String,
+    /// The cap every download is paced by, changed in place as it is typed so
+    /// a running download follows.
+    download_limit: lightforge_core::tact::download::RateLimit,
     /// Editable copy of Battle.net's *own* cap, in MB/s. Empty means none.
     bnet_limit_input: String,
     proton_notice: Option<String>,
@@ -460,6 +477,9 @@ struct Lightforge {
     delete_after_cancel: Vec<ProductCode>,
     /// A given-up download's files being removed right now.
     discarding: Option<ProductCode>,
+    /// The product whose texture pack is being deleted. Kept here, not in
+    /// the popup: the rewrite goes on after Game Settings closes.
+    removing_textures: Option<ProductCode>,
     /// The product being launched, from pre-flight until its game is seen
     /// or the launch ends without one.
     launching: Option<ProductCode>,
@@ -491,19 +511,24 @@ struct Lightforge {
     library_empty: bool,
     /// Each library's state, by id: cached, since `action()` runs every frame.
     drive_states: HashMap<String, library::State>,
+    /// Free bytes on each mounted library, by id, read with `drive_states`.
+    drive_free: HashMap<String, u64>,
 
     /// Optional performance tools this machine has, detected at startup.
     tools: HostTools,
     /// The environment-variable editors: Game Settings' and Battle.net's.
     env_editor: iced::widget::text_editor::Content,
     bnet_env_editor: iced::widget::text_editor::Content,
-    /// Counts typed edits, of the environment or the launch options, so only
-    /// the save scheduled by the last one runs.
-    env_edits: u64,
+    /// The lines of each editor that do not parse, shown under it.
+    env_unused: Vec<String>,
+    bnet_env_unused: Vec<String>,
+    /// Counts typed edits to settings, so only the save scheduled by the last
+    /// one runs.
+    typed_edits: u64,
     /// A typed edit is in the config but not yet on disk.
-    env_unsaved: bool,
-    /// Editable copies of the selected product's numeric tweaks, and the two
-    /// fields of the environment escape hatch.
+    config_unsaved: bool,
+    /// A typed Battle.net download limit not yet in Battle.net's config.
+    bnet_limit_unsaved: bool,
 
     addons: addonwork::Listing,
     token_input: String,
@@ -611,7 +636,7 @@ impl Lightforge {
     fn step(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
         self.persist_queue();
-        Task::batch([task, self.keep_awake()])
+        Task::batch([task, self.keep_awake(), self.close_when_free()])
     }
 
     fn subscription(&self) -> Subscription<Message> {

@@ -262,25 +262,14 @@ fn every_folder_of_a_package_matches_but_it_is_still_one_addon() {
 
 #[test]
 fn adoption_only_claims_folders_that_are_free_and_present() {
-    // The decision adoption makes, without the network: given what the
-    // catalog recognised, which folders may a new record claim?
     let claimed: std::collections::BTreeSet<String> =
         ["BigWigs".to_owned(), "BigWigs_Core".to_owned()].into_iter().collect();
     let on_disk: std::collections::BTreeSet<&str> =
         ["BigWigs", "BigWigs_Core", "Details", "Details_Streamer"].into_iter().collect();
 
     let claim = |matched: &str, package: &[&str]| -> Vec<String> {
-        let mut folders: Vec<String> = package
-            .iter()
-            .filter(|f| on_disk.contains(*f) && !claimed.contains(**f))
-            .map(|f| (*f).to_owned())
-            .collect();
-        if !folders.iter().any(|f| f == matched) {
-            folders.push(matched.to_owned());
-        }
-        folders.sort();
-        folders.dedup();
-        folders
+        let package: Vec<String> = package.iter().map(|f| (*f).to_owned()).collect();
+        claimable(&package, vec![matched.to_owned()], &on_disk, &claimed)
     };
 
     // The whole package, because a match on one folder identifies all of
@@ -295,6 +284,7 @@ fn adoption_only_claims_folders_that_are_free_and_present() {
     // And nothing is taken from a record that already owns it, which is
     // what stops adoption competing with the entry that installed it.
     assert_eq!(claim("Details", &["Details", "BigWigs_Core"]), ["Details"]);
+    assert!(claim("BigWigs", &["BigWigs"]).is_empty(), "not even the folder that matched");
 }
 
 #[test]
@@ -525,23 +515,6 @@ fn an_unknown_remote_version_is_not_an_update() {
     assert!(!status(None, Some("101")).has_update());
 }
 
-#[test]
-fn a_report_is_complete_only_when_nothing_was_left_out() {
-    let mut report = Report {
-        installed: vec!["BigWigs".into()],
-        ..Report::default()
-    };
-    assert!(report.is_complete());
-
-    report.unavailable.push(Unavailable {
-        name: "EXCore".into(),
-        reason: "opted out".into(),
-        website_url: Some("https://curseforge.com/x".into()),
-        github: None,
-    });
-    assert!(!report.is_complete());
-}
-
 /// A package zip per URL path, from a local server, as the catalog's `download_url`s point at.
 fn package_server(packages: Vec<(&'static str, Vec<u8>)>) -> String {
     use std::io::{Read, Write};
@@ -597,7 +570,9 @@ fn questie_catalog(dir: &Path, url: &str) -> Catalog {
     Catalog::new(crate::addons::catalog::Origin::Dir(dir.to_path_buf()))
 }
 
+/// Options for an installed Forever client in `dir`.
 fn questie_options(dir: &Path) -> Options {
+    std::fs::create_dir_all(dir.join("_forever_")).unwrap();
     Options {
         flavor: "forever".to_owned(),
         addons_dir: dir.join("_forever_/Interface/AddOns"),
@@ -639,6 +614,46 @@ async fn installing_an_addon_brings_its_required_dependencies() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(leftovers, ["AddOns"], "no package or staging folder stays behind");
+}
+
+#[tokio::test]
+async fn a_provider_typed_in_capitals_lands_on_the_ledgers_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = questie_catalog(dir.path(), &questie_packages());
+    let options = questie_options(dir.path());
+    let request = Request { provider: "Curse".to_owned(), ..questie_request() };
+
+    let http = Http::new().unwrap();
+    install_all(&http, Some(&catalog), &[request], &options, |_| {}).await.unwrap();
+
+    let ledger = Ledger::load(&options.ledger_path).unwrap();
+    assert!(ledger.find("curse", "334372").is_some());
+}
+
+#[tokio::test]
+async fn a_game_that_is_not_installed_gets_no_addons_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = questie_catalog(dir.path(), &questie_packages());
+    let options = questie_options(dir.path());
+    std::fs::remove_dir(dir.path().join("_forever_")).unwrap();
+
+    let http = Http::new().unwrap();
+    let report = install_all(&http, Some(&catalog), &[questie_request()], &options, |_| {}).await.unwrap();
+
+    assert!(report.installed.is_empty());
+    assert!(!dir.path().join("_forever_").exists());
+}
+
+#[tokio::test]
+async fn a_catalogue_that_does_not_answer_fails_its_addons_not_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = Catalog::new(crate::addons::catalog::Origin::Dir(dir.path().join("missing")));
+    let options = questie_options(dir.path());
+
+    let http = Http::new().unwrap();
+    let report = install_all(&http, Some(&catalog), &[questie_request()], &options, |_| {}).await.unwrap();
+
+    assert!(report.unavailable[0].reason.contains("could not be reached"), "{}", report.unavailable[0].reason);
 }
 
 #[tokio::test]
@@ -752,8 +767,8 @@ fn a_moved_game_s_update_history_goes_with_its_ledger() {
     let data = tempfile::tempdir().unwrap();
     let code = crate::product::ProductCode::ClassicEra;
     let (from, to) = (Path::new("/mnt/a/AddOns"), Path::new("/mnt/b/AddOns"));
-    Ledger::default().save(&ledger_path(data.path(), from, &code)).unwrap();
-    let history = |addons| crate::addons::history::History::path_for(&ledger_path(data.path(), addons, &code));
+    Ledger::default().save(&Ledger::path_for(data.path(), from, &code)).unwrap();
+    let history = |addons| crate::addons::history::History::path_for(&Ledger::path_for(data.path(), addons, &code));
     std::fs::write(history(from), "{}").unwrap();
 
     carry_ledger(data.path(), &code, from, to).unwrap();
@@ -770,13 +785,14 @@ fn a_moved_game_s_ledger_follows_its_addons_folder() {
     let to = Path::new("/mnt/b/World of Warcraft/_classic_era_/Interface/AddOns");
     let mut ledger = Ledger::default();
     ledger.addons.push(Record { folders: vec!["BigWigs".into()], ..Default::default() });
-    ledger.save(&ledger_path(data.path(), from, &code)).unwrap();
-    Ledger::default().save(&ledger_path(data.path(), to, &code)).unwrap();
+    ledger.save(&Ledger::path_for(data.path(), from, &code)).unwrap();
+    Ledger::default().save(&Ledger::path_for(data.path(), to, &code)).unwrap();
 
     carry_ledger(data.path(), &code, from, to).unwrap();
 
-    assert_eq!(Ledger::load(&ledger_path(data.path(), to, &code)).unwrap(), ledger, "it replaces the stale one there");
-    assert!(!ledger_path(data.path(), from, &code).exists());
+    let moved = Ledger::load(&Ledger::path_for(data.path(), to, &code)).unwrap();
+    assert_eq!(moved, ledger, "it replaces the stale one there");
+    assert!(!Ledger::path_for(data.path(), from, &code).exists());
 }
 
 #[test]
@@ -784,7 +800,7 @@ fn a_game_without_a_ledger_carries_nothing() {
     let data = tempfile::tempdir().unwrap();
     let code = crate::product::ProductCode::ClassicEra;
     carry_ledger(data.path(), &code, Path::new("/mnt/a/AddOns"), Path::new("/mnt/b/AddOns")).unwrap();
-    assert!(!ledger_path(data.path(), Path::new("/mnt/b/AddOns"), &code).exists());
+    assert!(!Ledger::path_for(data.path(), Path::new("/mnt/b/AddOns"), &code).exists());
 }
 
 #[test]
@@ -794,11 +810,11 @@ fn an_uninstalled_game_s_ledger_is_forgotten() {
     let addons = Path::new("/games/World of Warcraft/_classic_era_/Interface/AddOns");
     let mut ledger = Ledger::default();
     ledger.addons.push(Record { folders: vec!["QuestieDB".into()], ..Default::default() });
-    ledger.save(&ledger_path(data.path(), addons, &code)).unwrap();
+    ledger.save(&Ledger::path_for(data.path(), addons, &code)).unwrap();
 
     forget_ledger(data.path(), &code, addons).unwrap();
 
-    assert!(!ledger_path(data.path(), addons, &code).exists());
+    assert!(!Ledger::path_for(data.path(), addons, &code).exists());
 }
 
 #[tokio::test]

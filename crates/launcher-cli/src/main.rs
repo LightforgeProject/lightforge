@@ -12,6 +12,7 @@ use lightforge_core::config::Config;
 use lightforge_core::paths::{AppDirs, Layout};
 use lightforge_core::prefix::PrefixStatus;
 use lightforge_core::ProductCode;
+use lightforge_core::tact::version::Region;
 
 mod cli;
 mod commands;
@@ -59,6 +60,7 @@ async fn main() -> std::process::ExitCode {
 struct Ctx {
     layout: Layout,
     config: Config,
+    dirs: AppDirs,
 }
 
 async fn run() -> Result<()> {
@@ -83,19 +85,19 @@ async fn run() -> Result<()> {
         eprintln!("warning: logging disabled: {}", lightforge_core::error::chain(&e));
     }
 
-    let ctx = Ctx { layout, config };
+    let ctx = Ctx { layout, config, dirs };
     match cli.command {
         Command::Paths => commands::info::paths(ctx),
-        Command::Config => commands::info::config(),
+        Command::Config => commands::info::config(ctx),
         Command::Doctor { json } => commands::info::doctor(ctx, json),
-        Command::Proton => commands::proton::proton(),
-        Command::ProtonCheck => commands::proton::proton_check().await,
-        Command::ProtonInstall { version } => commands::proton::proton_install(version).await,
+        Command::Proton => commands::proton::proton(ctx),
+        Command::ProtonCheck => commands::proton::proton_check(ctx).await,
+        Command::ProtonInstall { version } => commands::proton::proton_install(ctx, version).await,
         Command::Prefix => commands::proton::prefix(ctx),
         Command::PrefixInit { proton } => commands::proton::prefix_init(ctx, proton),
         Command::PrefixLink => commands::proton::prefix_link(ctx),
         Command::PrefixMove { folder } => commands::proton::prefix_move(ctx, folder),
-        Command::BattlenetFetch => commands::battlenet::battlenet_fetch().await,
+        Command::BattlenetFetch => commands::battlenet::battlenet_fetch(ctx).await,
         Command::BattlenetSetup {
             proton,
             locale,
@@ -104,7 +106,13 @@ async fn run() -> Result<()> {
         } => commands::battlenet::battlenet_setup(ctx, proton, locale, installer, timeout),
         Command::BattlenetConfig => commands::battlenet::battlenet_config(ctx),
         Command::BattlenetRun { proton, product, exec, uri, install_game, skip_preflight } => commands::battlenet::battlenet_run(ctx, proton, product, exec, uri, install_game, skip_preflight),
-        Command::Play { product, proton, dry_run } => commands::play::play(ctx, product, proton, dry_run).await,
+        Command::Play { product, proton, dry_run, signed_in, wow_account } => {
+            commands::play::play(ctx, product, proton, dry_run, signed_in, wow_account).await
+        }
+        Command::AccountSignIn { window, accept_risk } => commands::account::sign_in(window, accept_risk).await,
+        Command::AccountGames => commands::account::games().await,
+        Command::AccountToken { product } => commands::account::token(&product).await,
+        Command::AccountSignOut => commands::account::sign_out(),
         Command::Preflight { proton, product, dry_run, grace } => commands::play::preflight(ctx, proton, product, dry_run, grace),
         Command::CascVerify { src, dst, sample } => commands::inspect::casc_verify(src, dst, sample),
         Command::CascRebuild { src, dst, percent } => commands::inspect::casc_rebuild(src, dst, percent),
@@ -126,9 +134,18 @@ async fn run() -> Result<()> {
             checkpoint_mib,
             cancel_after,
             show_install,
-        } => commands::download::download(dest, product, region, locale, flavor.unwrap_or_default(), dry_run, optional, limit_archives, limit_runs, skip_loose, install_files, stage, concurrency, gap_kib, checkpoint_mib, cancel_after, show_install).await,
-        Command::CdnArchive { archive, product, region, fetch, verify_with } => commands::download::cdn_archive(archive, product, region, fetch, verify_with).await,
-        Command::CdnFetch { product, region, hash, kind, compare } => commands::download::cdn_fetch(product, region, hash, kind, compare).await,
+        } => {
+            let region = ctx.region_for(&product, region);
+            commands::download::download(ctx, dest, product, region, locale, flavor, dry_run, optional, limit_archives, limit_runs, skip_loose, install_files, stage, concurrency, gap_kib, checkpoint_mib, cancel_after, show_install).await
+        }
+        Command::CdnArchive { archive, product, region, fetch, verify_with } => {
+            let region = ctx.region_for(&product, region);
+            commands::download::cdn_archive(archive, product, region, fetch, verify_with).await
+        }
+        Command::CdnFetch { product, region, hash, kind, compare } => {
+            let region = ctx.region_for(&product, region);
+            commands::download::cdn_fetch(product, region, hash, kind, compare).await
+        }
         Command::Plan {
             dest,
             product,
@@ -140,11 +157,14 @@ async fn run() -> Result<()> {
             optional,
             limit_archives,
             concurrency,
-        } => commands::download::plan(dest, product, region, locale, flavor.unwrap_or_default(), cpu, explain, optional, limit_archives, concurrency).await,
+        } => {
+            let region = ctx.region_for(&product, region);
+            commands::download::plan(dest, product, region, locale, flavor.unwrap_or_default(), cpu, explain, optional, limit_archives, concurrency).await
+        }
         Command::AddonAdopt { product, path, ledger, catalog } => commands::addons::addon_adopt(ctx, product, path, ledger, catalog).await,
         Command::AddonFingerprints { product, path, catalog } => commands::addons::addon_fingerprints(ctx, product, path, catalog).await,
         Command::Addons { product, path, token } => commands::addons::addons(ctx, product, path, token),
-        Command::AddonSearch { query, product, limit, catalog } => commands::addons::addon_search(query, product, limit, catalog).await,
+        Command::AddonSearch { query, product, limit, catalog } => commands::addons::addon_search(ctx, query, product, limit, catalog).await,
         Command::AddonInstall { id, provider, product, catalog } => commands::addons::addon_install(ctx, id, provider, product, catalog).await,
         Command::AddonImport { token, product, catalog, dry_run } => commands::addons::addon_import(ctx, token, product, catalog, dry_run).await,
         Command::AddonUpdate { product, catalog } => commands::addons::addon_update(ctx, product, catalog).await,
@@ -153,11 +173,17 @@ async fn run() -> Result<()> {
         Command::BackupRestore { backup: which, product, account } => commands::addons::backup_restore(ctx, which, product, account),
         Command::AddonRemove { id, provider, product } => commands::addons::addon_remove(ctx, id, provider, product),
         Command::AddonToken { token } => commands::addons::addon_token(token),
-        Command::Verify { path, deep, repair, all } => commands::storage::verify(ctx, path, deep, repair, all),
+        Command::Verify { path, product: Some(code), deep, repair, all } => {
+            commands::standalone::verify(ctx, path, &code, deep, repair, all).await
+        }
+        Command::Verify { path, product: None, deep, repair, all } => commands::storage::verify(ctx, path, deep, repair, all),
         Command::Reindex { path } => commands::storage::reindex(ctx, path),
         Command::Move { product, to, yes } => commands::storage::move_game(ctx, product, to, yes).await,
-        Command::Uninstall { product, path, yes } => commands::storage::uninstall(ctx, product, path, yes),
-        Command::Reclaim { product, build_key, region, path, yes } => commands::storage::reclaim(ctx, product, build_key, region, path, yes).await,
+        Command::Uninstall { product, path, yes } => commands::storage::uninstall(ctx, product, path, yes).await,
+        Command::Reclaim { product, build_key, region, path, yes } => {
+            let region = ctx.region_for(&product, region);
+            commands::storage::reclaim(ctx, product, build_key, region, path, yes).await
+        }
         Command::Prune { path, yes } => commands::storage::prune(ctx, path, yes).await,
         Command::DropOptional { product, tag, keep, path, yes } => {
             commands::storage::drop_optional(ctx, product, tag, keep, path, yes).await
@@ -165,10 +191,18 @@ async fn run() -> Result<()> {
         Command::Compact { path, yes } => commands::storage::compact(ctx, path, yes),
         Command::ProductDb { path, products, account_country, geo_country, agent_tags, dry_run } => commands::battlenet::product_db(ctx, path, products, account_country, geo_country, agent_tags, dry_run),
         Command::Setup { status, proton } => commands::proton::setup(ctx, status, proton).await,
-        Command::Products { region, codes, all, concurrency } => commands::info::products(region, codes, all, concurrency).await,
-        Command::Assets { product, source } => commands::info::assets(product, source).await,
-        Command::Status { product, region, offline } => commands::info::status(ctx, product, region, offline).await,
-        Command::UpdateCheck { path, product, region } => commands::info::update_check(ctx, path, product, region).await,
+        Command::Products { region, codes, all, concurrency } => {
+            commands::info::products(region.unwrap_or(ctx.config.region), codes, all, concurrency).await
+        }
+        Command::Assets { product, source } => commands::info::assets(ctx, product, source).await,
+        Command::Status { product, region, offline } => {
+            let region = ctx.region_for(&product, region);
+            commands::info::status(ctx, product, region, offline).await
+        }
+        Command::UpdateCheck { path, product, region } => {
+            let region = ctx.region_for(&product, region);
+            commands::info::update_check(ctx, path, product, region).await
+        }
         Command::Content { path, product, locale, fdid, file } => commands::inspect::content(path, product, locale, fdid, file),
         Command::Casc { path, sample } => commands::inspect::casc(path, sample),
         Command::Idx { path } => commands::inspect::idx(path),

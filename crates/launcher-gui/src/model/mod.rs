@@ -2,10 +2,12 @@
 
 use crate::*;
 
+mod account;
 mod dialogs;
 mod settings;
 mod transfers;
 
+pub(crate) use account::*;
 pub(crate) use dialogs::*;
 pub(crate) use settings::*;
 pub(crate) use transfers::*;
@@ -72,6 +74,24 @@ pub(crate) enum UpgradeStage {
     Failed(Problem),
 }
 
+/// One game's art giving way to the next one's.
+#[derive(Debug, Clone)]
+pub(crate) struct ArtFade {
+    /// What was on screen; `None` for a page that had no art.
+    pub(crate) from: Option<Art>,
+    /// `None` until the next game's art has been read.
+    pub(crate) began: Option<Instant>,
+}
+
+impl ArtFade {
+    /// How far the next game's art has come up, 0 to 1.
+    pub(crate) fn shown(&self) -> f32 {
+        let Some(began) = self.began else { return 0.0 };
+        let left = 1.0 - (began.elapsed().as_secs_f32() / ART_FADE.as_secs_f32()).min(1.0);
+        1.0 - left * left
+    }
+}
+
 /// What the splash window is waiting on.
 #[derive(Debug, Clone)]
 pub(crate) struct Splash {
@@ -130,6 +150,10 @@ pub(crate) const REGISTRY_POLL: Duration = Duration::from_secs(2);
 /// How often the process table is asked whether Battle.net is up.
 pub(crate) const CLIENT_POLL: Duration = Duration::from_secs(5);
 
+/// How often the own sign-in is renewed while Lightforge is open. Blizzard
+/// questioned one after some 20 hours (2026-12-24); when exactly is unknown.
+pub(crate) const SIGN_IN_REFRESH: Duration = Duration::from_secs(4 * 60 * 60);
+
 /// Every how many polls the process table is scanned for the client.
 pub(crate) const REGISTRY_CLIENT_EVERY: u32 = 5;
 
@@ -151,8 +175,33 @@ pub(crate) enum Screen {
     /// Setup lives here too, as the first card.
     Settings,
     Addons,
+    /// Every game there is, with its icon.
+    Games,
     /// Windows programs that run beside the games.
     Companions,
+}
+
+/// What the Games page is narrowed to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GamesFilter {
+    All,
+    /// On the signed-in account.
+    Mine,
+    Installed,
+    GamePass,
+}
+
+impl GamesFilter {
+    pub(crate) const ALL: [Self; 4] = [Self::All, Self::Mine, Self::Installed, Self::GamePass];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Mine => "Mine",
+            Self::Installed => "Installed",
+            Self::GamePass => "Game Pass",
+        }
+    }
 }
 
 /// What the Game Tools page asks the file picker for.
@@ -251,12 +300,12 @@ impl HandoffAct {
             }
             Self::Install => {
                 "Lightforge opens Battle.net's install dialog for this game, where you \
-                 choose the location and start it. The install is Battle.net's own \
-                 — this panel shows Play once its registry lists the game."
+                 choose the location and start it. The install is Battle.net's own; \
+                 this panel shows Play once its registry lists the game."
             }
             Self::OpenClient => {
                 "No game family is known for this product, so the client cannot be told \
-                 which tile to open — naming the wrong one lands on somebody else's game. \
+                 which tile to open: naming the wrong one lands on somebody else's game. \
                  This opens Battle.net and stops there."
             }
         }

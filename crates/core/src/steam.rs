@@ -5,9 +5,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// Candidate Steam roots, in preference order. The `.steam` entries are
-/// symlinks maintained by Steam itself and are the most reliable answer when
-/// present; the rest cover native, Flatpak and Snap installs.
 const FLATPAK_ID: &str = "com.valvesoftware.Steam";
 
 /// Whether Flathub's Steam may use `flatpak-spawn --host`: its manifest does
@@ -29,6 +26,9 @@ pub fn flatpak_reaches_host() -> bool {
     .any(|text| text.lines().any(|line| line.trim().replace(' ', "") == "org.freedesktop.Flatpak=talk"))
 }
 
+/// Candidate Steam roots, in preference order. The `.steam` entries are
+/// symlinks maintained by Steam itself and are the most reliable answer when
+/// present; the rest cover native, Flatpak and Snap installs.
 const STEAM_ROOT_CANDIDATES: &[&str] = &[
     ".steam/steam",
     ".steam/root",
@@ -112,20 +112,21 @@ impl SteamRoot {
     }
 }
 
+/// Every quoted `"key" "value"` pair's value for `key` in a Valve KeyValues
+/// file. A line scan, not a parser: tolerant of schema changes.
+pub(crate) fn vdf_values<'a>(text: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
+    text.lines().filter_map(move |line| {
+        let mut parts = line.split('"').filter(|s| !s.trim().is_empty());
+        match (parts.next(), parts.next()) {
+            (Some(k), Some(value)) if k == key => Some(value),
+            _ => None,
+        }
+    })
+}
+
 /// Extract `"path"` values from a `libraryfolders.vdf`.
-///
-/// A line scan for one field, tolerant of schema changes.
 pub(crate) fn parse_library_paths(contents: &str) -> Vec<PathBuf> {
-    contents
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split('"').filter(|s| !s.trim().is_empty());
-            match (parts.next(), parts.next()) {
-                (Some("path"), Some(value)) => Some(PathBuf::from(value.replace("\\\\", "/"))),
-                _ => None,
-            }
-        })
-        .collect()
+    vdf_values(contents, "path").map(|value| PathBuf::from(value.replace("\\\\", "/"))).collect()
 }
 
 #[cfg(test)]

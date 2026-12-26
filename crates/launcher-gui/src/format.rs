@@ -39,12 +39,11 @@ pub(crate) use lightforge_core::product::HIGH_RES;
 /// `~/Games/Blizzard`, not `/home/ann/Games/Blizzard`. Only the home
 /// prefix: `/run/media/ann/ssd` names the drive.
 pub(crate) fn home_relative(path: &Path) -> String {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return path.display().to_string();
-    };
-    match path.strip_prefix(&home) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
+    // A home of `/` or nothing would put `~` before every path.
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.as_os_str().len() > 1);
+    match home.and_then(|home| path.strip_prefix(home).ok().map(Path::to_owned)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
     }
 }
 
@@ -189,16 +188,6 @@ pub(crate) fn day_of(timestamp: &str) -> String {
     timestamp.split('T').next().unwrap_or(timestamp).to_owned()
 }
 
-/// A path as people say it: under the home directory it starts with `~`.
-pub(crate) fn tilde(path: &std::path::Path) -> String {
-    match std::env::var_os("HOME").map(PathBuf::from) {
-        Some(home) if path.starts_with(&home) && home.as_os_str().len() > 1 => {
-            format!("~/{}", path.strip_prefix(&home).unwrap_or(path).display())
-        }
-        _ => path.display().to_string(),
-    }
-}
-
 /// Place a transfer sample within its job; see [`Job`].
 pub(crate) fn job_progress(job: Job, sample: &TransferState, bytes_per_second: u64) -> state::Progress {
     let stored = sample.progress.bytes_stored;
@@ -294,7 +283,7 @@ pub(crate) fn parse_path(typed: &str) -> Result<PathBuf, String> {
     };
     match path.is_absolute() {
         true => Ok(path),
-        false => Err(format!("{typed} is not a full path — start it with / or ~/")),
+        false => Err(format!("{typed} is not a full path: start it with / or ~/")),
     }
 }
 

@@ -371,6 +371,9 @@ pub enum Kind {
     Managed,
     /// Everything else: listed and started, never downloaded here (`SPEC.md`).
     HandOff,
+    /// A game in a folder of its own ([`crate::standalone`]), Lightforge's
+    /// while it signs in itself. Only [`crate::config::Config::kind_of`] says so.
+    Standalone,
 }
 
 impl Kind {
@@ -380,6 +383,79 @@ impl Kind {
         match matches!(code, ProductCode::Custom(_)) && !code.as_str().starts_with("wow") {
             true => Self::HandOff,
             false => Self::Managed,
+        }
+    }
+}
+
+/// Blizzard's other games: product code, the program code an account's licences
+/// name it by, and whether it can be played without buying anything.
+/// After openbnet's catalog.
+const OTHER_GAMES: &[(&str, &str, bool)] = &[
+    ("osi", "OSI", false),
+    ("d3", "D3", false),
+    ("fenris", "Fen", false),
+    ("anbs", "ANBS", true),
+    ("hsb", "WTCG", true),
+    ("hs_beta", "WTCG", true),
+    ("w1r", "W1R", false),
+    ("w2r", "W2R", false),
+    ("w3", "W3", false),
+    ("s1", "S1", true),
+    ("s2", "S2", true),
+    ("pro", "Pro", true),
+    ("hero", "Hero", true),
+];
+
+/// The program code Blizzard's login server and the account's licences know
+/// `code` by. `None` for a game that is not modelled.
+pub fn program(code: &ProductCode) -> Option<&'static str> {
+    match Kind::of(code) {
+        Kind::Managed => Some("WoW"),
+        Kind::HandOff | Kind::Standalone => other_game(code).map(|(_, program, _)| *program),
+    }
+}
+
+/// The program codes of the games that have to be bought, or be in a
+/// subscription.
+pub fn paid_programs() -> impl Iterator<Item = &'static str> {
+    OTHER_GAMES.iter().filter(|(.., free)| !free).map(|(_, program, _)| *program)
+}
+
+/// Whether an account with licences for `owned` lists `code`.
+pub fn is_listed(code: &ProductCode, owned: &[String]) -> bool {
+    program(code).is_some_and(|program| owned.iter().any(|have| have == program))
+}
+
+fn other_game(code: &ProductCode) -> Option<&'static (&'static str, &'static str, bool)> {
+    OTHER_GAMES.iter().find(|(known, ..)| *known == code.as_str())
+}
+
+/// Whether an account can play a game, best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ownership {
+    Owned,
+    /// Missing from the account until first played, so its absence says little.
+    FreeToPlay,
+    NotOwned,
+}
+
+impl Ownership {
+    /// What an account with licences for `owned` has of `code`. `None` for a
+    /// game whose program code is not known.
+    pub fn of(code: &ProductCode, owned: &[String]) -> Option<Self> {
+        let (_, program, free) = other_game(code)?;
+        Some(match (owned.iter().any(|have| have == program), free) {
+            (true, _) => Self::Owned,
+            (false, true) => Self::FreeToPlay,
+            (false, false) => Self::NotOwned,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Owned => "owned",
+            Self::FreeToPlay => "free to play",
+            Self::NotOwned => "not on this account",
         }
     }
 }
@@ -489,6 +565,7 @@ impl Catalog {
             });
             if let Some(code) = theirs {
                 entry.code = ProductCode::from(code.clone());
+                entry.line = entry.code.line();
             }
         }
         // The asset manifest names Hearthstone under both codes; keep the first.
@@ -544,9 +621,24 @@ impl Product {
     }
 }
 
+/// One of the World of Warcraft accounts a Battle.net account can hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WowAccount {
+    /// `WoW1`.
+    pub name: String,
+    /// As Blizzard's account site labels it: `US`, `EU`, `PTR`.
+    pub region: String,
+}
+
+impl fmt::Display for WowAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.name, self.region)
+    }
+}
+
 /// Everything the user can configure per product.
 ///
-/// `None` on an override means the product's stock behaviour.
+/// `None` on a field means the app-wide default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProductProfile {
@@ -556,10 +648,6 @@ pub struct ProductProfile {
     /// Id of the storage library this product is in; `None` until the install
     /// is queued, meaning the default.
     pub library: Option<String>,
-    /// Contents written to the product's `realmlist`/portal config, if set.
-    pub realmlist_override: Option<String>,
-    /// CDN/patch endpoint override used by the downloader, if set.
-    pub cdn_override: Option<String>,
     /// Launch settings for this product: wrappers and environment.
     pub tweaks: crate::tweaks::Tweaks,
     /// Steam-style launch options, `%command%` where the game goes; see
@@ -573,43 +661,22 @@ pub struct ProductProfile {
     /// The language this product is installed in, e.g. `deDE`. `None` follows
     /// [`crate::config::Config::locale`], the one chosen at setup.
     pub locale: Option<String>,
-    pub prefix_state: PrefixState,
     /// The folder the game was installed into and its binary, as its product
     /// config named them: a record of the install, not a setting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install_dir: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executable: Option<String>,
+    /// The World of Warcraft account Lightforge's own sign-in plays on.
+    /// `None` until picked, which only several accounts need.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wow_account: Option<WowAccount>,
 }
 
 /// The high-resolution texture pack's manifest tag. The launcher no longer
 /// fetches it, only finds and deletes what earlier builds did: of the WoW
 /// product configs only `wow_classic`'s `install_packages` offers it.
 pub const HIGH_RES: &str = "HighRes";
-
-/// Lifecycle of a product's Wine/Proton prefix.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PrefixState {
-    /// No prefix has been created yet.
-    #[default]
-    Absent,
-    /// `wineboot -u` ran but automated setup hasn't finished.
-    Provisioning,
-    /// Prefix is set up and usable.
-    Ready,
-    /// Setup failed or the prefix was detected as broken; needs recreation.
-    Broken,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum ProductError {
-    #[error("no product configured with code `{0}`")]
-    Unknown(ProductCode),
-
-    #[error("a product with code `{0}` already exists")]
-    Duplicate(ProductCode),
-}
 
 #[cfg(test)]
 mod tests {
@@ -713,6 +780,30 @@ mod tests {
             catalog.hand_offs().filter(|e| e.label == "Hearthstone").collect();
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].code, ProductCode::from("hs_beta".to_owned()));
+    }
+
+    #[test]
+    fn ownership_tells_owned_free_and_unbought_games_apart() {
+        let owned = ["WoW".to_owned(), "Fen".to_owned(), "WTCG".to_owned()];
+        let of = |code: &str| Ownership::of(&ProductCode::from(code.to_owned()), &owned);
+        assert_eq!(of("fenris"), Some(Ownership::Owned));
+        assert_eq!(of("hs_beta"), Some(Ownership::Owned));
+        assert_eq!(of("pro"), Some(Ownership::FreeToPlay));
+        assert_eq!(of("d3"), Some(Ownership::NotOwned));
+        assert_eq!(of("rtro"), None);
+    }
+
+    #[test]
+    fn only_games_that_cost_something_are_paid_programs() {
+        let paid: Vec<&str> = paid_programs().collect();
+        assert!(paid.contains(&"Fen") && !paid.contains(&"WTCG"));
+    }
+
+    #[test]
+    fn every_builtin_hand_off_has_a_known_ownership() {
+        for entry in Catalog::builtin().hand_offs() {
+            assert!(Ownership::of(&entry.code, &[]).is_some(), "{}", entry.code);
+        }
     }
 
     #[test]

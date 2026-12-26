@@ -1,5 +1,5 @@
 [graph]
-targets = ["x86_64-unknown-linux-gnu"]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 all-features = true
 
 [advisories]
@@ -51,9 +51,6 @@ confidence-threshold = 0.9
 # 30-odd crates come in two versions through iced, wgpu and the RustCrypto
 # 0.10 -> 0.11 split; denying them would be a skip list nobody maintains.
 multiple-versions = "warn"
-skip = [
-    { crate = "image@0.24", reason = "the GUI's own decoder: only 0.24's JPEG decoder can scale a DCT on decode; iced keeps 0.25 codec-free for its types" },
-]
 
 [sources]
 unknown-registry = "deny"

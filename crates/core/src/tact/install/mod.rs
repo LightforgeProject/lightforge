@@ -20,6 +20,7 @@ pub use prepare::{offerings, prepare, Offerings, Prepared, StoreProbe};
 
 use std::path::{Path, PathBuf};
 
+use crate::product::ProductCode;
 use crate::tact::download::{self, Progress};
 use crate::tact::indices::Step;
 use crate::tact::version::Region;
@@ -46,8 +47,8 @@ pub struct Options {
     /// is passed, so an update never moves it.
     pub flavor: String,
     pub concurrency: usize,
-    /// Cap on download speed in bytes per second; `0` is no cap.
-    pub limit_bytes_per_second: u64,
+    /// Cap on download speed; the caller may change it during the run.
+    pub limit: crate::tact::download::RateLimit,
     /// Ranges this far apart are merged into one request.
     pub gap_bytes: u32,
     /// Upper bound on the checkpoint interval; scaled down for small products.
@@ -76,6 +77,35 @@ pub struct Options {
     pub geo_country: String,
 }
 
+impl Options {
+    /// A download into `code`'s own install, as the launcher makes it: the
+    /// configured locale and speed cap, the install's flavor, and Battle.net's
+    /// record, so it lists the game as installed instead of offering to
+    /// install what is already there.
+    pub fn for_managed(
+        layout: &crate::paths::Layout,
+        config: &crate::config::Config,
+        code: &crate::product::ProductCode,
+        region: Region,
+    ) -> Self {
+        // Battle.net keeps no record of a game Lightforge has to itself.
+        let recorded = crate::standalone::of(code).is_none();
+        let (account_country, geo_country) = super::productdb::countries(&layout.agent_dir());
+        Self {
+            region,
+            locale: config.locale_for(code).to_owned(),
+            account_country,
+            geo_country,
+            // Empty for a new install: its product config decides.
+            flavor: layout.known_flavor(code).unwrap_or_default().to_owned(),
+            limit: crate::tact::download::RateLimit::new(config.download_limit_bytes()),
+            agent_dir: recorded.then(|| layout.agent_dir()),
+            windows_path: recorded.then(|| layout.windows_wow_path(code)),
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
@@ -87,7 +117,7 @@ impl Default for Options {
             // 32 measured 2.4x the throughput of 8 on a real product: these
             // transfers are request-latency-bound, not bandwidth-bound.
             concurrency: 32,
-            limit_bytes_per_second: 0,
+            limit: crate::tact::download::RateLimit::new(0),
             gap_bytes: 64 * 1024,
             checkpoint_bytes: 4096 * 1024 * 1024,
             install_files: true,
@@ -104,20 +134,15 @@ impl Default for Options {
 }
 
 impl Options {
-    /// The tag expression a `.build.info` carries for this machine.
-    pub fn tag_column(&self) -> String {
-        self.tag_column_for(&self.locale)
-    }
-
-    /// [`Options::tag_column`] for a locale other than the one asked for,
-    /// see [`shipped_locale`].
+    /// The tag expression a `.build.info` carries for this machine in
+    /// `locale`: the one asked for, or another, see [`shipped_locale`].
     ///
     /// In Agent's form: `.build.info` must read as it writes it, or Agent marks
     /// the install unfinished and Battle.net will not start it. The `?`s select
     /// the same files.
-    fn tag_column_for(&self, locale: &str) -> String {
+    fn tag_column_for(&self, code: &ProductCode, locale: &str) -> String {
         crate::tact::productdb::agent_tags(
-            self.cpu.tag(),
+            &crate::standalone::platform_tags(code, self.cpu),
             self.region.as_str(),
             locale,
             &self.account_country,

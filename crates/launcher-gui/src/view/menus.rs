@@ -4,36 +4,42 @@ use crate::*;
 use iced::widget::column;
 
 impl Lightforge {
+    /// An icon and a label in a popover menu. No message means no press and
+    /// a dimmed face: the entry says what is there without pretending it works.
+    pub(crate) fn menu_entry(
+        &self,
+        icon: image::Handle,
+        label: &'static str,
+        message: Option<Message>,
+    ) -> Element<'_, Message> {
+        let live = message.is_some();
+        let face = row![
+            image(icon)
+                .width(Length::Fixed(MENU_GLYPH))
+                .height(Length::Fixed(MENU_GLYPH))
+                .opacity(match live {
+                    true => 1.0_f32,
+                    false => DIMMED,
+                }),
+            match live {
+                true => text(label).size(theme::BODY),
+                false => muted(label.to_owned(), theme::BODY),
+            },
+        ]
+        .spacing(theme::SM)
+        .align_y(Alignment::Center);
+        self.ring(
+            focus::Target::Menu(label),
+            message.clone(),
+            button(face.width(Length::Fill))
+                .padding(theme::tap([theme::XS, theme::SM]))
+                .style(theme::ghost)
+                .on_press_maybe(message),
+        )
+    }
+
     /// The menu under the wordmark: the app's own business.
     pub(crate) fn app_menu(&self) -> Element<'_, Message> {
-        // No destination yet means no press and a dimmed face: the entry says
-        // what is coming without pretending it is here.
-        let entry = |icon: image::Handle, label: &'static str, message: Option<Message>| {
-            let live = message.is_some();
-            let face = row![
-                image(icon)
-                    .width(Length::Fixed(MENU_GLYPH))
-                    .height(Length::Fixed(MENU_GLYPH))
-                    .opacity(match live {
-                        true => 1.0_f32,
-                        false => DIMMED,
-                    }),
-                match live {
-                    true => text(label).size(theme::BODY),
-                    false => muted(label.to_owned(), theme::BODY),
-                },
-            ]
-            .spacing(theme::SM)
-            .align_y(Alignment::Center);
-            self.ring(
-                focus::Target::Menu(label),
-                message.clone(),
-                button(face.width(Length::Fill))
-                    .padding(theme::tap([theme::XS, theme::SM]))
-                    .style(theme::ghost)
-                    .on_press_maybe(message),
-            )
-        };
         let square = |icon: image::Handle, url: Option<&'static str>| {
             self.ring(
                 focus::Target::Link(url.unwrap_or_default()),
@@ -43,21 +49,17 @@ impl Lightforge {
         };
 
         let rows = column![
-            entry(gear_icon(), "Settings", Some(Message::Show(Screen::Settings))),
-            entry(updates_icon(), "Lightforge Updates", Some(Message::Show(Screen::Updates))),
-            container(Space::new().height(Length::Fixed(1.0)))
-                .width(Length::Fill)
-                .style(theme::divider),
-            entry(bug_icon(), "Report a Bug", Some(Message::OpenReport(ReportKind::Bug))),
-            entry(
+            self.menu_entry(gear_icon(), "Settings", Some(Message::Show(Screen::Settings))),
+            self.menu_entry(updates_icon(), "Lightforge Updates", Some(Message::Show(Screen::Updates))),
+            hairline(),
+            self.menu_entry(bug_icon(), "Report a Bug", Some(Message::OpenReport(ReportKind::Bug))),
+            self.menu_entry(
                 feedback_icon(),
                 "Send Feedback",
                 Some(Message::OpenReport(ReportKind::Feedback)),
             ),
-            container(Space::new().height(Length::Fixed(1.0)))
-                .width(Length::Fill)
-                .style(theme::divider),
-            entry(exit_icon(), "Exit", Some(Message::Exit)),
+            hairline(),
+            self.menu_entry(exit_icon(), "Exit", Some(Message::Exit)),
             // One row of recognisable marks.
             row![
                 square(discord_icon(), DISCORD_URL),
@@ -86,29 +88,33 @@ impl Lightforge {
     ) -> Element<'static, Message> {
         let (provider, id) = (managed.provider.clone(), managed.id.clone());
         let default_auto = self.config.addon_auto_update;
-        let entry = |label: String, message: Message| {
+        let entry = |label: String, message: Option<Message>| {
             focus::ring(
                 focus::Target::Key(format!("addon menu entry {label}")),
-                focus::Press::Send(message.clone()),
+                message.clone().map_or(focus::Press::Off, focus::Press::Send),
                 button(text(label).size(theme::BODY).width(Length::Fill))
                     .padding(theme::tap([theme::XS, theme::SM]))
                     .style(theme::ghost)
-                    .on_press(message),
+                    .on_press_maybe(message),
             )
         };
+        // Choices kept in the ledger wait for an addon run, whose save would
+        // land on top of them.
+        let locked = self.addons_locked();
+        let choice = move |label: String, message: Message| entry(label, (!locked).then_some(message));
 
         // What this addon does today: its own choice where it has one, the
         // app's default otherwise.
         let auto = managed.auto_update.unwrap_or(default_auto);
         let mut rows = column![
-            entry(
+            choice(
                 match managed.ignored {
                     true => "Stop ignoring".to_owned(),
                     false => "Ignore this addon".to_owned(),
                 },
                 Message::AddonIgnore(provider.clone(), id.clone(), !managed.ignored),
             ),
-            entry(
+            choice(
                 match auto {
                     true => "Do not update automatically".to_owned(),
                     false => "Update automatically".to_owned(),
@@ -122,7 +128,7 @@ impl Lightforge {
         // Only worth offering once the addon has an opinion to give up, and
         // worth naming the default so clearing it is not a leap of faith.
         if managed.auto_update.is_some() {
-            rows = rows.push(entry(
+            rows = rows.push(choice(
                 match default_auto {
                     true => "Follow the default (on)".to_owned(),
                     false => "Follow the default (off)".to_owned(),
@@ -135,29 +141,29 @@ impl Lightforge {
         if managed.provider.eq_ignore_ascii_case("curse") {
             rows = rows.push(entry(
                 "Details and changelog…".to_owned(),
-                Message::ShowAddonDetail(provider.clone(), id.clone(), name.to_owned(), None),
+                Some(Message::ShowAddonDetail(provider.clone(), id.clone(), name.to_owned(), None)),
             ));
             rows = rows.push(entry(
                 "Choose a version…".to_owned(),
-                Message::PickVersion(
+                Some(Message::PickVersion(
                     provider.clone(),
                     id.clone(),
                     name.to_owned(),
                     managed.file_id.clone(),
-                ),
+                )),
             ));
         }
 
         // Names the version it will hold.
         match (&managed.pinned, &managed.file_id) {
             (Some(_), _) => {
-                rows = rows.push(entry(
+                rows = rows.push(choice(
                     format!("Unpin (held at {version})"),
                     Message::AddonPin(provider, id, None),
                 ));
             }
             (None, Some(file_id)) => {
-                rows = rows.push(entry(
+                rows = rows.push(choice(
                     format!("Pin to {version}"),
                     Message::AddonPin(provider, id, Some(file_id.clone())),
                 ));
@@ -170,35 +176,23 @@ impl Lightforge {
         let support = managed.support_url().map(str::to_owned);
         if managed.website_url.is_some() || support.is_some() {
             rows = rows.push(
-                container(Space::new().height(Length::Fixed(1.0)))
-                    .width(Length::Fill)
-                    .style(theme::divider),
+                hairline(),
             );
         }
         if let Some(url) = managed.website_url.clone() {
-            rows = rows.push(entry("Open project page".to_owned(), Message::OpenUrl(url)));
+            rows = rows.push(entry("Open project page".to_owned(), Some(Message::OpenUrl(url))));
         }
         // See `support_url`; the label promises help, not a payment form.
         if let Some(url) = support {
-            rows = rows.push(entry("Support the author…".to_owned(), Message::OpenUrl(url)));
+            rows = rows.push(entry("Support the author…".to_owned(), Some(Message::OpenUrl(url))));
         }
 
         // An action, under its own rule; disabled while busy.
         rows = rows.push(
-            container(Space::new().height(Length::Fixed(1.0)))
-                .width(Length::Fill)
-                .style(theme::divider),
+            hairline(),
         );
-        let reinstall = (!self.addons_locked())
-            .then(|| Message::ReinstallAddon(managed.provider.clone(), managed.id.clone()));
-        rows = rows.push(self.ring(
-            focus::Target::Key("addon menu entry Re-install".to_owned()),
-            reinstall.clone(),
-            button(text("Re-install".to_owned()).size(theme::BODY).width(Length::Fill))
-                .padding(theme::tap([theme::XS, theme::SM]))
-                .style(theme::ghost)
-                .on_press_maybe(reinstall),
-        ));
+        let reinstall = (!locked).then(|| Message::ReinstallAddon(managed.provider.clone(), managed.id.clone()));
+        rows = rows.push(entry("Re-install".to_owned(), reinstall));
 
         // Why either is worth having, in the menu that offers them: the words
         // alone do not say that the addon stays installed and working.
@@ -229,8 +223,8 @@ impl Lightforge {
                 entry = entry.push(
                     image(mark.handle.clone())
                         .content_fit(ContentFit::Contain)
-                        .width(Length::Fixed(theme::TILE * 0.6))
-                        .height(Length::Fixed(theme::TILE * 0.6)),
+                        .width(Length::Fixed(BROWSE_MARK))
+                        .height(Length::Fixed(BROWSE_MARK)),
                 );
             }
             entry = entry.push(text(self.name_of(line)).size(theme::BODY));
@@ -301,18 +295,16 @@ impl Lightforge {
         .on_press(toggle.clone());
         let face = focus::ring(focus::Target::Key(format!("picker {key}")), focus::Press::Send(toggle), face);
 
+        let mut widest: f32 = 0.0;
         let menu = (self.picker_open.as_ref() == Some(&key)).then(|| {
-            // As wide as the button it opens from, where that has a width.
-            let menu_width = match width {
-                Length::Fixed(button) => (button - 2.0 * theme::XS).max(240.0),
-                _ => 240.0,
-            };
-            let mut rows = column![].spacing(theme::XS).width(Length::Fixed(menu_width));
+            let padding = theme::tap([theme::XS, theme::SM]);
+            let mut rows = column![].spacing(theme::XS).width(Length::Fill);
             for option in options {
                 let chosen = Message::Picked(Box::new(on_pick(option.clone())));
                 let name = option.to_string();
+                widest = widest.max(text_width(&name, size) + 2.0 * (padding[1] + theme::XS));
                 let entry = button(text(name.clone()).size(size).width(Length::Fill))
-                    .padding(theme::tap([theme::XS, theme::SM]))
+                    .padding(padding)
                     .width(Length::Fill)
                     .style(match current.as_ref() == Some(&option) {
                         true => theme::selected,
@@ -330,7 +322,7 @@ impl Lightforge {
                     .on_press(Message::MenuClick),
             )
         });
-        popover::popover(face, menu).align_left().into()
+        popover::popover(face, menu).dropdown(widest).into()
     }
 
     /// The menu beside a running Battle.net: bring it up, or quit it.
@@ -400,8 +392,11 @@ impl Lightforge {
                     true,
                 )
             }))
-            .push(container(Space::new()).height(Length::Fixed(1.0)).width(Length::Fill).style(theme::divider))
-            .push(item("Modify Install", Message::AskModifyInstall, can.scan))
+            .push(hairline())
+            // All it changes is World of Warcraft's.
+            .extend(
+                (self.kind_of(&self.selected.code) != Kind::Standalone)
+                    .then(|| item("Modify Install", Message::AskModifyInstall, can.scan)))
             .push(item("Uninstall", Message::AskUninstall, can.uninstall))
             .push(item("Copy Debug Info", Message::CopyDebug, true))
             .spacing(theme::XS),

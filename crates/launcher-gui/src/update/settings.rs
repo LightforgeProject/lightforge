@@ -1,4 +1,5 @@
-//! The Settings page itself: its index, scrolling and measuring.
+//! The Settings page itself: its index, scrolling and measuring, and saving
+//! what was typed into it once typing pauses.
 
 use crate::*;
 
@@ -73,6 +74,19 @@ impl Lightforge {
             Message::ShowSettingsTab(tab) => {
                 self.settings_jump = Some(tab);
                 self.update(Message::Show(Screen::Settings))
+            }
+
+            Message::TypingPaused(edit) => {
+                if edit != self.typed_edits {
+                    return Ok(Task::none());
+                }
+                if self.config_unsaved {
+                    self.save_config();
+                }
+                if self.bnet_limit_unsaved {
+                    return Ok(self.write_battle_net_limit());
+                }
+                Task::none()
             }
 
             other => return Err(other),

@@ -100,71 +100,27 @@ impl Lightforge {
             Err(e) => text(e.clone()).size(theme::LABEL).color(theme::ERROR).into(),
         });
 
-        column![
-            setting_group([
-                setting(
-                    "Seamless Battle.net Mode (Experimental)",
-                    "Games that start through Battle.net open without waiting for it to sign in.",
-                    self.hint(
-                        "It starts hidden with Lightforge and closes with it, unless a game \
-                         or its window is open. Needs a saved sign-in. Its notifications and game \
-                         updates stay off until you switch this off, which puts your own settings back. \
-                         On a desktop with no tray, closing its window quits it. \
-                         Games it starts use its Proton build. World of Warcraft never goes through it, so it starts no \
-                         faster, and Play closes it for a build of its own.",
-                    ),
-                    switch("battle.net in background", self.config.battle_net_in_background, Message::BattleNetInBackground),
+        let own_login = self.config.own_login;
+        let seamless = (!own_login).then(|| {
+            setting_group([setting(
+                "Seamless Battle.net Mode (Experimental)",
+                "Games that start through Battle.net open without waiting for it to sign in.",
+                self.hint(
+                    "It starts hidden with Lightforge and closes with it, unless a game \
+                     or its window is open. Needs a saved sign-in. Its notifications and game \
+                     updates stay off until you switch this off, which puts your own settings back. \
+                     On a desktop with no tray, closing its window quits it. \
+                     Games it starts use its Proton build. World of Warcraft never goes through it, so it starts no \
+                     faster, and Play closes it for a build of its own.",
                 ),
-            ]),
-            setting_group([
-                setting(
-                    "Minimize when a game starts",
-                    "The window waits in the taskbar until you bring it back.",
-                    self.hint(
-                        "It stays minimized after the game exits: a launcher that raises \
-                         itself over whatever you did next is worse than one that waits.",
-                    ),
-                    switch("minimize on launch", self.config.minimize_on_launch, Message::MinimizeOnLaunch),
-                ),
-                setting(
-                    "Start Battle.net minimized",
-                    "When it launches a game for you and can sign in by itself.",
-                    self.hint(
-                        "Without a saved sign-in it comes up as a normal window whatever \
-                         this says, because a sign-in nobody can see is a launch that never \
-                         happens. Opening Battle.net from the game panel always shows it.",
-                    ),
-                    switch("battle.net minimized", self.config.battle_net_minimized, Message::BattleNetMinimized),
-                ),
-                match self.config.battle_net_in_background {
-                    true => setting(
-                        "Close Battle.net when I press Play",
-                        "Off while Seamless Battle.net Mode is on.",
-                        None,
-                        iced::widget::toggler(false).size(theme::tap_text(20.0)).style(theme::switch),
-                    ),
-                    false => setting(
-                        "Close Battle.net when I press Play",
-                        "Off keeps it open beside the game.",
-                        self.hint(
-                            "Only for Play. Launching through Battle.net, and its own install \
-                             and repair flows, start the client afresh whatever this says.",
-                        ),
-                        switch("close battle.net on play", self.config.close_battle_net_on_play, Message::CloseBattleNetOnPlay),
-                    ),
-                },
-                setting(
-                    "Close Battle.net and tools when Lightforge closes",
-                    "Everything left in the Wine prefix, unless a game is running.",
-                    self.hint(
-                        "For desktops without a tray, where an app that minimizes to it cannot \
-                         be quit. A running game keeps everything open: closing the prefix \
-                         would end the game too.",
-                    ),
-                    switch("close prefix on exit", self.config.close_prefix_on_exit, Message::ClosePrefixOnExit),
-                ),
-            ]),
-            setting_group([
+                switch("battle.net in background", self.config.battle_net_in_background, Message::BattleNetInBackground),
+            )])
+        });
+
+        column![]
+            .extend(seamless)
+            .push(self.launch_group())
+            .push(setting_group([
                 setting(
                     "What's new after an update",
                     "Once per version. The notes are always under Lightforge Updates.",
@@ -173,7 +129,10 @@ impl Lightforge {
                 ),
                 setting(
                     "Remind me when setup is not finished",
-                    "A note at startup while Proton, the Wine prefix or Battle.net is missing.",
+                    match own_login {
+                        true => "A note at startup while Proton or the Wine prefix is missing.",
+                        false => "A note at startup while Proton, the Wine prefix or Battle.net is missing.",
+                    },
                     self.hint("Ignore on the note turns this off."),
                     switch("setup reminder", !self.config.setup_notice_muted, Message::ShowSetupNotice),
                 ),
@@ -187,8 +146,8 @@ impl Lightforge {
                     ),
                     switch("update check", self.config.check_for_updates, Message::CheckLauncherUpdates),
                 ),
-            ]),
-            setting_group(self.interface_size_row().into_iter().chain([
+            ]))
+            .push(setting_group(self.interface_size_row().into_iter().chain([
                 setting(
                     "Controller and touch",
                     "Fullscreen, larger controls and button hints, for a Steam Deck or a TV.",
@@ -201,11 +160,66 @@ impl Lightforge {
                     self.hint("Setup adds it on a Steam Deck."),
                     secondary("Add to Steam", Message::AddToSteam).enabled(true),
                 ),
-            ])),
-        ]
-        .extend(shortcut)
-        .spacing(theme::MD)
-        .into()
+            ])))
+            .extend(shortcut)
+            .spacing(theme::MD)
+            .into()
+    }
+
+    /// What happens to the windows and the prefix around a launch.
+    fn launch_group(&self) -> Element<'_, Message> {
+        let mut rows = vec![setting(
+            "Minimize when a game starts",
+            "The window waits in the taskbar until you bring it back.",
+            self.hint(
+                "It stays minimized after the game exits: a launcher that raises \
+                 itself over whatever you did next is worse than one that waits.",
+            ),
+            switch("minimize on launch", self.config.minimize_on_launch, Message::MinimizeOnLaunch),
+        )];
+        if !self.config.own_login {
+            rows.push(setting(
+                "Start Battle.net minimized",
+                "When it launches a game for you and can sign in by itself.",
+                self.hint(
+                    "Without a saved sign-in it comes up as a normal window whatever \
+                     this says, because a sign-in nobody can see is a launch that never \
+                     happens. Opening Battle.net from the game panel always shows it.",
+                ),
+                switch("battle.net minimized", self.config.battle_net_minimized, Message::BattleNetMinimized),
+            ));
+            rows.push(match self.config.battle_net_in_background {
+                true => setting(
+                    "Close Battle.net when I press Play",
+                    "Off while Seamless Battle.net Mode is on.",
+                    None,
+                    iced::widget::toggler(false).size(theme::tap_text(20.0)).style(theme::switch),
+                ),
+                false => setting(
+                    "Close Battle.net when I press Play",
+                    "Off keeps it open beside the game.",
+                    self.hint(
+                        "Only for Play. Launching through Battle.net, and its own install \
+                         and repair flows, start the client afresh whatever this says.",
+                    ),
+                    switch("close battle.net on play", self.config.close_battle_net_on_play, Message::CloseBattleNetOnPlay),
+                ),
+            });
+        }
+        rows.push(setting(
+            match self.config.own_login {
+                true => "Close tools when Lightforge closes",
+                false => "Close Battle.net and tools when Lightforge closes",
+            },
+            "Everything left in the Wine prefix, unless a game is running.",
+            self.hint(
+                "For desktops without a tray, where an app that minimizes to it cannot \
+                 be quit. A running game keeps everything open: closing the prefix \
+                 would end the game too.",
+            ),
+            switch("close prefix on exit", self.config.close_prefix_on_exit, Message::ClosePrefixOnExit),
+        ));
+        setting_group(rows)
     }
 
     /// How Battle.net and every game it launches are started.
@@ -266,10 +280,9 @@ impl Lightforge {
             ),
         ];
 
-        column![muted(
-            "These apply to Battle.net and every game it starts.".to_owned(),
-            theme::LABEL,
-        )]
+        column![
+            muted("These apply to Battle.net and every game it starts.".to_owned(), theme::LABEL),
+        ]
         .extend(
             self.hint(
                 "They cannot be set per game, because Lightforge only gets to choose the \
@@ -312,11 +325,14 @@ impl Lightforge {
             .map(|(code, _)| LocaleChoice(code.to_string()))
             .collect();
 
-        setting_group([
+        let own_login = self.config.own_login;
+        let mut rows = vec![
             setting(
                 "Game language",
                 "What new games download in. An installed game keeps its own: Modify Install in its cog menu changes it.",
-                self.hint("Battle.net keeps the language it was installed in; it has a setting of its own."),
+                (!own_login)
+                    .then(|| self.hint("Battle.net keeps the language it was installed in; it has a setting of its own."))
+                    .flatten(),
                 self.picker(
                     "game language".to_owned(),
                     locales,
@@ -333,7 +349,9 @@ impl Lightforge {
                 None,
                 speed(&self.limit_input, "unlimited", Message::DownloadLimitChanged),
             ),
-            setting(
+        ];
+        if !own_login {
+            rows.push(setting(
                 "Battle.net's speed limit",
                 "Battle.net's own cap, for what it downloads.",
                 self.hint(
@@ -341,7 +359,9 @@ impl Lightforge {
                      setting and restores its default.",
                 ),
                 speed(&self.bnet_limit_input, "none", Message::BattleNetLimitChanged),
-            ),
+            ));
+        }
+        rows.extend([
             setting(
                 "Pause downloads while playing",
                 "The game you launch always pauses its own; this pauses the rest of the queue.",
@@ -360,12 +380,13 @@ impl Lightforge {
                 self.hint(
                     "For scripts and shortcuts nobody watches. PLAY in this window is not \
                      affected: it offers Update when one is due. Addons follow Keep addons \
-                     up to date. With Battle.net running in the prefix, a due update stops \
-                     the start instead, since both write the same files.",
+                     up to date. An official client running in the prefix stops a due update \
+                     and the start, since both write the same files.",
                 ),
                 switch("update on play", self.config.update_on_play, Message::UpdateOnPlay),
             ),
-        ])
+        ]);
+        setting_group(rows)
     }
 
     /// The version, where its configuration lives, and the system checks.
@@ -395,7 +416,7 @@ impl Lightforge {
         if let Some(dirs) = &self.dirs {
             rows.push(setting(
                 "Settings file",
-                tilde(&dirs.config_file()),
+                home_relative(&dirs.config_file()),
                 None,
                 secondary("Open folder", Message::OpenConfigFolder).enabled(true),
             ));
@@ -419,7 +440,10 @@ impl Lightforge {
 
         let mut rows = vec![setting(
             "Diagnostics",
-            "What this system has, against what Battle.net and the games need.",
+            match self.config.own_login {
+                true => "What this system has, against what the games need.",
+                false => "What this system has, against what Battle.net and the games need.",
+            },
             None,
             controls,
         )];
@@ -433,7 +457,7 @@ impl Lightforge {
             let more = check.hint.as_ref().map(|hint| muted(hint.clone(), theme::CAPTION));
             setting(
                 check.name.clone(),
-                lightforge_core::debug::scrub(&check.detail),
+                check.detail.clone(),
                 more,
                 text(check.status.label()).size(theme::LABEL).font(theme::MONO).color(color),
             )

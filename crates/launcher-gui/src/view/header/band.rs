@@ -123,19 +123,11 @@ impl Lightforge {
     /// Remove only takes the tile out of the band; never the last one.
     pub(crate) fn tile_menu_panel(&self, line: &ProductLine) -> Element<'_, Message> {
         let elsewhere = self.lines().iter().any(|other| other != line);
-        let face = row![
-            image(close_icon())
-                .width(Length::Fixed(MENU_GLYPH))
-                .height(Length::Fixed(MENU_GLYPH))
-                .opacity(if elsewhere { 1.0_f32 } else { 0.4_f32 }),
-            text("Remove from list").size(theme::BODY).color_maybe((!elsewhere).then_some(theme::MUTED)),
-        ]
-        .spacing(theme::SM)
-        .align_y(Alignment::Center);
-        let entry = button(face.width(Length::Fill))
-            .padding(theme::tap([theme::XS, theme::SM]))
-            .style(theme::ghost)
-            .on_press_maybe(elsewhere.then(|| Message::RemoveProduct(line.head())));
+        let entry = self.menu_entry(
+            close_icon(),
+            "Remove from list",
+            elsewhere.then(|| Message::RemoveProduct(line.head())),
+        );
         container(column![entry].width(Length::Fixed(200.0)))
             .padding(theme::SM)
             .style(theme::menu)
@@ -206,27 +198,18 @@ impl Lightforge {
             ));
         }
 
-        // Under the `+`, by its left edge.
-        band = band.push(
-            popover::popover(
-                self.ring(
-                    focus::Target::AddGame,
-                    Some(Message::ToggleBrowse),
-                    band_button(
-                        image(plus_icon())
-                            .width(Length::Fixed(BAND_GLYPH))
-                            .height(Length::Fixed(BAND_GLYPH)),
-                        Message::ToggleBrowse,
-                        self.browse_open,
-                        "All Games".to_owned(),
-                    ),
-                ),
-                // The popover absorbs clicks inside the panel itself, so no
-                // `mouse_area` guard is needed here; see [`popover`].
-                self.browse_open.then(|| self.browse()),
-            )
-            .align_left(),
-        );
+        band = band.push(self.ring(
+            focus::Target::AddGame,
+            Some(Message::Show(Screen::Games)),
+            band_button(
+                image(plus_icon())
+                    .width(Length::Fixed(BAND_GLYPH))
+                    .height(Length::Fixed(BAND_GLYPH)),
+                Message::Show(Screen::Games),
+                false,
+                "All Games".to_owned(),
+            ),
+        ));
         band.into()
     }
 
@@ -245,7 +228,7 @@ impl Lightforge {
     pub(crate) fn battle_net_button(&self) -> Element<'_, Message> {
         let mut face = row![].spacing(theme::SM).align_y(Alignment::Center);
         if let Some(icon) = &self.bnet_icon {
-            let mark = image(icon.clone())
+            let mark = image(icon.handle.clone())
                 .content_fit(ContentFit::Contain)
                 .width(Length::Fixed(BNET_GLYPH))
                 .height(Length::Fixed(BNET_GLYPH));
@@ -343,11 +326,7 @@ fn running_dot<'a>(colour: iced::Color) -> Element<'a, Message> {
     container(Space::new())
         .width(Length::Fixed(RUNNING_DOT))
         .height(Length::Fixed(RUNNING_DOT))
-        .style(move |_| container::Style {
-            background: Some(colour.into()),
-            border: iced::border::rounded(RUNNING_DOT / 2.0),
-            ..container::Style::default()
-        })
+        .style(theme::dot(colour))
         .into()
 }
 

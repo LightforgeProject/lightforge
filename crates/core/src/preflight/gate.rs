@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::games::{client_running, games_running};
+use super::games::Seen;
 use super::scan::{scan, PrefixProcess, ProcKind};
 use super::shutdown::{remove_dir, shutdown_timed, Disposition, Outcome};
 use super::{PreflightError, DEFAULT_GRACE};
@@ -63,6 +63,16 @@ impl Preflight {
         }
     }
 
+    /// The pass in front of a launch, as `config` asks for it. `play` for a
+    /// game started directly, which can leave a running client up; `false`
+    /// for Battle.net itself, kept only when it lives in the background.
+    pub fn for_launch(config: &crate::config::Config, play: bool) -> Self {
+        Self::new(config.prefix_user.clone())
+            .with_managed(config.managed_products())
+            .keeping_client(config.keeps_battle_net(play))
+            .with_background_client(config.battle_net_in_background)
+    }
+
     /// Do not close a Battle.net client that is already up, for a direct game
     /// launch. Cache and config work waits for a launch that finds it closed.
     pub fn keeping_client(mut self, keep: bool) -> Self {
@@ -97,24 +107,26 @@ impl Preflight {
         code: Option<&ProductCode>,
         downloads: &mut dyn DownloadGuard,
     ) -> Result<Report, PreflightError> {
-        let mut timings = Vec::new();
+        let mut at = Instant::now();
+        let seen = Seen::now(layout);
+        let mut timings = vec![Timing { stage: "scan", took: at.elapsed() }];
 
         // A game already up keeps the prefix as it is: this launch goes beside
         // it, as Battle.net starts a second game, or not at all.
-        let games = games_running(layout);
-        if !games.is_empty() {
-            if !served_by(runner, layout) {
-                return Err(PreflightError::OtherBuild(games));
+        if !seen.games.is_empty() {
+            if !serves(runner, &seen.found) {
+                return Err(PreflightError::OtherBuild(seen.games));
             }
             return self.run_beside(code, downloads, timings);
         }
         // A client under another build is closed instead: it would share a
         // wineserver with this launch.
-        if self.keep_client && client_running(layout) && served_by(runner, layout) {
+        let client = seen.found.iter().any(|p| p.kind == ProcKind::BattleNet);
+        if self.keep_client && client && serves(runner, &seen.found) {
             return self.run_beside(code, downloads, timings);
         }
-        let processes = shutdown_timed(runner, layout, self.grace, &mut timings)?;
-        let mut at = Instant::now();
+        let processes = shutdown_timed(runner, layout, self.grace, seen, &mut timings)?;
+        at = Instant::now();
         let mut stamp = |timings: &mut Vec<Timing>, stage: &'static str| {
             timings.push(Timing { stage, took: at.elapsed() });
             at = Instant::now();
@@ -205,13 +217,18 @@ impl Preflight {
 /// Whether the prefix's live `wineserver`, if any, is this runner's. Two Wine
 /// builds cannot share one server. One whose binary cannot be read is let be.
 pub fn served_by(runner: &ProtonRunner, layout: &Layout) -> bool {
+    serves(runner, &scan(layout))
+}
+
+/// [`served_by`], against processes already found.
+fn serves(runner: &ProtonRunner, found: &[PrefixProcess]) -> bool {
     let ours = runner.wineserver();
     let ours = ours.canonicalize().unwrap_or(ours);
-    scan(layout)
-        .into_iter()
+    found
+        .iter()
         .filter(|p| p.kind == ProcKind::WineServer)
-        .filter_map(|p| p.exe)
-        .all(|exe| exe == ours)
+        .filter_map(|p| p.exe.as_ref())
+        .all(|exe| *exe == ours)
 }
 
 /// The build in `builds` whose wineserver serves the prefix now, the only

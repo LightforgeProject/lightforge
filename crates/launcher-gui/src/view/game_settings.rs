@@ -26,10 +26,13 @@ impl Lightforge {
         sections = sections
             .push(section("Game", self.game_group(settings)))
             .push(section("Proton", self.proton_group(settings)));
-        if self.config.addon_manager {
-            sections = sections.push(section("Addons", self.addons_group()));
+        // Neither exists for a standalone game.
+        if self.kind_of(&settings.code) != Kind::Standalone {
+            if self.config.addon_manager {
+                sections = sections.push(section("Addons", self.addons_group()));
+            }
+            sections = sections.push(section("Backups", self.backups_group(settings)));
         }
-        sections = sections.push(section("Backups", self.backups_group(settings)));
 
         let actions = row![
             Space::new().width(Length::Fill),
@@ -50,7 +53,8 @@ impl Lightforge {
             ));
         }
 
-        container(
+        dialog_card(
+            680.0,
             column![
                 heading,
                 container(focus::region(
@@ -64,10 +68,6 @@ impl Lightforge {
             ]
             .spacing(theme::LG),
         )
-        .width(Length::Fixed(680.0))
-        .padding(theme::LG)
-        .style(theme::dialog)
-        .into()
     }
 
     /// A switch for a tool that may not be installed: dimmed, and said so,
@@ -192,16 +192,14 @@ impl Lightforge {
 
         // Only where an earlier opt-in left the pack on disk.
         if let Some(bytes) = settings.textures_found {
-            let working = matches!(
-                settings.textures,
-                TexturesStep::Planning | TexturesStep::Removing
-            );
+            let removing = self.removing_textures.as_ref() == Some(&settings.code);
+            let working = removing || matches!(settings.textures, TexturesStep::Planning);
             let about = match &settings.textures {
-                TexturesStep::Planning => "Working out what can be deleted…".to_owned(),
-                TexturesStep::Removing => {
+                _ if removing => {
                     "Deleting the textures. This rewrites game archives and takes a minute."
                         .to_owned()
                 }
+                TexturesStep::Planning => "Working out what can be deleted…".to_owned(),
                 _ => format!(
                     "{} on disk from an earlier download. Lightforge no longer \
                      downloads or updates them.",
@@ -236,15 +234,14 @@ impl Lightforge {
 
     /// The environment-variable editor of one scope, with what is wrong in it.
     pub(crate) fn environment_group(&self, scope: Scope) -> Element<'_, Message> {
-        let content = match scope {
-            Scope::Product => &self.env_editor,
-            Scope::BattleNet => &self.bnet_env_editor,
+        let (content, unused) = match scope {
+            Scope::Product => (&self.env_editor, &self.env_unused),
+            Scope::BattleNet => (&self.bnet_env_editor, &self.bnet_env_unused),
         };
         let key = match scope {
             Scope::Product => "environment",
             Scope::BattleNet => "bnet environment",
         };
-        let (_, bad) = lightforge_core::tweaks::parse_env(&content.text());
 
         let mut body = column![
             muted("Extra environment variables for the launch, one KEY=value per line.".to_owned(), theme::LABEL),
@@ -261,10 +258,9 @@ impl Lightforge {
         ]
         .spacing(theme::SM);
 
-        if !bad.is_empty() {
-            let lines: Vec<String> = bad.iter().map(ToString::to_string).collect();
+        if !unused.is_empty() {
             body = body.push(
-                text(format!("Not used: {}", lines.join(", ")))
+                text(format!("Not used: {}", unused.join(", ")))
                     .size(theme::LABEL)
                     .color(theme::ERROR),
             );
@@ -300,10 +296,13 @@ impl Lightforge {
             body = body.push(text("Not used: it needs %command% where the game goes").size(theme::LABEL).color(theme::ERROR));
         }
         body = body.extend(
-            self.hint(
-                "As on Steam, %command% is the game. Runs through sh on this computer; when Battle.net starts \
-                 the game, the line runs once it is up. Keep %command% in the foreground.",
-            )
+            self.hint(match self.config.own_login {
+                true => "As on Steam, %command% is the game. Runs through sh on this computer. Keep %command% in the foreground.",
+                false => {
+                    "As on Steam, %command% is the game. Runs through sh on this computer; when Battle.net starts \
+                     the game, the line runs once it is up. Keep %command% in the foreground."
+                }
+            })
             .map(Element::from),
         );
 
@@ -326,7 +325,10 @@ impl Lightforge {
         if count.is_some() {
             rows.push(setting(
                 "Clients on PLAY",
-                "How many start together. The first goes through Battle.net in Seamless mode.",
+                match self.config.battle_net_in_background {
+                    true => "How many start together. The first goes through Battle.net in Seamless mode.",
+                    false => "How many start together.",
+                },
                 None,
                 self.picker(
                     "multibox clients".to_owned(),
@@ -345,14 +347,11 @@ impl Lightforge {
     /// Where the game lives, and what can be done to the files there.
     fn game_group<'a>(&'a self, settings: &'a GameSettings) -> Element<'a, Message> {
         let can = self.can_maintain();
+        if self.kind_of(&settings.code) == Kind::Standalone {
+            return self.standalone_group(settings, can);
+        }
         let dir = self.layout.product_dir(&settings.code);
-        let shown = match std::env::var_os("HOME").filter(|home| !home.is_empty()) {
-            Some(home) => match dir.strip_prefix(&home) {
-                Ok(rest) => Path::new("~").join(rest).display().to_string(),
-                Err(_) => dir.display().to_string(),
-            },
-            None => dir.display().to_string(),
-        };
+        let shown = home_relative(&dir);
 
         let mut rows = vec![
             setting(
@@ -408,6 +407,30 @@ impl Lightforge {
             ),
         ]);
         setting_group(rows)
+    }
+
+    fn standalone_group<'a>(&'a self, settings: &'a GameSettings, can: Maintain) -> Element<'a, Message> {
+        let from_here = |message: Message| Message::FromGameSettings(Box::new(message));
+        setting_group([
+            setting(
+                "Location",
+                home_relative(&self.layout.game_install(&settings.code)),
+                None,
+                secondary("Show in Explorer", Message::OpenFiles).enabled(true),
+            ),
+            setting(
+                "Game files",
+                "Check them against the build and fetch what is damaged.",
+                None,
+                secondary("Scan & Repair", from_here(Message::ScanAndRepair)).enabled(can.scan),
+            ),
+            setting(
+                "Remove from this computer",
+                "Deletes the game's files.",
+                None,
+                action_button("Uninstall", theme::ERROR, from_here(Message::AskUninstall)).enabled(can.uninstall),
+            ),
+        ])
     }
 
     /// A copy a move left in another library, offered for removal. Hidden
@@ -507,18 +530,10 @@ impl Lightforge {
                 ),
             )]);
         }
-        let unpinned = match Kind::of(code) {
-            Kind::Managed => Unpinned::Default,
+        let unpinned = match self.kind_of(code) {
+            Kind::Managed | Kind::Standalone => Unpinned::Default,
             Kind::HandOff => Unpinned::BattleNet,
         };
-        let builds: Vec<ProtonChoice> = std::iter::once(ProtonChoice(None, unpinned))
-            .chain(
-                self.setup
-                    .iter()
-                    .flat_map(|s| s.installed.iter())
-                    .map(|build| ProtonChoice(Some(build.version.clone()), unpinned)),
-            )
-            .collect();
         let pin = self.config.product(code).and_then(|p| p.profile.proton_ge_version.clone());
         let for_code = code.clone();
 
@@ -526,15 +541,9 @@ impl Lightforge {
             "Proton version",
             "The build this game starts with.",
             None,
-            self.picker(
-                "game settings proton".to_owned(),
-                builds,
-                Some(ProtonChoice(pin, unpinned)),
-                "",
-                move |choice| Message::PinProductProton(for_code.clone(), choice),
-                Length::Fixed(260.0),
-                theme::BODY,
-            ),
+            self.proton_picker("game settings proton".to_owned(), unpinned, pin, move |choice| {
+                Message::PinProductProton(for_code.clone(), choice)
+            }),
         )])
     }
 

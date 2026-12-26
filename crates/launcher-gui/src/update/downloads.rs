@@ -204,8 +204,9 @@ impl Lightforge {
                         if let Some(at) = entry {
                             self.queue.remove(at);
                         }
+                        let standalone = self.kind_of(&code) == Kind::Standalone;
                         // Every path to the game goes through this from now on.
-                        if let Some(product) = self.config.product_mut(&code) {
+                        if let Some(product) = self.config.product_mut(&code).filter(|_| !standalone) {
                             product.profile.install_dir = Some(done.flavor.clone());
                             product.profile.executable = done.executable.clone();
                         }
@@ -217,6 +218,7 @@ impl Lightforge {
                         // client's picker and a choice made in game stays.
                         let file = self.layout.product_dir(&code).join("WTF").join("Config.wtf");
                         let written = match self.config.product(&code).and_then(|p| p.profile.locale.clone()) {
+                            _ if standalone => Ok(()),
                             Some(own) => lightforge_core::clientlocale::set(&file, &own),
                             None => lightforge_core::clientlocale::seed(&file, self.config.locale_for(&code)),
                         };
@@ -230,7 +232,7 @@ impl Lightforge {
                         let told = self.notify_unseen(&code, "is ready to play", installed.clone());
                         note(self, installed);
                         // The download registered it with Battle.net: PLAY's route can change.
-                        let registry = Task::perform(tasks::installed_versions(self.layout.clone()), Message::InstalledVersions);
+                        let registry = self.read_installed_versions();
                         Task::batch([self.pump(), self.reload_if_showing(&code), told, registry])
                     }
                     Ok(done) if done.cancelled => {
@@ -257,7 +259,7 @@ impl Lightforge {
                         };
                         tracing::warn!("{} stopped without finishing{why}", code.as_str());
                         let told = self.notify_unseen(&code, "stopped downloading", done.reasons.join("; "));
-                        note(self, format!("stopped{why} — run again to retry"));
+                        note(self, format!("stopped{why}: run again to retry"));
                         Task::batch([self.pump(), self.reload_if_showing(&code), told])
                     }
                     Err(e) => {
@@ -312,7 +314,7 @@ impl Lightforge {
                 // What is on disk for this product decides what may be deleted.
                 let installed = match code == self.selected.code {
                     true => self.local.version.clone(),
-                    false => state::Local::inspect(&self.layout, &code).version,
+                    false => state::Local::version_of(&self.layout, &code),
                 };
                 self.cancel_dialog = Some(CancelDialog { code, label, installed });
                 Task::none()
@@ -334,7 +336,7 @@ impl Lightforge {
                     Ok(freed) => {
                         if code == self.selected.code {
                             self.status =
-                                format!("cancelled {label} — freed {}", size_of(freed));
+                                format!("cancelled {label}: freed {}", size_of(freed));
                         }
                     }
                     // Cancelled, but the clean-up failed: say so.
@@ -346,10 +348,7 @@ impl Lightforge {
                     }
                 }
                 Task::batch([
-                    Task::perform(
-                        tasks::installed_versions(self.layout.clone()),
-                        Message::InstalledVersions,
-                    ),
+                    self.read_installed_versions(),
                     self.reload_if_showing(&code),
                     self.pump(),
                 ])
@@ -372,7 +371,7 @@ impl Lightforge {
                 let delete = delete && !self.queue.iter().any(|d| d.code == code && d.pre_download);
                 self.drop_transfer(&code);
                 self.status = match delete {
-                    true => "cancelled — removing the files…".to_owned(),
+                    true => "cancelled: removing the files…".to_owned(),
                     false => "cancelled".to_owned(),
                 };
                 if !delete {
@@ -398,8 +397,8 @@ impl Lightforge {
                     Ok(0) | Err(_) => None,
                     Ok(mbps) => Some(mbps),
                 };
-                self.save_config();
-                Task::none()
+                self.download_limit.set(self.config.download_limit_bytes());
+                self.save_once_typing_pauses()
             }
 
             Message::BattleNetLimitRead(mbps) => {
@@ -409,15 +408,8 @@ impl Lightforge {
 
             Message::BattleNetLimitChanged(value) => {
                 self.bnet_limit_input = value.chars().filter(char::is_ascii_digit).collect();
-                let mbps = self.bnet_limit_input.trim().parse::<u64>().ok().filter(|v| *v > 0);
-                Task::perform(
-                    tasks::set_battle_net_limit(
-                        self.layout.clone(),
-                        self.config.prefix_user.clone(),
-                        mbps,
-                    ),
-                    Message::BattleNetLimitWritten,
-                )
+                self.bnet_limit_unsaved = true;
+                self.after_typing_pauses()
             }
 
             Message::BattleNetLimitWritten(result) => {

@@ -109,7 +109,7 @@ impl Lightforge {
     /// Ask the client's log about the selected game, for the button's word.
     pub(crate) fn check_update_pending(&self) -> Task<Message> {
         let code = self.selected.code.clone();
-        if Kind::of(&code) != Kind::HandOff {
+        if self.kind_of(&code) != Kind::HandOff {
             return Task::none();
         }
         let uid = self.install_uid_of(&code);
@@ -182,10 +182,6 @@ impl Lightforge {
     /// using the prefix or writing the game files. A download counts: Agent
     /// rewrites `product.db` from memory, over the record the install leaves.
     pub(crate) fn client_may_return(&self) -> bool {
-        let removing_textures = self
-            .game_settings
-            .as_ref()
-            .is_some_and(|settings| matches!(settings.textures, TexturesStep::Removing));
         self.config.battle_net_in_background
             && !self.client_up
             && self.client_phase == ClientPhase::Settled
@@ -194,7 +190,6 @@ impl Lightforge {
             && self.client_update.is_none()
             && !self.in_play()
             && self.store_writer().is_none()
-            && !removing_textures
     }
 
     /// The setting was switched off: a client nobody is using goes with it.
@@ -258,19 +253,9 @@ impl Lightforge {
             self.pump(),
             self.check_client(),
             self.reload(self.selected.code.clone()),
-            Task::perform(
-                tasks::game_families(
-                    self.layout.clone(),
-                    self.config.prefix_user.clone(),
-                    self.config.region,
-                ),
-                |families| Message::FamiliesRead(Box::new(families)),
-            ),
+            self.read_families(),
             // And what it installed: only Agent's registry knows.
-            Task::perform(
-                tasks::installed_versions(self.layout.clone()),
-                Message::InstalledVersions,
-            ),
+            self.read_installed_versions(),
         ])
     }
 
@@ -298,6 +283,13 @@ impl Lightforge {
             }
         }
 
+        if what == Launch::Game {
+            if let Err(why) = self.sign_in_for(&code) {
+                self.error = Some(why.into());
+                return Task::none();
+            }
+        }
+
         // Maintenance rewrites the store; downloads are paused by pre-flight.
         if let Some(what) = self.maintenance() {
             self.error = Some(format!("wait for {what} to finish first").into());
@@ -314,6 +306,7 @@ impl Lightforge {
         // Not beside a running game (the prefix is asked too) or the user's
         // own addon work: all of them write the same directory.
         if self.config.addon_manager
+            && self.kind_of(&code) != Kind::Standalone
             && matches!(what, Launch::Game | Launch::BattleNet)
             && !self.addons_busy
             && self.playing.is_empty()
@@ -326,7 +319,7 @@ impl Lightforge {
             let (tx, _rx) = tokio::sync::watch::channel(addonwork::Progress::default());
             return Task::perform(
                 addonwork::auto_update(
-                    self.http.clone(),
+                    self.addon_remote(),
                     self.layout.clone(),
                     code.clone(),
                     self.config.addon_channel,
@@ -378,13 +371,26 @@ impl Lightforge {
             Launch::Game => {
                 let slot = self.free_slot(&code);
                 let runs = self.runs_for(what, &code);
-                self.status = match slot {
-                    1 => "starting the game…".to_owned(),
-                    n => format!("starting client {n}…"),
+                // Signed out while pre-flight ran.
+                let login = match self.sign_in_for(&code) {
+                    Ok(login) => login,
+                    Err(why) => {
+                        self.busy = false;
+                        self.launching = None;
+                        self.more_clients = 0;
+                        self.error = Some(why.into());
+                        return self.pump();
+                    }
+                };
+                self.status = match (slot, &login) {
+                    (_, Some(tasks::Login::Wow(account))) => format!("signing in {account} and starting the game…"),
+                    (_, Some(tasks::Login::Standalone)) => "signing in and starting the game…".to_owned(),
+                    (1, None) => "starting the game…".to_owned(),
+                    (n, None) => format!("starting client {n}…"),
                 };
                 Task::batch([
                     Task::perform(
-                        tasks::start_game(self.config.clone(), self.layout.clone(), code.clone(), slot, runs, (cleared, self.downloads.clone())),
+                        tasks::start_game(self.config.clone(), self.layout.clone(), code.clone(), slot, runs, login, (cleared, self.downloads.clone())),
                         Message::GameStarted,
                     ),
                     self.minimize_if_asked(),
@@ -482,6 +488,7 @@ impl Lightforge {
     /// either way; Launch via Lightforge is the direct start.
     pub(crate) fn plays_via_battle_net(&self, code: &ProductCode) -> bool {
         self.config.battle_net_in_background
+            && self.config.uses_battle_net()
             && self.kind_of(code) == Kind::Managed
             && (self.installed_versions.contains_key(code.as_str())
                 || self.installed_versions.contains_key(&self.install_uid_of(code)))
@@ -497,12 +504,22 @@ impl Lightforge {
             .to_owned()
     }
 
+    /// Whether removing `code`'s line leaves a game in the header: Remove takes
+    /// the whole line, and with nothing tracked there is no way back.
+    pub(crate) fn leaves_a_game(&self, code: &ProductCode) -> bool {
+        let line = self.catalog.line_of(code);
+        self.choices.iter().any(|c| self.catalog.line_of(&c.code) != line)
+    }
+
     /// Whether Lightforge installs this product or hands it to Battle.net.
     ///
     /// The catalog's answer where it has one, the code's shape otherwise, so a
     /// product added before the manifest was read is still classified.
     pub(crate) fn kind_of(&self, code: &ProductCode) -> Kind {
-        self.catalog.get(code).map(|e| e.kind).unwrap_or_else(|| Kind::of(code))
+        match self.config.kind_of(code) {
+            Kind::Standalone => Kind::Standalone,
+            by_code => self.catalog.get(code).map_or(by_code, |entry| entry.kind),
+        }
     }
 
     /// What a hand-off game's button can be: without a family, only opening
@@ -553,12 +570,16 @@ impl Lightforge {
             Some("the repair")
         } else if self.unused.values().any(|u| matches!(u, UnusedData::Freeing { .. })) {
             Some("freeing unused game data")
-        } else if self.uninstall_dialog.as_ref().is_some_and(|d| d.working) {
+        } else if self.uninstall_dialog.as_ref().is_some_and(|d| d.working)
+            || self.uninstall_client_dialog.as_ref().is_some_and(|d| d.working)
+        {
             Some("the uninstall")
         } else if self.discarding.is_some() {
             Some("removing the cancelled download")
         } else if self.moving.is_some() {
             Some("moving a game")
+        } else if self.removing_textures.is_some() {
+            Some("deleting the textures")
         } else {
             None
         }
@@ -598,15 +619,36 @@ impl Lightforge {
             chosen,
         });
         // Priced against the existing store.
+        let offerings = tasks::offerings(
+            self.http.clone(),
+            code.clone(),
+            self.build_region(&code),
+            Some(self.layout.game_install(&code)),
+        );
+        let in_doubt = self.may_not_own(&code);
+        let asked = code.clone();
         Task::perform(
-            tasks::offerings(
-                self.http.clone(),
-                code.clone(),
-                self.build_region(&code),
-                Some(self.layout.wow_install(&code)),
-            ),
+            async move {
+                if in_doubt && !tasks::may_play(&asked).await {
+                    return Err(chain(&lightforge_bnet::Error::NotOwned));
+                }
+                offerings.await
+            },
             move |result| Message::InstallOffered(code.clone(), Box::new(result)),
         )
+    }
+
+    /// Whether to ask Battle.net before a download: a paid game of ours that
+    /// is not among the account's, in a list that can be old.
+    pub(crate) fn may_not_own(&self, code: &ProductCode) -> bool {
+        use lightforge_core::product::Ownership;
+
+        // Signing in would end a session of the client's or a game's.
+        self.kind_of(code) == Kind::Standalone
+            && matches!(self.account, Account::SignedIn)
+            && !self.client_up
+            && !self.in_play()
+            && Ownership::of(code, self.config.owned_games.as_deref().unwrap_or_default()) == Some(Ownership::NotOwned)
     }
 
     /// Apply the dialog's answers and queue the install.
@@ -632,6 +674,7 @@ impl Lightforge {
 
     /// Every drive this product could be installed to, main first.
     pub(crate) fn install_targets(&self, code: &ProductCode) -> Vec<InstallTarget> {
+        let standalone = lightforge_core::standalone::of(code);
         let mut targets: Vec<InstallTarget> = self
             .config
             .libraries
@@ -639,10 +682,13 @@ impl Lightforge {
             .map(|library| InstallTarget {
                 id: library.id.clone(),
                 label: library.label.clone(),
-                install: self.layout.wow_install_in(library),
+                install: match standalone {
+                    Some(game) => library.games().join(game.folder),
+                    None => self.layout.wow_install_in(library),
+                },
                 disk: library.disk(),
                 state: library.state(),
-                shares: storage::holds_wow(&self.layout, library),
+                shares: standalone.is_none() && storage::holds_wow(&self.layout, library),
             })
             .collect();
         let main = self.config.libraries.iter().position(|l| l.is_default).unwrap_or(0);
@@ -650,7 +696,6 @@ impl Lightforge {
             let first = targets.remove(main);
             targets.insert(0, first);
         }
-        let _ = code;
         targets
     }
 

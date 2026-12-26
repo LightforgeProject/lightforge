@@ -16,12 +16,14 @@
 //! encoded bytes must still match their encoding key and every chunk its
 //! checksum.
 //!
-//! Every [`Options::checkpoint_bytes`] the writer rewrites its indices, so
-//! resuming is re-planning against the store; there is no progress file.
+//! At every checkpoint ([`Options::interval_for`]) the writer rewrites its
+//! indices, so resuming is re-planning against the store; there is no
+//! progress file.
 
 mod downloader;
 mod guard;
 mod install_files;
+mod large_file;
 mod rate;
 #[cfg(test)]
 mod tests;
@@ -29,8 +31,9 @@ mod tests;
 pub use downloader::Downloader;
 pub use guard::Downloads;
 pub use install_files::{
-    extract_install, locate_install, write_flavor_info, Catalog, Extracted, InstallFile, InstallReport,
+    extract_install, locate_install, write_flavor_info, Arrived, Catalog, Extracted, InstallFile, InstallReport,
 };
+pub(crate) use install_files::is_right_on_disk;
 pub use rate::RateLimit;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -77,7 +80,7 @@ pub struct Options {
     /// Requests in flight at once.
     pub concurrency: usize,
     /// Cap on how fast bytes may be pulled, shared across the run.
-    pub limit: Option<RateLimit>,
+    pub limit: RateLimit,
     /// Upper bound on the bytes stored between checkpoints; the interval is
     /// [`Options::interval_for`].
     pub checkpoint_bytes: u64,
@@ -85,7 +88,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { concurrency: 8, limit: None, checkpoint_bytes: 4 << 30 }
+        Self { concurrency: 8, limit: RateLimit::new(0), checkpoint_bytes: 4 << 30 }
     }
 }
 

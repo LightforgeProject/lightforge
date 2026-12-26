@@ -1,6 +1,6 @@
 //! Checking, repairing and reclaiming the store.
 
-use super::{default_install, windows_wow_path};
+use super::default_install;
 use crate::*;
 
 pub(crate) fn verify(ctx: Ctx, path: Option<PathBuf>, deep: bool, repair: bool, all: bool) -> Result<()> {
@@ -15,13 +15,7 @@ pub(crate) fn verify(ctx: Ctx, path: Option<PathBuf>, deep: bool, repair: bool, 
     // Repair rewrites the indices a running client memory-maps. The
     // scan itself only reads, so it is allowed either way.
     if repair {
-        let alive = lightforge_core::preflight::scan(&layout);
-        if !alive.is_empty() {
-            for process in &alive {
-                println!("running         {} (pid {})", process.name, process.pid);
-            }
-            anyhow::bail!("close the game and Battle.net first — the store is in use");
-        }
+        store_free(&layout)?;
     }
 
     let store = Storage::open_skipping_damaged(&install).context("opening the store")?;
@@ -38,7 +32,7 @@ pub(crate) fn verify(ctx: Ctx, path: Option<PathBuf>, deep: bool, repair: bool, 
                 last = Instant::now();
                 eprintln!("  {}/{} checked, {} damaged", p.checked, p.total, p.damaged);
             }
-        }),
+        })?,
         true => {
             // The deep scan opens the store itself, after snapshotting
             // it, so a write between the two is caught.
@@ -70,7 +64,7 @@ pub(crate) fn verify(ctx: Ctx, path: Option<PathBuf>, deep: bool, repair: bool, 
     );
     if report.unverifiable > 0 {
         println!(
-            "unverifiable    {} raw patch manifests — kept, nothing to check them against",
+            "unverifiable    {} raw patch manifests kept, nothing to check them against",
             report.unverifiable
         );
     }
@@ -79,9 +73,9 @@ pub(crate) fn verify(ctx: Ctx, path: Option<PathBuf>, deep: bool, repair: bool, 
     }
 
     if report.is_healthy() {
-        println!("\nhealthy — every entry is where its index says, and is what it claims");
+        println!("\nhealthy: every entry is where its index says, and is what it claims");
         if deep {
-            println!("          and every stored byte matches its checksum");
+            println!("         and every stored byte matches its checksum");
         }
         return Ok(());
     }
@@ -122,13 +116,7 @@ pub(crate) fn verify(ctx: Ctx, path: Option<PathBuf>, deep: bool, repair: bool, 
         true => {
             // Again, not only at the start: a deep scan runs for
             // minutes, and the game may have been started meanwhile.
-            let alive = lightforge_core::preflight::scan(&layout);
-            if !alive.is_empty() {
-                for process in &alive {
-                    println!("running         {} (pid {})", process.name, process.pid);
-                }
-                anyhow::bail!("close the game and Battle.net first — the store is in use");
-            }
+            store_free(&layout)?;
             let removed = verify::repair_unchanged(&data_dir, &report)?;
             println!("\nremoved         {removed} entries from the indices");
             if !report.damaged_indices.is_empty() {
@@ -147,16 +135,10 @@ pub(crate) fn reindex(ctx: Ctx, path: Option<PathBuf>) -> Result<()> {
     // Never rewrite indices under a live client: it memory-maps them,
     // and this is the exact overlap the whole pre-flight design exists
     // to prevent.
-    let alive = lightforge_core::preflight::scan(&layout);
-    if !alive.is_empty() {
-        for process in &alive {
-            println!("running         {} (pid {})", process.name, process.pid);
-        }
-        anyhow::bail!("close the game and Battle.net first — the store is in use");
-    }
+    store_free(&layout)?;
 
     let install = path.unwrap_or_else(|| default_install(&layout));
-    let data_dir = install.join("Data").join("data");
+    let data_dir = lightforge_core::standalone::data_dir_in(&install).join("data");
 
     let before: Vec<(String, u64)> = std::fs::read_dir(&data_dir)?
         .flatten()
@@ -188,7 +170,11 @@ pub(crate) async fn move_game(ctx: Ctx, code: ProductCode, to: String, yes: bool
     use lightforge_core::net::Http;
     use lightforge_core::tact::download::Cancel;
 
-    let Ctx { layout, mut config } = ctx;
+    let Ctx { layout, mut config, dirs } = ctx;
+    // The move is recorded in the config, which `--root` does not describe.
+    if config.layout().context("resolving the Blizzard root")?.root() != layout.root() {
+        anyhow::bail!("--root cannot be combined with move");
+    }
     let target = config
         .libraries
         .iter()
@@ -205,7 +191,7 @@ pub(crate) async fn move_game(ctx: Ctx, code: ProductCode, to: String, yes: bool
     }
     // The window keeps its own copy of the config and saves it over this
     // one, naming the old library again after its copy is gone.
-    if AppDirs::discover().is_ok_and(|dirs| dirs.gui_running()) {
+    if dirs.gui_running() {
         anyhow::bail!("close the Lightforge window first, or move the game from its Game Settings, Drive");
     }
 
@@ -224,14 +210,21 @@ pub(crate) async fn move_game(ctx: Ctx, code: ProductCode, to: String, yes: bool
         Moved::Copied { files, bytes } => println!("copied          {files} files, {bytes} bytes, all read back"),
     }
 
-    // The new library is recorded before the old copy goes.
+    // The new library is recorded before the old copy goes. A config still
+    // naming the old one would find it empty on the next start.
     config
         .product_mut(&code)
         .context("the product is not in the config")?
         .profile
         .library = Some(target.id.clone());
-    let dirs = AppDirs::discover()?;
-    config.save(&dirs.config_file())?;
+    if let Err(e) = config.save(&dirs.config_file()) {
+        if matches!(moved, Moved::Renamed) {
+            // The folder is already gone from the old library: the mark
+            // `migrate::copy` left finds it there on the next start.
+            return Err(e).context("moved, but the config could not be saved");
+        }
+        return Err(e).with_context(|| format!("copied to {}, but the config could not be saved, so the game stays on {}", target.label, source.label));
+    }
     let moved_to = config.layout()?;
     lightforge_core::migrate::settled(&moved_to, &code);
     let (from, to) = (layout.addons_dir(&code), moved_to.addons_dir(&code));
@@ -244,8 +237,13 @@ pub(crate) async fn move_game(ctx: Ctx, code: ProductCode, to: String, yes: bool
     Ok(())
 }
 
-pub(crate) fn uninstall(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, yes: bool) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
+pub(crate) async fn uninstall(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, yes: bool) -> Result<()> {
+    if let Some(game) = lightforge_core::standalone::of(&code) {
+        return super::standalone::uninstall(&ctx, game, path, &code, yes);
+    }
+    let Ctx { layout, dirs, .. } = ctx;
+    use lightforge_core::net::Http;
+    use lightforge_core::removal;
     use lightforge_core::tact::uninstall;
 
     let install = path.unwrap_or_else(|| layout.wow_install(&code));
@@ -256,7 +254,7 @@ pub(crate) fn uninstall(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, yes:
     println!("product         {}", code.as_str());
 
     if plan.is_empty() {
-        println!("\nnothing to remove — that product is not installed here");
+        println!("\nnothing to remove: that product is not installed here");
         return Ok(());
     }
 
@@ -268,58 +266,71 @@ pub(crate) fn uninstall(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, yes:
         println!(
             "  .build.info {}",
             match plan.remove_build_info {
-                true => "(the whole file — no products left)",
+                true => "(the whole file, no products left)",
                 false => "(this product's row only)",
             }
         );
     }
     println!("\nfrees           {:.2} GiB", gib(plan.bytes));
     match plan.remaining.is_empty() {
-        true => println!("remaining       nothing — this removes the whole install"),
+        true => println!("remaining       nothing, this removes the whole install"),
         false => println!(
             "remaining       {} (the shared CASC store is kept for them)",
             plan.remaining.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(", ")
         ),
     }
+    let reclaim = match removal::plan_reclaim(&Http::new()?, &install, &code, &plan).await {
+        Some(Ok(reclaim)) => {
+            println!("store           {:.2} GiB only this build used", gib(reclaim.freed));
+            Some(reclaim)
+        }
+        Some(Err(e)) => {
+            eprintln!("warning: the store data only this build used stays: {e}");
+            None
+        }
+        None => None,
+    };
 
     if !yes {
         println!("\nnothing deleted. Re-run with --yes to go ahead.");
         return Ok(());
     }
 
-    // `--path` can name another library than the product's own, as after a
-    // move that left a copy behind; the products left there keep its path.
-    let windows_path = layout
-        .libraries()
-        .all()
-        .iter()
-        .find(|library| layout.wow_install_in(library) == install)
-        .map(|library| library.windows_wow_path())
-        .unwrap_or_else(|| windows_wow_path(&layout, &code));
-    let addons_dir = plan.flavor_dir.as_ref().map(|dir| dir.join("Interface").join("AddOns"));
-    let removed = uninstall::execute(&install, &code, &plan, &windows_path)?;
+    let removed = removal::execute(&layout, &install, &code, &plan, reclaim.as_ref(), Some(dirs.data_dir()), |_| {})?;
     println!("\ndeleted         {} paths, {:.2} GiB", removed.paths.len(), gib(removed.bytes));
-    if let Some(addons_dir) = addons_dir {
-        let dirs = AppDirs::discover()?;
-        if let Err(e) = lightforge_core::addons::manage::forget_ledger(dirs.data_dir(), &code, &addons_dir) {
-            eprintln!("warning: the addon ledger stayed, so a reinstall here reports its addons as installed: {e}");
-        }
+    if removed.reclaimed > 0 {
+        println!("reclaimed       {:.2} GiB in the shared store", gib(removed.reclaimed));
+    }
+    if let Some(e) = &removed.ledger_left {
+        eprintln!("warning: the addon ledger stayed, so a reinstall here reports its addons as installed: {e}");
     }
     Ok(())
 }
 
-pub(crate) async fn reclaim(ctx: Ctx, code: ProductCode, build_key: Option<String>, region: String, path: Option<PathBuf>, yes: bool) -> Result<()> {
+/// Refuse while anything runs in the prefix: the client memory-maps the
+/// indices, and Agent writes the same archives.
+fn store_free(layout: &Layout) -> Result<()> {
+    let alive = lightforge_core::preflight::scan(layout);
+    let Some(first) = alive.first() else {
+        return Ok(());
+    };
+    for process in &alive {
+        println!("running         {} (pid {})", process.name, process.pid);
+    }
+    anyhow::bail!("close {} first, the store is in use", first.name)
+}
+
+pub(crate) async fn reclaim(ctx: Ctx, code: ProductCode, build_key: Option<String>, region: Region, path: Option<PathBuf>, yes: bool) -> Result<()> {
     let Ctx { layout, .. } = ctx;
     use lightforge_core::buildinfo::BuildInfo;
     use lightforge_core::net::Http;
-    use lightforge_core::tact::version::{self, Region};
+    use lightforge_core::tact::version;
     use lightforge_core::tact::reclaim;
 
     let install = path.unwrap_or_else(|| layout.wow_install(&code));
     let http = Http::new()?;
     let departing = match build_key {
         Some(build_key) => {
-            let region: Region = region.parse().context("parsing --region")?;
             let cdns = version::cdns(&http, region, code.as_str()).await?;
             let cdn = version::for_region(&cdns, region, |c| &c.name)
                 .context("the CDN table is empty")?
@@ -352,9 +363,7 @@ pub(crate) async fn reclaim(ctx: Ctx, code: ProductCode, build_key: Option<Strin
         }
         return Ok(());
     }
-    if let Some(process) = lightforge_core::preflight::scan(&layout).first() {
-        anyhow::bail!("close {} first — the store is in use", process.name);
-    }
+    store_free(&layout)?;
     let freed = reclaim::execute(&install, &plan, copy_progress(plan.moved))?;
     println!("\nfreed           {:.2} GiB", gib(freed));
     Ok(())
@@ -386,9 +395,7 @@ pub(crate) async fn prune(ctx: Ctx, path: Option<PathBuf>, yes: bool) -> Result<
         println!("\nnothing changed. Re-run with --yes to go ahead, which also drops archive indices no version names.");
         return Ok(());
     }
-    if let Some(process) = lightforge_core::preflight::scan(&layout).first() {
-        anyhow::bail!("close {} first — the store is in use", process.name);
-    }
+    store_free(&layout)?;
     let freed = match plan.entries.is_empty() {
         true => 0,
         false => reclaim::execute(&install, &plan, copy_progress(plan.moved))?,
@@ -429,9 +436,7 @@ pub(crate) async fn drop_optional(
         }
         return Ok(());
     }
-    if let Some(process) = lightforge_core::preflight::scan(&layout).first() {
-        anyhow::bail!("close {} first — the store is in use", process.name);
-    }
+    store_free(&layout)?;
     let freed = reclaim::execute(&install, &plan, copy_progress(plan.moved))?;
     println!("\nfreed           {:.2} GiB", gib(freed));
     Ok(())
@@ -456,9 +461,7 @@ pub(crate) fn compact(ctx: Ctx, path: Option<PathBuf>, yes: bool) -> Result<()> 
         }
         return Ok(());
     }
-    if let Some(process) = lightforge_core::preflight::scan(&layout).first() {
-        anyhow::bail!("close {} first — the store is in use", process.name);
-    }
+    store_free(&layout)?;
     let freed = compact::execute(&install, &plan, &snapshot, copy_progress(plan.moved))?;
     println!("\nfreed           {:.2} GiB", gib(freed));
     Ok(())

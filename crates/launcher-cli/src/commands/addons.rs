@@ -4,28 +4,22 @@ use super::truncate;
 use crate::*;
 
 pub(crate) async fn addon_adopt(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, ledger: Option<PathBuf>, catalog: Option<String>) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
+    let Ctx { layout, config, dirs } = ctx;
     use lightforge_core::addons::catalog::Catalog;
     use lightforge_core::addons::manage;
-    use lightforge_core::addons::{self};
     use lightforge_core::net::Http;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
     let dir = path.unwrap_or_else(|| layout.addons_dir(&code));
+    let ours = update_options(&layout, &dirs, &config, &code);
     let options = manage::Options {
-        flavor: addons::flavor_of(&code).to_owned(),
-        addons_dir: dir.clone(),
-        ledger_path: ledger
-            .unwrap_or_else(|| manage::ledger_path(dirs.data_dir(), &dir, &code)),
-        pinned: false,
-        reinstall: false,
-        channel: addon_channel(&dirs),
+        ledger_path: ledger.unwrap_or_else(|| lightforge_core::addons::Ledger::path_for(dirs.data_dir(), &dir, &code)),
         // A directory given by hand may not belong to this game, and
         // its settings are not the ones an update there could touch.
-        backup: (dir == layout.addons_dir(&code))
-            .then(|| settings_backup(&layout, &dirs, &code)),
+        backup: ours.backup.filter(|_| dir == ours.addons_dir),
+        addons_dir: dir,
+        ..ours
     };
-    let client = addon_origin(catalog.as_deref(), &dirs).map(Catalog::new);
+    let client = Some(Catalog::new(addon_origin(catalog.as_deref(), &config)));
     let http = Http::new().context("http client")?;
 
     println!("addons dir      {}", options.addons_dir.display());
@@ -47,38 +41,34 @@ pub(crate) async fn addon_adopt(ctx: Ctx, code: ProductCode, path: Option<PathBu
 }
 
 pub(crate) async fn addon_fingerprints(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, catalog: Option<String>) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
+    let Ctx { layout, config, dirs } = ctx;
     use lightforge_core::addons::catalog::Catalog;
     use lightforge_core::addons::install::Ledger;
-    use lightforge_core::addons::manage;
     use lightforge_core::addons::{self, fingerprint};
     use lightforge_core::net::Http;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
     let dir = path.unwrap_or_else(|| layout.addons_dir(&code));
-    let ledger = Ledger::load(&manage::ledger_path(dirs.data_dir(), &dir, &code))
+    let ledger = Ledger::load(&Ledger::path_for(dirs.data_dir(), &dir, &code))
         .unwrap_or_default();
 
     // What the catalog says each folder of each installed build
     // should hash to, gathered per addon so the comparison below is
     // a lookup, not a guess.
     let mut expected: std::collections::BTreeMap<String, u32> = Default::default();
-    if let Some(origin) = addon_origin(catalog.as_deref(), &dirs) {
-        let client = Catalog::new(origin);
-        let http = Http::new().context("http client")?;
-        for record in ledger.addons.iter().filter(|r| r.provider == "curse") {
-            let files = client
-                .files(&http, &record.id, addons::flavor_of(&code), 50)
-                .await
-                .unwrap_or_default();
-            let Some(file) = files
-                .iter()
-                .find(|f| Some(&f.file_id) == record.file_id.as_ref())
-            else {
-                continue;
-            };
-            expected.extend(file.fingerprints.clone());
-        }
+    let client = Catalog::new(addon_origin(catalog.as_deref(), &config));
+    let http = Http::new().context("http client")?;
+    for record in ledger.addons.iter().filter(|r| r.provider == "curse") {
+        let files = client
+            .files(&http, &record.id, addons::flavor_of(&code), 50)
+            .await
+            .unwrap_or_default();
+        let Some(file) = files
+            .iter()
+            .find(|f| Some(&f.file_id) == record.file_id.as_ref())
+        else {
+            continue;
+        };
+        expected.extend(file.fingerprints.clone());
     }
 
     println!("{:<32} {:>12} {:>12}", "folder", "computed", "published");
@@ -109,14 +99,14 @@ pub(crate) async fn addon_fingerprints(ctx: Ctx, code: ProductCode, path: Option
         );
     }
     match checked {
-        0 => println!("\nnothing to check against — no catalog, or no CurseForge addons"),
+        0 => println!("\nnothing to check against: no catalog, or no CurseForge addons"),
         n => println!("\n{agreed}/{n} folders hash to what the catalog publishes"),
     }
     Ok(())
 }
 
 pub(crate) fn addons(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, token: Option<String>) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
+    let Ctx { layout, dirs, .. } = ctx;
     use lightforge_core::addons;
 
     let dir = path.unwrap_or_else(|| layout.addons_dir(&code));
@@ -142,10 +132,8 @@ pub(crate) fn addons(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, token: 
     println!();
 
     // What Lightforge installed and tracks, beside what each TOC declares.
-    let ledger = AppDirs::discover()
-        .ok()
-        .and_then(|dirs| addons::install::Ledger::load(&addons::manage::ledger_path(dirs.data_dir(), &dir, &code)).ok())
-        .unwrap_or_default();
+    use addons::install::Ledger;
+    let ledger = Ledger::load(&Ledger::path_for(dirs.data_dir(), &dir, &code)).unwrap_or_default();
     for addon in &installed {
         let mut ids: Vec<String> = addon
             .ids
@@ -198,12 +186,12 @@ pub(crate) fn addons(ctx: Ctx, code: ProductCode, path: Option<PathBuf>, token: 
     Ok(())
 }
 
-pub(crate) async fn addon_search(query: String, code: ProductCode, limit: usize, catalog: Option<String>) -> Result<()> {
+pub(crate) async fn addon_search(ctx: Ctx, query: String, code: ProductCode, limit: usize, catalog: Option<String>) -> Result<()> {
     use lightforge_core::addons::{self, browse, catalog::Catalog};
     use lightforge_core::net::Http;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let catalog = addon_origin(catalog.as_deref(), &dirs).map(Catalog::new);
+    let Ctx { config, dirs, .. } = ctx;
+    let catalog = Some(Catalog::new(addon_origin(catalog.as_deref(), &config)));
     let http = Http::new()?;
 
     let found = browse::search(
@@ -237,26 +225,13 @@ pub(crate) async fn addon_search(query: String, code: ProductCode, limit: usize,
 }
 
 pub(crate) async fn addon_install(ctx: Ctx, id: String, provider: String, code: ProductCode, catalog: Option<String>) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
-    let (provider, id) = provider_and_id(provider, id);
-    use lightforge_core::addons::{self, catalog::Catalog, catalog::Request, manage};
+    use lightforge_core::addons::{catalog::Catalog, catalog::Request, manage};
     use lightforge_core::net::Http;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let catalog = addon_origin(catalog.as_deref(), &dirs).map(Catalog::new);
-    let options = manage::Options {
-        flavor: addons::flavor_of(&code).to_owned(),
-        addons_dir: layout.addons_dir(&code),
-        ledger_path: manage::ledger_path(
-            dirs.data_dir(),
-            &layout.addons_dir(&code),
-            &code,
-        ),
-        pinned: false,
-        reinstall: false,
-        channel: addon_channel(&dirs),
-        backup: Some(settings_backup(&layout, &dirs, &code)),
-    };
+    let Ctx { layout, config, dirs } = ctx;
+    let (provider, id) = provider_and_id(provider, id);
+    let catalog = Some(Catalog::new(addon_origin(catalog.as_deref(), &config)));
+    let options = update_options(&layout, &dirs, &config, &code);
 
     // install_all fills the channel in from the ledger or the default.
     let requests = vec![Request { provider, id, version_id: None, channel: None }];
@@ -272,11 +247,10 @@ pub(crate) async fn addon_install(ctx: Ctx, id: String, provider: String, code: 
 }
 
 pub(crate) async fn addon_import(ctx: Ctx, token: String, code: ProductCode, catalog: Option<String>, dry_run: bool) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
+    let Ctx { layout, config, dirs } = ctx;
     use lightforge_core::addons::{self, catalog::Catalog, manage};
     use lightforge_core::net::Http;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
     let collection = addons::Collection::parse(&read_token(&token)?)?;
 
     println!("collection      {}", collection.collection_name);
@@ -297,28 +271,14 @@ pub(crate) async fn addon_import(ctx: Ctx, token: String, code: ProductCode, cat
     }
 
     // Optional now: the keyless providers work without it.
-    let catalog = addon_origin(catalog.as_deref(), &dirs).map(Catalog::new);
-    let options = manage::Options {
-        flavor: addons::flavor_of(&code).to_owned(),
-        addons_dir: layout.addons_dir(&code),
-        ledger_path: manage::ledger_path(dirs.data_dir(), &layout.addons_dir(&code), &code),
-        pinned: false,
-        reinstall: false,
-        channel: addon_channel(&dirs),
-        backup: Some(settings_backup(&layout, &dirs, &code)),
-    };
+    let catalog = Some(Catalog::new(addon_origin(catalog.as_deref(), &config)));
+    let options = update_options(&layout, &dirs, &config, &code);
     println!("addons dir      {}", options.addons_dir.display());
     println!("flavor          {}\n", options.flavor);
 
     let http = Http::new()?;
     if dry_run {
-        let resolved = manage::resolve_everywhere(
-            &http,
-            catalog.as_ref(),
-            &requests,
-            &options.flavor,
-        )
-        .await?;
+        let resolved = manage::resolve_everywhere(&http, catalog.as_ref(), &requests, &options.flavor).await;
         for (_, entry) in &resolved {
             let detail = entry.unavailable_reason().unwrap_or_else(|| {
                 format!(
@@ -349,13 +309,12 @@ pub(crate) async fn addon_import(ctx: Ctx, token: String, code: ProductCode, cat
 }
 
 pub(crate) async fn addon_update(ctx: Ctx, code: ProductCode, catalog: Option<String>) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
+    let Ctx { layout, config, dirs } = ctx;
     use lightforge_core::addons::{catalog::Catalog, manage};
     use lightforge_core::net::Http;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let catalog = addon_origin(catalog.as_deref(), &dirs).map(Catalog::new);
-    let options = update_options(&layout, &dirs, &code);
+    let catalog = Some(Catalog::new(addon_origin(catalog.as_deref(), &config)));
+    let options = update_options(&layout, &dirs, &config, &code);
 
     let http = Http::new()?;
     let report = manage::update_all(&http, catalog.as_ref(), &options, |event| {
@@ -377,7 +336,7 @@ pub(crate) async fn addon_pass_before_play(config: &Config, layout: &Layout, dir
     use lightforge_core::addons::manage;
     use lightforge_core::net::Http;
 
-    let options = update_options(layout, dirs, code);
+    let options = update_options(layout, dirs, config, code);
     let mut ledger = match Ledger::load(&options.ledger_path) {
         Ok(ledger) => ledger,
         Err(e) => {
@@ -396,7 +355,7 @@ pub(crate) async fn addon_pass_before_play(config: &Config, layout: &Layout, dir
         return;
     }
 
-    let catalog = addon_origin(None, dirs).map(Catalog::new);
+    let catalog = Some(Catalog::new(addon_origin(None, config)));
     let result = match Http::new() {
         Ok(http) => manage::install_all(&http, catalog.as_ref(), &requests, &options, |event| print_addon_event(&event)).await,
         Err(e) => Err(e.into()),
@@ -418,23 +377,13 @@ pub(crate) async fn addon_pass_before_play(config: &Config, layout: &Layout, dir
 }
 
 /// What both `addon-update` and the pass before `play` update with.
-fn update_options(layout: &Layout, dirs: &AppDirs, code: &ProductCode) -> lightforge_core::addons::manage::Options {
-    use lightforge_core::addons::{self, manage};
-    manage::Options {
-        flavor: addons::flavor_of(code).to_owned(),
-        addons_dir: layout.addons_dir(code),
-        ledger_path: manage::ledger_path(dirs.data_dir(), &layout.addons_dir(code), code),
-        pinned: false,
-        reinstall: false,
-        channel: addon_channel(dirs),
-        backup: Some(settings_backup(layout, dirs, code)),
-    }
+fn update_options(layout: &Layout, dirs: &AppDirs, config: &Config, code: &ProductCode) -> lightforge_core::addons::manage::Options {
+    lightforge_core::addons::manage::Options::for_game(layout, dirs, code, config.addon_channel, config.backup_keep)
 }
 
 pub(crate) fn backup_list(ctx: Ctx, code: ProductCode) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let plan = settings_backup(&layout, &dirs, &code);
+    let Ctx { layout, config, dirs } = ctx;
+    let plan = settings_backup(&layout, &dirs, &config, &code);
     let backups = plan.list().context("reading backups")?;
     if backups.is_empty() {
         println!("no backups in {}", plan.dir.display());
@@ -457,9 +406,8 @@ pub(crate) fn backup_list(ctx: Ctx, code: ProductCode) -> Result<()> {
 }
 
 pub(crate) fn backup_create(ctx: Ctx, code: ProductCode) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let plan = settings_backup(&layout, &dirs, &code);
+    let Ctx { layout, config, dirs } = ctx;
+    let plan = settings_backup(&layout, &dirs, &config, &code);
     match plan.create(backup::Reason::Manual).context("backing up")? {
         Some(b) => println!("backed up to {}", b.path.display()),
         None if plan.account_dir.is_dir() => println!("unchanged since the last backup"),
@@ -469,13 +417,12 @@ pub(crate) fn backup_create(ctx: Ctx, code: ProductCode) -> Result<()> {
 }
 
 pub(crate) fn backup_restore(ctx: Ctx, which: String, code: ProductCode, account: Option<String>) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
+    let Ctx { layout, config, dirs } = ctx;
     let running = lightforge_core::preflight::games_running(&layout);
     if !running.is_empty() {
         anyhow::bail!("close the game first: {} is running", running[0].name);
     }
-    let plan = settings_backup(&layout, &dirs, &code);
+    let plan = settings_backup(&layout, &dirs, &config, &code);
     let backups = plan.list().context("reading backups")?;
     let chosen = match which.parse::<usize>() {
         Ok(n) => n.checked_sub(1).and_then(|i| backups.get(i)),
@@ -497,24 +444,15 @@ pub(crate) fn backup_restore(ctx: Ctx, which: String, code: ProductCode, account
 }
 
 pub(crate) fn addon_remove(ctx: Ctx, id: String, provider: String, code: ProductCode) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
-    let (provider, id) = provider_and_id(provider, id);
-    use lightforge_core::addons::{self, manage};
+    use lightforge_core::addons::manage;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let options = manage::Options {
-        flavor: addons::flavor_of(&code).to_owned(),
-        addons_dir: layout.addons_dir(&code),
-        ledger_path: manage::ledger_path(dirs.data_dir(), &layout.addons_dir(&code), &code),
-        pinned: false,
-        reinstall: false,
-        channel: addon_channel(&dirs),
-        backup: Some(settings_backup(&layout, &dirs, &code)),
-    };
+    let Ctx { layout, config, dirs } = ctx;
+    let (provider, id) = provider_and_id(provider, id);
+    let options = update_options(&layout, &dirs, &config, &code);
 
     let removed = manage::remove(&options, &provider, &id)?;
     match removed.is_empty() {
-        true => println!("nothing to delete — the folders were already gone"),
+        true => println!("nothing to delete: the folders were already gone"),
         false => println!("removed         {}", removed.join(", ")),
     }
     Ok(())
@@ -534,7 +472,7 @@ pub(crate) fn addon_token(token: String) -> Result<()> {
 
     for (provider, entries) in collection.by_provider() {
         println!(
-            "{} — {} addon(s){}",
+            "{}: {} addon(s){}",
             provider.as_str(),
             entries.len(),
             if provider.is_supported() { "" } else { "  [not resolvable]" }
@@ -563,46 +501,20 @@ fn read_token(token: &str) -> Result<String> {
 }
 
 /// Where this game's settings backups go, and how many it keeps.
-fn settings_backup(layout: &Layout, dirs: &AppDirs, code: &ProductCode) -> backup::Plan {
-    let keep = Config::load_or_default(&dirs.config_file())
-        .map_or(backup::DEFAULT_KEEP, |config| config.backup_keep);
-    backup::Plan::for_product(layout, dirs, code, keep)
+fn settings_backup(layout: &Layout, dirs: &AppDirs, config: &Config, code: &ProductCode) -> backup::Plan {
+    backup::Plan::for_product(layout, dirs, code, config.backup_keep)
 }
 
-/// The configured default addon channel, or stable when there is no config.
-///
-/// The CLI has no settings UI, so it reads the same `addon_channel` the GUI
-/// writes instead of inventing a second default.
-fn addon_channel(dirs: &AppDirs) -> lightforge_core::addons::Channel {
-    Config::load_or_default(&dirs.config_file())
-        .map(|config| config.addon_channel)
-        .unwrap_or_default()
-}
-
-/// Where the addon catalog lives: the flag, else config, else the public
-/// endpoint. A path without a scheme is a fixture directory.
-fn addon_origin(
-    flag: Option<&str>,
-    dirs: &AppDirs,
-) -> Option<lightforge_core::addons::catalog::Origin> {
+/// Where the addon catalog lives: `--catalog`, else config. A path without a
+/// scheme is a fixture directory.
+fn addon_origin(flag: Option<&str>, config: &Config) -> lightforge_core::addons::catalog::Origin {
     use lightforge_core::addons::catalog::Origin;
-    use lightforge_core::config::Config;
 
-    // A `--catalog` flag wins; otherwise the config decides, and the config
-    // falls back to the built-in proxy, not to nothing.
-    if let Some(source) = flag {
-        return Some(match source.contains("://") {
-            true => Origin::Http(source.to_owned()),
-            false => Origin::Dir(PathBuf::from(source)),
-        });
+    match flag {
+        Some(source) if source.contains("://") => Origin::Http(source.to_owned()),
+        Some(source) => Origin::Dir(PathBuf::from(source)),
+        None => config.catalog_origin(),
     }
-    Some(
-        Config::load_or_default(&dirs.config_file())
-            .map(|c| c.catalog_origin())
-            .unwrap_or_else(|_| Origin::Http(
-                lightforge_core::config::DEFAULT_ADDON_CATALOG.to_owned(),
-            )),
-    )
 }
 
 fn print_addon_event(event: &lightforge_core::addons::manage::Event) {

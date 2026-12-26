@@ -61,8 +61,12 @@ pub struct StoreProbe {
 
 impl StoreProbe {
     pub fn open(dest: &Path) -> Self {
-        match Storage::open(dest) {
-            Ok(store) => Self {
+        Self::of(Storage::open(dest).ok().as_ref())
+    }
+
+    fn of(store: Option<&Storage>) -> Self {
+        match store {
+            Some(store) => Self {
                 present: store
                     .files()
                     .map(|e| {
@@ -73,7 +77,7 @@ impl StoreProbe {
                     .collect(),
                 opened: true,
             },
-            Err(_) => Self { present: HashSet::new(), opened: false },
+            None => Self { present: HashSet::new(), opened: false },
         }
     }
 
@@ -155,29 +159,29 @@ pub async fn offerings(
     require_cpu(options.cpu, code, manifest.tags())?;
 
     let locale = shipped_locale(&options.locale, manifest.tags());
-    let base_tags = TagSet::parse(&options.tag_column_for(&locale));
+    let base_tags = TagSet::parse(&options.tag_column_for(code, &locale));
     let tags = base_tags.clone().with_optional(options.optional_tags.clone());
 
-    let missing = |ekey: &EKey| store.is_none_or(|probe| !probe.has(ekey));
-    let bytes = |tags: &TagSet, fetched: bool| {
-        manifest.select(tags).iter().filter(|e| missing(&e.ekey) == fetched).map(|e| e.size).sum::<u64>()
-    };
-    let wanted = manifest.select(&tags);
+    let present = |ekey: &EKey| store.is_some_and(|probe| probe.has(ekey));
+    let present_bytes = |tags: &TagSet| manifest.selecting(tags).filter(|e| present(&e.ekey)).map(|e| e.size).sum::<u64>();
+    let (wanted_files, wanted_bytes) = manifest.selecting(&tags).fold((0, 0), |(n, b), e| (n + 1, b + e.size));
+    let (base_bytes, base_present) = manifest.selecting(&base_tags).fold((0, 0), |(missing, held), e| match present(&e.ekey) {
+        true => (missing, held + e.size),
+        false => (missing + e.size, held),
+    });
     let optional = manifest.optional_names(&tags);
-    let base_bytes = bytes(&base_tags, true);
-    let base_present = bytes(&base_tags, false);
     let optional_present = optional
         .iter()
         .map(|name| {
-            let with = bytes(&base_tags.clone().with_optional([name.clone()]), false);
+            let with = present_bytes(&base_tags.clone().with_optional([name.clone()]));
             (name.clone(), with.saturating_sub(base_present))
         })
         .collect();
     Ok(Offerings {
         remote,
         optional,
-        wanted_files: wanted.len(),
-        wanted_bytes: wanted.iter().map(|e| e.size).sum(),
+        wanted_files,
+        wanted_bytes,
         base_bytes,
         optional_present,
     })
@@ -193,9 +197,12 @@ pub async fn prepare(
 ) -> Result<Prepared, InstallError> {
     // A damaged index prices the whole game as missing and stops the writer
     // only after minutes of manifests; a Deep Scan repairs it, so say it now.
-    if let Err(e @ StorageError::DamagedIndex { .. }) = Storage::open(dest) {
-        return Err(e.into());
-    }
+    // Nothing of ours writes the store until the plan is built: what is here
+    // now is what resume skips.
+    let probe = match Storage::open(dest) {
+        Err(e @ StorageError::DamagedIndex { .. }) => return Err(e.into()),
+        opened => StoreProbe::of(opened.ok().as_ref()),
+    };
     let (remote, cdn, client) = resolve(http, code, options).await?;
     let product = match remote.product_config.is_empty() {
         true => None,
@@ -216,8 +223,11 @@ pub async fn prepare(
         (false, _) => options.flavor.clone(),
         (true, Some(dir)) => dir,
         (true, None) => {
-            let derived = code.install_dir().into_owned();
-            tracing::info!("no product config for {}: installing into {derived}, derived from the code", code.as_str());
+            let derived = match crate::standalone::of(code) {
+                Some(game) => game.subfolder.to_owned(),
+                None => code.install_dir().into_owned(),
+            };
+            tracing::info!("no folder in the product config of {}: installing into {derived}", code.as_str());
             derived
         }
     };
@@ -226,13 +236,18 @@ pub async fn prepare(
     let cdn_text = client.fetch_config(http, &remote.cdn_config).await?;
     // Into the store on the way past: otherwise the client fetches them on
     // first launch (about 1.7 s). Not fatal; that fetch is the fallback.
-    let data_dir = dest.join("Data");
+    let data_dir = dest.join(crate::standalone::data_dir(code));
     for (hash, text) in
         [(&remote.build_config, &build_text), (&remote.cdn_config, &cdn_text)]
     {
         if let Err(e) = crate::tact::config::store(&data_dir, hash, text.as_bytes()) {
             tracing::warn!("could not seed {hash} into the store: {e}");
         }
+    }
+    // Part of Overwatch is encrypted, with keys the game reads from this.
+    if let Some(key_ring) = crate::standalone::key_ring(code, &remote) {
+        let keys = client.fetch_config(http, key_ring).await?;
+        crate::tact::config::store(&data_dir, key_ring, keys.as_bytes())?;
     }
     let build = BuildConfig::parse(&build_text)?;
     let cdn_config = CdnConfig::parse(&cdn_text)?;
@@ -264,7 +279,7 @@ pub async fn prepare(
     let install = InstallManifest::parse(&fetch_manifest(build.install, "install").await?)?;
     require_cpu(options.cpu, code, download_manifest.tags())?;
     let locale = shipped_locale(&options.locale, download_manifest.tags());
-    let tag_column = options.tag_column_for(&locale);
+    let tag_column = options.tag_column_for(code, &locale);
     let tags = TagSet::parse(&tag_column).with_optional(options.optional_tags.clone());
     on_event(Event::Manifests {
         download: download_manifest.len(),
@@ -286,7 +301,7 @@ pub async fn prepare(
     });
 
     // The archive indices. Without these nothing can be located.
-    let cache = IndexCache::new(dest.join("Data").join("indices"));
+    let cache = IndexCache::new(data_dir.join("indices"));
     let mut archives = cdn_config.archive_indices();
     if let Some(limit) = options.limit_archives {
         archives.truncate(limit);
@@ -319,9 +334,9 @@ pub async fn prepare(
     let loose = match cache.cached(&file_index_hash, size, FileIndex::parse) {
         Some(loose) => loose,
         None => {
-            let bytes = client.fetch_index(http, &file_index_hash, size).await?;
+            let (bytes, loose) = client.fetch_index(http, &file_index_hash, size, FileIndex::parse).await?;
             cache.store(&file_index_hash, &bytes)?;
-            FileIndex::parse(&bytes)?
+            loose
         }
     };
     on_event(Event::Loose { files: loose.len() });
@@ -330,7 +345,6 @@ pub async fn prepare(
     on_event(Event::Located { located: locations.len(), wanted: wanted.len() });
 
     // Skip what the store holds: this is resume.
-    let probe = StoreProbe::open(dest);
     let have = |ekey: &EKey| probe.has(ekey);
 
     let mut plan = Plan::build(

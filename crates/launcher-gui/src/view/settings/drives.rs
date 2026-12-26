@@ -23,10 +23,8 @@ impl Lightforge {
                 }
                 drives = drives.push(self.prefix_card(&report.prefix));
                 drives = drives.spacing(theme::SM);
-                drives = drives.extend(self.hint("The default drive is where a game goes unless you pick another one, and \
-                     the folder Battle.net proposes for its own titles. It is only that: \
-                     Battle.net itself and the Wine prefix stay where they are until you \
-                     move them. Removing a drive takes it off this list and deletes nothing — \
+                drives = drives.extend(self.hint("The default drive is where a game goes unless you pick another one. \
+                     The Wine prefix stays where it is until you move it. Removing a drive takes it off this list and deletes nothing; \
                      add it again and Lightforge finds the games on it.").map(Element::from));
             }
         }
@@ -88,7 +86,7 @@ impl Lightforge {
                     });
                     setting(
                         item.label.clone(),
-                        tilde(&item.path),
+                        home_relative(&item.path),
                         None,
                         // The button's slot is kept on every row, so the
                         // sizes line up whether or not there is one.
@@ -137,7 +135,7 @@ impl Lightforge {
         library: &'a storage::LibraryUsage,
         same_disk_as: Option<&'a str>,
     ) -> Element<'a, Message> {
-        let mut card = column![drive_title(library), muted(tilde(&library.path), theme::LABEL)]
+        let mut card = column![drive_title(library), muted(home_relative(&library.path), theme::LABEL)]
             .spacing(theme::SM)
             .extend(drive_space(library, same_disk_as));
         // Only when true: an unclaimed library can still hold games.
@@ -159,10 +157,13 @@ impl Lightforge {
         let free = prefix.disk.map(|disk| format!(", {} free there", size_of(disk.free))).unwrap_or_default();
         let idle = !self.prefix_moving;
         let mut card = column![setting_group([setting(
-            "Wine prefix and Battle.net",
+            match self.config.own_login {
+                true => "Wine prefix",
+                false => "Wine prefix and Battle.net",
+            },
             match self.layout.prefix_away() {
-                true => format!("{} is not there; is its drive mounted?", tilde(&prefix.path)),
-                false => format!("{}, {}{free}", tilde(&prefix.path), size_of(prefix.bytes)),
+                true => format!("{} is not there; is its drive mounted?", home_relative(&prefix.path)),
+                false => format!("{}, {}{free}", home_relative(&prefix.path), size_of(prefix.bytes)),
             },
             None,
             row![
@@ -183,7 +184,7 @@ impl Lightforge {
         )])]
         .spacing(theme::SM);
         card = card.extend(self.hint(
-            "It goes into a lightforge folder inside the one you pick. Close Battle.net first. \
+            "It goes into a lightforge folder inside the one you pick. Close what runs in it first. \
              Keep that drive mounted: games cannot start without it.",
         ).map(Element::from));
         if let Some(notice) = &self.prefix_notice {
@@ -269,16 +270,18 @@ impl Lightforge {
                 let held = self.store_writer().is_some() || self.in_play();
                 let action =
                     secondary("Free up", Message::FreeUnused(library.id.clone())).enabled(!busy && !held);
+                let closed = match self.config.own_login {
+                    true => "The game has to be closed.",
+                    false => "The game and Battle.net have to be closed.",
+                };
                 let note = match busy {
                     true => "Finish or cancel the download on this drive first.".to_owned(),
                     false if plan.moved > 0 => format!(
                         "Left behind by patches and versions that are gone. {} of game data \
-                         still in use is copied first. The game and Battle.net have to be closed.",
+                         still in use is copied first. {closed}",
                         size_of(plan.moved)
                     ),
-                    false => "Left behind by patches and versions that are gone. The game and \
-                              Battle.net have to be closed."
-                        .to_owned(),
+                    false => format!("Left behind by patches and versions that are gone. {closed}"),
                 };
                 vec![
                     usage_row(label(), plan.freeable, Some(action)),
@@ -335,7 +338,7 @@ fn drive_space<'a>(
         // Already drawn on the card above: one bar per disk.
         Some(_) if same_disk_as.is_some() => vec![muted(
             format!(
-                "Same disk as {} — {} is Lightforge's here",
+                "Same disk as {}; {} is Lightforge's here",
                 same_disk_as.unwrap_or_default(),
                 size_of(library.total()),
             ),
@@ -352,7 +355,7 @@ fn drive_space<'a>(
                 progress_bar(0.0..=1.0, fraction).girth(6).into(),
                 muted(
                     format!(
-                        "{} free of {} — {} is Lightforge's",
+                        "{} free of {}, {} is Lightforge's",
                         size_of(disk.free),
                         size_of(disk.total),
                         size_of(library.total()),

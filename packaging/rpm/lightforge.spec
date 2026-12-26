@@ -35,6 +35,10 @@ BuildRequires:  rust >= 1.90
 BuildRequires:  gcc
 # gilrs (gamepads) finds libudev through pkg-config.
 BuildRequires:  pkgconfig(libudev)
+# lightforge-gamelogin.exe, which signs a game in from inside the Wine prefix
+# and is compiled into both binaries.
+BuildRequires:  rust-std-static-x86_64-pc-windows-gnu
+BuildRequires:  mingw64-gcc
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
 
@@ -61,6 +65,10 @@ addons and per-game Proton versions.
 
 %build
 export CARGO_HOME=%{_builddir}/cargo-home
+# Fedora's RUSTFLAGS, if any, are for the ELF linker.
+env -u RUSTFLAGS cargo build --release --locked --config profile.release.strip=true \
+  --package lightforge-gamelogin --target x86_64-pc-windows-gnu
+export LIGHTFORGE_GAMELOGIN_EXE=$PWD/target/x86_64-pc-windows-gnu/release/lightforge-gamelogin.exe
 cargo build --release --locked
 
 %install
@@ -83,6 +91,7 @@ install -Dm644 packaging/icons/hicolor/scalable/apps/pro.tuxcore.Lightforge.svg 
 desktop-file-validate %{buildroot}%{_datadir}/applications/pro.tuxcore.Lightforge.desktop
 appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/pro.tuxcore.Lightforge.metainfo.xml
 export CARGO_HOME=%{_builddir}/cargo-home
+export LIGHTFORGE_GAMELOGIN_EXE=$PWD/target/x86_64-pc-windows-gnu/release/lightforge-gamelogin.exe
 # The tests that reach Blizzard's CDN are #[ignore]d; what runs here is
 # offline and takes seconds.
 cargo test --release --locked --workspace

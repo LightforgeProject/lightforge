@@ -72,14 +72,11 @@ impl Lightforge {
                 self.busy = false;
                 self.prefix_folder.clear();
                 self.prefix_notice = match result {
-                    Ok(()) => Some(format!("moved to {}", tilde(&self.layout.compat_data()))),
+                    Ok(()) => Some(format!("moved to {}", home_relative(&self.layout.compat_data()))),
                     Err(e) => Some(format!("moved, but the old copy could not be deleted: {e}")),
                 };
                 Task::batch([
-                    Task::perform(
-                        provision::status(self.layout.clone(), self.config.clone()),
-                        |status| Message::SetupStatus(status.map(Box::new)),
-                    ),
+                    self.setup_status(),
                     self.measure_storage(),
                 ])
             }

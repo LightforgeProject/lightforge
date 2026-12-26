@@ -32,7 +32,8 @@ pub struct Storage {
     data_dir: PathBuf,
     /// Newest generation per bucket, keyed by bucket number.
     indices: HashMap<u8, Index>,
-    archives: HashMap<u16, File>,
+    /// Open archives, with their length when last looked at.
+    archives: HashMap<u16, (File, u64)>,
     /// Newest generations that would not parse, left out of `indices`. Only
     /// [`Storage::open_skipping_damaged`] leaves any here.
     damaged_indices: Vec<PathBuf>,
@@ -112,8 +113,7 @@ impl Storage {
     pub fn locate(&self, ekey: &EKey) -> Option<&Entry> {
         let key: [u8; 9] = ekey[..9].try_into().expect("9 of 16 bytes");
         // The bucket is derived from the key, so only one index is consulted.
-        let entry = Entry { key, archive_id: 0, offset: 0, size: 0 };
-        self.indices.get(&entry.bucket())?.lookup(&key)
+        self.indices.get(&super::idx::bucket_of(&key))?.lookup(&key)
     }
 
     pub fn contains(&self, ekey: &EKey) -> bool {
@@ -157,30 +157,35 @@ impl Storage {
 
     /// The raw archive bytes for an entry, header and all, undecoded.
     pub fn read_raw(&mut self, entry: &Entry) -> Result<Vec<u8>, StorageError> {
-        let data_dir = self.data_dir.clone();
-        let file = match self.archives.entry(entry.archive_id) {
+        // Built only on an error: compaction reads every file in the store.
+        let data_dir = &self.data_dir;
+        let failed = |source| StorageError::Io { path: data_dir.join(archive_name(entry.archive_id)), source };
+        let (file, len) = match self.archives.entry(entry.archive_id) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
-                let path = data_dir.join(archive_name(entry.archive_id));
-                let handle = File::open(&path).map_err(io(&path))?;
-                e.insert(handle)
+                let file = File::open(data_dir.join(archive_name(entry.archive_id))).map_err(failed)?;
+                let len = file.metadata().map_err(failed)?.len();
+                e.insert((file, len))
             }
         };
 
-        let path = || data_dir.join(archive_name(entry.archive_id));
         // A corrupt .idx can claim up to 4 GiB; check before allocating it.
-        let len = file.metadata().map_err(io(&path()))?.len();
-        if u64::from(entry.offset) + u64::from(entry.size) > len {
+        // Looked at again before refusing: a writer may have grown the file.
+        let end = u64::from(entry.offset) + u64::from(entry.size);
+        if end > *len {
+            *len = file.metadata().map_err(failed)?.len();
+        }
+        if end > *len {
             return Err(StorageError::OutOfBounds {
                 archive_id: entry.archive_id,
                 offset: entry.offset,
                 size: entry.size,
-                len,
+                len: *len,
             });
         }
-        file.seek(SeekFrom::Start(u64::from(entry.offset))).map_err(io(&path()))?;
+        file.seek(SeekFrom::Start(u64::from(entry.offset))).map_err(failed)?;
         let mut raw = vec![0u8; entry.size as usize];
-        file.read_exact(&mut raw).map_err(io(&path()))?;
+        file.read_exact(&mut raw).map_err(failed)?;
         Ok(raw)
     }
 
@@ -238,15 +243,22 @@ pub fn archive_name(archive_id: u16) -> String {
     format!("data.{archive_id:03}")
 }
 
-/// Accept an install root, a `Data` directory, or `Data/data` itself.
-pub(crate) fn resolve_data_dir(path: &Path) -> PathBuf {
-    for suffix in [["Data", "data"].as_slice(), ["data"].as_slice(), [].as_slice()] {
-        let candidate = suffix.iter().fold(path.to_path_buf(), |p, s| p.join(s));
-        if candidate.is_dir() && has_index(&candidate) {
-            return candidate;
-        }
+/// The number in an [`archive_name`], `data.1000` and up included.
+pub(crate) fn archive_id_of(name: &str) -> Option<u16> {
+    let digits = name.strip_prefix("data.")?;
+    if digits.len() < 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-    path.join("Data").join("data")
+    digits.parse().ok()
+}
+
+/// Accept an install root, its `Data` directory, or `Data/data` itself.
+pub(crate) fn resolve_data_dir(path: &Path) -> PathBuf {
+    let in_root = crate::standalone::data_dir_in(path).join("data");
+    [in_root.clone(), path.join("data"), path.to_path_buf()]
+        .into_iter()
+        .find(|candidate| candidate.is_dir() && has_index(candidate))
+        .unwrap_or(in_root)
 }
 
 fn has_index(dir: &Path) -> bool {
@@ -262,7 +274,7 @@ pub enum StorageError {
     #[error("{0} is not a CASC store")]
     NotACascStore(PathBuf),
 
-    #[error("no .idx files under {0} — the install is incomplete")]
+    #[error("no .idx files under {0}: the install is incomplete")]
     NoIndices(PathBuf),
 
     #[error("no entry for encoding key {}", hex(.0))]
@@ -305,11 +317,6 @@ pub enum StorageError {
         source: std::io::Error,
     },
 }
-
-fn io(path: &Path) -> impl FnOnce(std::io::Error) -> StorageError + '_ {
-    move |source| StorageError::Io { path: path.to_path_buf(), source }
-}
-
 
 #[cfg(test)]
 mod tests {
@@ -458,6 +465,14 @@ mod tests {
 
         assert!(blte_payload(b"not blte at all").is_none());
         assert!(blte_payload(b"").is_none());
+    }
+
+    #[test]
+    fn archive_numbers_past_999_read_back() {
+        assert_eq!(archive_id_of(&archive_name(1000)), Some(1000));
+        assert_eq!(archive_id_of(&archive_name(27)), Some(27));
+        assert_eq!(archive_id_of("data.27"), None);
+        assert_eq!(archive_id_of("data.0x1"), None);
     }
 
     #[test]

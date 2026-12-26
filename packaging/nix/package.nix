@@ -4,6 +4,7 @@
   pkg-config,
   udev,
   zstd,
+  pkgsCross,
   vulkan-loader,
   libGL,
   wayland,
@@ -21,22 +22,6 @@
 let
   cargoToml = lib.importTOML ../../Cargo.toml;
 
-  # dlopened at run time, not linked, so they need to be on the rpath.
-  runtimeLibs = [
-    vulkan-loader
-    libGL
-    wayland
-    libxkbcommon
-    libx11
-    libxcursor
-    libxi
-    libxrandr
-  ];
-in
-rustPlatform.buildRustPackage {
-  pname = if withGui then "lightforge" else "lightforge-cli";
-  inherit (cargoToml.workspace.package) version;
-
   src = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
@@ -53,10 +38,43 @@ rustPlatform.buildRustPackage {
     ];
   };
 
+  # Runs inside the Wine prefix and signs a game in there; compiled into both
+  # binaries. The second name is for package sets older than the first.
+  mingw = pkgsCross.mingw-msvcrt-x86_64 or pkgsCross.mingwW64;
+  gamelogin = mingw.rustPlatform.buildRustPackage {
+    pname = "lightforge-gamelogin";
+    inherit (cargoToml.workspace.package) version;
+    inherit src;
+    cargoLock.lockFile = ../../Cargo.lock;
+    cargoBuildFlags = [ "-p" "lightforge-gamelogin" ];
+    buildInputs = [ mingw.windows.pthreads ];
+    doCheck = false;
+  };
+
+  # dlopened at run time, not linked, so they need to be on the rpath.
+  runtimeLibs = [
+    vulkan-loader
+    libGL
+    wayland
+    libxkbcommon
+    libx11
+    libxcursor
+    libxi
+    libxrandr
+  ];
+in
+rustPlatform.buildRustPackage {
+  pname = if withGui then "lightforge" else "lightforge-cli";
+  inherit (cargoToml.workspace.package) version;
+
+  inherit src;
+
   cargoLock.lockFile = ../../Cargo.lock;
 
   cargoBuildFlags = lib.optionals (!withGui) [ "-p" "lightforge-cli" ];
   cargoTestFlags = lib.optionals (!withGui) [ "-p" "lightforge-core" "-p" "lightforge-cli" ];
+
+  env.LIGHTFORGE_GAMELOGIN_EXE = "${gamelogin}/bin/lightforge-gamelogin.exe";
 
   nativeBuildInputs = [ pkg-config ];
   # zstd: Nix's Rust builds set ZSTD_SYS_USE_PKG_CONFIG, so zstd-sys links

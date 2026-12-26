@@ -4,9 +4,13 @@ use super::*;
 
 /// Where this game's settings backups go, and how many it keeps.
 pub fn settings_backup(layout: &Layout, dirs: &AppDirs, code: &ProductCode) -> backup::Plan {
-    let keep = Config::load_or_default(&dirs.config_file())
-        .map_or(backup::DEFAULT_KEEP, |config| config.backup_keep);
-    backup::Plan::for_product(layout, dirs, code, keep)
+    backup::Plan::for_product(layout, dirs, code, backup_keep(dirs))
+}
+
+/// How many backups the saved config keeps: read fresh, as this runs off the
+/// update loop.
+pub fn backup_keep(dirs: &AppDirs) -> usize {
+    Config::load_or_default(&dirs.config_file()).map_or(backup::DEFAULT_KEEP, |config| config.backup_keep)
 }
 
 /// A game's settings backups, newest first.

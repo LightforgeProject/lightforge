@@ -210,23 +210,27 @@ fn scrub_wtf_names(text: &str, names: &[WtfName]) -> String {
             WtfName::Account(name) => (name, "<account>"),
             WtfName::Character(name) => (name, "<character>"),
         };
-        if name.chars().count() < MIN_NAME {
-            continue;
+        if name.chars().count() >= MIN_NAME {
+            out = replace_words(&out, name, placeholder);
         }
-        let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-        let mut kept = String::with_capacity(out.len());
-        let mut rest = out.as_str();
-        while let Some(at) = rest.find(name.as_str()) {
-            let after = &rest[at + name.len()..];
-            let whole = !word(rest[..at].chars().next_back()) && !word(after.chars().next());
-            kept.push_str(&rest[..at]);
-            kept.push_str(if whole { placeholder } else { name });
-            rest = after;
-        }
-        kept.push_str(rest);
-        out = kept;
     }
     out
+}
+
+/// `word` replaced by `with` wherever it is not part of a longer word.
+fn replace_words(text: &str, word: &str, with: &str) -> String {
+    let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(word) {
+        let after = &rest[at + word.len()..];
+        let whole = !letter(rest[..at].chars().next_back()) && !letter(after.chars().next());
+        kept.push_str(&rest[..at]);
+        kept.push_str(if whole { with } else { word });
+        rest = after;
+    }
+    kept.push_str(rest);
+    kept
 }
 
 /// Take the person's name out of a rendered bundle.
@@ -251,7 +255,7 @@ fn scrub_with(text: &str, home: Option<&Path>) -> String {
     let out = text.replace(&home.display().to_string(), "~");
 
     match home.file_name().and_then(|n| n.to_str()).filter(|n| n.len() >= MIN_NAME) {
-        Some(name) => out.replace(name, "<user>"),
+        Some(name) => replace_words(&out, name, "<user>"),
         None => out,
     }
 }
@@ -286,7 +290,8 @@ fn newest_log(install: &Path) -> Option<CrashLog> {
         };
         for entry in entries.flatten() {
             let Ok(meta) = entry.metadata() else { continue };
-            if !meta.is_file() {
+            // A minidump beside the text log is binary: no tail to show.
+            if !meta.is_file() || entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("dmp")) {
                 continue;
             }
             let Ok(modified) = meta.modified() else { continue };
@@ -434,13 +439,11 @@ pub fn log_environment() {
 }
 
 fn os_release() -> String {
-    std::fs::read_to_string("/etc/os-release")
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_owned()))
-        })
-        .unwrap_or_else(|| "unknown".to_owned())
+    let os = crate::runtime::OsRelease::read();
+    match os.pretty_name.is_empty() {
+        true => "unknown".to_owned(),
+        false => os.pretty_name,
+    }
 }
 
 fn kernel() -> String {
@@ -548,6 +551,13 @@ mod tests {
         );
         assert!(!text.contains("ann"), "name survived: {text}");
         assert_eq!(text.matches("<user>").count(), 2);
+    }
+
+    #[test]
+    fn the_account_name_inside_another_word_is_left_alone() {
+        let home = PathBuf::from("/home/ann");
+        let text = scrub_with("announce: ann signed in\n", Some(&home));
+        assert_eq!(text, "announce: <user> signed in\n");
     }
 
     #[test]

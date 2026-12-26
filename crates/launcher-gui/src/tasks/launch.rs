@@ -1,6 +1,10 @@
 //! Starting games: directly, through Battle.net, and the pre-flight before both.
 
+use lightforge_bnet::site::GameAccount;
+use lightforge_bnet::{launch, Token};
 use lightforge_core::launch::DirectLaunch;
+use lightforge_core::product::WowAccount;
+use lightforge_core::standalone;
 
 use super::*;
 
@@ -59,10 +63,7 @@ fn clear(
     downloads: &mut SharedDownloads,
 ) -> Result<lightforge_core::preflight::Report, Problem> {
     prefix().preflights.fetch_add(1, Ordering::SeqCst);
-    let report = Preflight::new(config.prefix_user.clone())
-        .with_managed(config.managed_products())
-        .keeping_client(config.keeps_battle_net(runs != Runs::BattleNet))
-        .with_background_client(config.battle_net_in_background)
+    let report = Preflight::for_launch(config, runs != Runs::BattleNet)
         .run(runner, layout, Some(code), downloads)
         .map_err(|e| Problem::of(&e))?;
     // Closed for a game under another build: it comes back after.
@@ -118,12 +119,27 @@ pub(crate) fn back_up_before_launch(layout: &Layout, code: &ProductCode) {
     }
 }
 
+/// Who a direct launch signs in as.
+#[derive(Debug, Clone)]
+pub enum Login {
+    Wow(WowAccount),
+    /// The one account a standalone game has.
+    Standalone,
+}
+
+/// [`Login`] with the token for one start.
+enum SignIn {
+    Wow(WowAccount, Token),
+    Standalone(GameAccount, Token),
+}
+
 /// What came of a direct launch.
 #[derive(Debug, Clone)]
 pub enum Started {
     /// The game is up; [`await_game_exit`] watches the rest of its session.
     /// `generation` is this launch's count in [`PrefixState::launches`].
-    Up { game: GameProcess, generation: u64, slot: u8 },
+    /// `not_signed_in` is why the game shows its own login after all.
+    Up { game: GameProcess, generation: u64, slot: u8, not_signed_in: Option<String> },
     /// It ended before it was ever seen, with this to say.
     Over(String),
 }
@@ -135,15 +151,26 @@ pub enum Started {
 ///
 /// `slot` 1 is the main client; a higher one is a multi-box client with a
 /// config of its own. `runs` is [`Runs::Game`] or, beside a client already
-/// up, [`Runs::Beside`], as its pre-flight was.
+/// up, [`Runs::Beside`], as its pre-flight was. Without its sign-in World of
+/// Warcraft still starts, to its own login screen; a standalone game has none.
 pub async fn start_game(
     config: Config,
     layout: Layout,
     code: ProductCode,
     slot: u8,
     runs: Runs,
+    login: Option<Login>,
     cleared: (Cleared, SharedDownloads),
 ) -> Result<Started, Problem> {
+    let login = match login {
+        Some(Login::Wow(account)) => Some(super::wow_token().await.map(|token| SignIn::Wow(account, token))),
+        Some(Login::Standalone) => {
+            let (account, token) = super::standalone_login(&code, config.region).await?;
+            Some(Ok(SignIn::Standalone(account, token)))
+        }
+        None => None,
+    };
+    let standalone = standalone::of(&code);
     off_runtime("game-start", move || -> Result<_, Problem> {
         let dirs = AppDirs::discover().map_err(|e| Problem::of(&e))?;
         let pin = runs.pin(&config, &layout, &code);
@@ -152,8 +179,25 @@ pub async fn start_game(
         if slot > 1 {
             planned.args = lightforge_core::multibox::prepare(&layout.wtf_dir(&code), slot).map_err(|e| Problem::of(&e))?;
         }
-        back_up_before_launch(&layout, &code);
-        let exe = &planned.exe;
+        if standalone.is_none() {
+            back_up_before_launch(&layout, &code);
+        }
+        let exe = planned.exe.clone();
+        // Held until the game is up, by when the helper has read it.
+        let (_handoff, not_signed_in) = match login.map(|login| {
+            let helper = launch::helper(dirs.data_dir())?;
+            match login? {
+                SignIn::Wow(account, token) => launch::sign_in(&mut planned, helper, &layout, &code, &account, &token),
+                SignIn::Standalone(account, token) => {
+                    launch::sign_in_other(&mut planned, helper, &layout, &code, &account, config.locale_for(&code), &token)
+                }
+            }
+        }) {
+            None => (None, None),
+            Some(Ok(handoff)) => (Some(handoff), None),
+            Some(Err(e)) if standalone.is_some() => return Err(Problem::of(&e)),
+            Some(Err(e)) => (None, Some(Problem::of(&e).message)),
+        };
         let mut launch = planned.command();
 
         let mut prefix = hold_for_spawn(&config, &layout, &code, runs, cleared)?;
@@ -171,7 +215,10 @@ pub async fn start_game(
         crate::trace::mark(format!("launch: spawned {}", exe.display()));
         let session = Instant::now();
 
-        let watch = exe.file_name().map(|n| n.to_string_lossy().into_owned());
+        let watch = match standalone {
+            Some(game) => Some(game.process().to_owned()),
+            None => exe.file_name().map(|n| n.to_string_lossy().into_owned()),
+        };
         let Some(watch) = watch else {
             return reap(child).map(Started::Over);
         };
@@ -184,7 +231,7 @@ pub async fn start_game(
                 // for every process in the prefix, which held PLAY for tens
                 // of seconds, and outlived the game by nine on a measured one.
                 reap_later(child);
-                Ok(Started::Up { game: GameProcess { pid, name: watch }, generation, slot })
+                Ok(Started::Up { game: GameProcess { pid, name: watch }, generation, slot, not_signed_in })
             }
             // Either the game was never recognisable or it went down with the
             // tree. Both make the child's own status the honest answer.

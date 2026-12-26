@@ -213,7 +213,7 @@ pub fn update_through_client(
             let _updating = updating;
             let mut prefix = hold_prefix();
             if let Some(game) = preflight::games_running(&layout).first() {
-                return Err(format!("close {} first — Battle.net has to restart for this update", game.name).into());
+                return Err(format!("close {} first: Battle.net has to restart for this update", game.name).into());
             }
             let user = &config.prefix_user;
             let runner = lone_client_runner(&config, &layout)?;
@@ -232,7 +232,7 @@ pub fn update_through_client(
             match battlenet::wait_until_ready(&layout, user, started, SIGN_IN_TIMEOUT, || preflight::client_running(&layout)) {
                 Readiness::SignedIn => {}
                 Readiness::NeedsAttention => {
-                    return Err("Battle.net needs you to sign in — press its button, then try the update again".into());
+                    return Err("Battle.net needs you to sign in: press its button, then try the update again".into());
                 }
                 Readiness::Exited => return Err("Battle.net closed before it signed in".into()),
             }
@@ -252,7 +252,7 @@ pub fn update_through_client(
                         }
                     }
                     UpdateState::NotStarted if began.elapsed() >= UPDATE_STARTS_WITHIN => {
-                        return Err("Battle.net did not start the update — open Battle.net to see why".into());
+                        return Err("Battle.net did not start the update: open Battle.net to see why".into());
                     }
                     UpdateState::NotStarted => {}
                 }
@@ -355,6 +355,20 @@ pub async fn close_background_client(config: Config, layout: Layout) -> Result<S
             true => "Battle.net closed, its own settings are back".to_owned(),
             false => "Battle.net closed".to_owned(),
         })
+    })
+    .await
+    .map_err(|e| Problem::of(&e))?
+}
+
+/// Remove the client from the prefix, closing it first. The bytes it freed.
+pub async fn uninstall_battle_net(config: Config, layout: Layout) -> Result<u64, Problem> {
+    tokio::task::spawn_blocking(move || {
+        let _prefix = hold_prefix();
+        // With a game up the uninstall names it and refuses.
+        if !preflight::scan(&layout).is_empty() && preflight::games_running(&layout).is_empty() {
+            Live { config: &config, layout: &layout }.quit()?;
+        }
+        lightforge_core::setup::uninstall_battle_net(&layout).map_err(|e| Problem::of(&e))
     })
     .await
     .map_err(|e| Problem::of(&e))?

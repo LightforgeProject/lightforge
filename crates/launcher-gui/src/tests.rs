@@ -60,20 +60,28 @@ fn a_curseforge_file_name_shows_as_its_version() {
 
 #[test]
 fn the_handoff_button_only_promises_what_is_known() {
-    let act = |family: bool, installed: bool| match (family, installed) {
-        (false, _) => HandoffAct::OpenClient,
-        (true, true) => HandoffAct::Play,
-        (true, false) => HandoffAct::Install,
-    };
+    let (mut app, _scratch) = test_app();
+    let hearthstone = ProductCode::Custom("hs_beta".into());
+    app.selected = Choice { code: hearthstone.clone(), label: "Hearthstone".to_owned() };
+    assert_eq!(app.handoff_act(), HandoffAct::Install);
 
-    assert_eq!(act(true, true), HandoffAct::Play);
-    assert_eq!(act(true, false), HandoffAct::Install);
+    app.installed_versions.insert("hs_beta".to_owned(), "33.2.0".to_owned());
+    assert_eq!(app.handoff_act(), HandoffAct::Play);
+
+    app.latest_build = Some((hearthstone, "33.4.0".to_owned()));
+    assert_eq!(app.handoff_act(), HandoffAct::Update, "Agent records an older build than the CDN's");
+
     // No family means no tile can be named, installed or not: the client
     // resolves an unknown one to Warcraft III, so neither Play nor
     // Install would be true.
-    assert_eq!(act(false, true), HandoffAct::OpenClient);
-    assert_eq!(act(false, false), HandoffAct::OpenClient);
+    app.selected = Choice { code: ProductCode::Custom("zz_unknown".into()), label: "Unknown".to_owned() };
+    assert_eq!(app.handoff_act(), HandoffAct::OpenClient);
+    app.installed_versions.insert("zz_unknown".to_owned(), "1.0".to_owned());
+    assert_eq!(app.handoff_act(), HandoffAct::OpenClient);
+}
 
+#[test]
+fn a_handoff_act_draws_and_does_what_it_says() {
     // Label, colour and message agree, which is the reason for the type.
     assert_eq!(HandoffAct::Play.label(), "Play via Battle.net");
     assert_eq!(HandoffAct::Install.label(), "Install via Battle.net");
@@ -122,7 +130,7 @@ fn the_hints_need_all_three_modifiers() {
     assert!(!chord("g", all), "another letter is not the chord");
 }
 
-/// A band wide enough for four 54pt tiles and their gaps.
+/// A band wide enough for `tiles` tiles 54pt wide and their gaps.
 fn room_for(tiles: usize) -> f32 {
     54.0 * tiles as f32 + theme::SM * tiles.saturating_sub(1) as f32
 }
@@ -164,13 +172,22 @@ fn a_band_with_almost_no_room_still_shows_the_selected_game() {
 }
 
 #[test]
-fn a_wide_name_tile_costs_more_of_the_band_than_an_icon() {
-    // Not a layout assertion, just that the estimate scales with the
-    // name, since that is what keeps a long label from being cut off.
+fn a_tile_too_wide_for_the_room_left_hides_it_and_those_after_it() {
     let widths = [54.0, 200.0, 54.0];
     let (shown, hidden) = divide_strip(&widths, 0, room_for(4));
     assert_eq!(shown, vec![0], "the wide tile does not fit beside the first");
     assert_eq!(hidden, vec![1, 2]);
+}
+
+#[test]
+fn a_tile_without_art_is_as_wide_as_its_name() {
+    let (mut app, _scratch) = test_app();
+    let line = ProductLine::ClassicEra;
+    let named = app.tile_width(&line);
+    app.icons.insert(ProductCode::ClassicEra, tasks::Mark { path: "era.png".into(), handle: gear_icon() });
+    let icon = app.tile_width(&line);
+    assert_eq!(icon, theme::tile() + theme::SM * 2.0);
+    assert!(named > icon, "\"{}\" needs more than an icon's width", app.name_of(&line));
 }
 
 fn planned(remaining: u64, stored: u64) -> TransferState {
@@ -312,6 +329,7 @@ fn a_game_on_an_absent_drive_is_held_rather_than_played_or_downloaded() {
         version: Some("11.2.7.65000".to_owned()),
         executable: Some(PathBuf::from("/nowhere/Wow.exe")),
         store_files: 12,
+        standalone: false,
         staged: None,
         portal: None,
     };
@@ -639,7 +657,7 @@ fn removing_a_game_takes_its_ptr_and_beta_with_it() {
     );
     // Only the save complains, and only because this harness has no
     // config directory, the removal itself was not refused.
-    assert_ne!(app.error.as_ref().map(|e| e.message.as_str()), Some("that is the only game left — add another first"));
+    assert_ne!(app.error.as_ref().map(|e| e.message.as_str()), Some("that is the only game left: add another first"));
 }
 
 /// The header cannot be emptied, and a line is now the unit, so the last
@@ -666,7 +684,7 @@ fn the_last_line_cannot_be_removed_even_with_its_branches_tracked() {
     let _ = app.update(Message::RemoveProduct(ProductCode::ClassicEra));
 
     assert_eq!(app.choices.len(), 2, "the only line was removed");
-    assert_eq!(app.error.as_ref().map(|e| e.message.as_str()), Some("that is the only game left — add another first"));
+    assert_eq!(app.error.as_ref().map(|e| e.message.as_str()), Some("that is the only game left: add another first"));
 }
 
 /// A game opened from Add a game is shown, not tracked, and survives the
@@ -1022,7 +1040,7 @@ fn a_download_a_launch_paused_is_restarted_when_the_game_exits() {
     let _ = app.update(Message::Downloaded(code.clone(), stopped(true)));
     assert!(matches!(app.queue[0].stage, Stage::Paused(_)));
 
-    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1 })));
+    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1, not_signed_in: None })));
     assert!(matches!(app.queue[0].stage, Stage::Paused(_)), "not while the game runs");
     let _ = app.update(Message::GameExited(code, 1, Ok("exited".to_owned())));
     assert!(
@@ -1040,6 +1058,20 @@ fn closing_waits_for_a_repair_to_finish() {
 
     let _ = app.update(Message::CloseRequested(iced::window::Id::unique()));
     assert!(app.closing.is_some());
+}
+
+#[test]
+fn closing_waits_for_a_prefix_move_then_closes() {
+    let (mut app, _scratch) = test_app();
+    app.dirs = None;
+    app.queue.clear();
+    app.prefix_moving = true;
+
+    let _ = app.update(Message::CloseRequested(iced::window::Id::unique()));
+    assert!(app.closing.is_some());
+
+    let _ = app.update(Message::PrefixPlaced(Err("copy failed".to_owned())));
+    assert!(app.closing.is_none());
 }
 
 #[test]
@@ -1209,21 +1241,21 @@ fn byte_readouts_survive_an_unknown_total() {
     assert!(bytes_of(0, 1024 * 1024 * 1024).ends_with("of 1.00 GiB"));
 }
 
-fn update_notice_app() -> Lightforge {
-    let (mut app, _scratch) = test_app();
+fn update_notice_app() -> (Lightforge, tempfile::TempDir) {
+    let (mut app, scratch) = test_app();
     app.dirs = None;
     app.update_notice = Some(lightforge_core::update::Available {
         current: "1.0.0-beta.6".to_owned(),
         latest: "1.0.0-beta.7".to_owned(),
         url: lightforge_core::update::RELEASES_PAGE.to_owned(),
     });
-    app
+    (app, scratch)
 }
 
 #[test]
-fn the_update_card_draws_for_every_route_and_stage() {
+fn the_update_card_builds_for_every_route_and_stage_without_panicking() {
     use lightforge_core::upgrade::Origin;
-    let mut app = update_notice_app();
+    let (mut app, _scratch) = update_notice_app();
     let available = app.update_notice.clone().unwrap();
     let origins = [
         Origin::Installer { bin_dir: "/home/u/.local/bin".into() },
@@ -1343,7 +1375,7 @@ fn the_check_button_says_what_it_found() {
 
 #[test]
 fn the_update_notice_stays_while_files_are_being_replaced() {
-    let mut app = update_notice_app();
+    let (mut app, _scratch) = update_notice_app();
     app.upgrade = Some(Upgrade { stage: UpgradeStage::Fetching, rx: None, sample: (0, None) });
     let _ = app.update(Message::DismissUpdate);
     assert!(app.update_notice.is_some(), "closed halfway through an update");
@@ -1360,7 +1392,7 @@ fn a_package_manager_replacing_the_binary_ends_the_wait() {
     let exe = dir.join("lightforge-gui");
     std::fs::write(&exe, "old").unwrap();
 
-    let mut app = update_notice_app();
+    let (mut app, _scratch) = update_notice_app();
     app.exe = Some(exe.clone());
     let stamp = tasks::upgrade::stamp(&exe);
     app.upgrade = Some(Upgrade {
@@ -1430,7 +1462,7 @@ fn stop_asks_first_and_play_comes_back_when_the_game_is_gone() {
     // A launch of ours, and its game seen in the prefix.
     app.busy = true;
     app.launching = Some(code.clone());
-    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1 })));
+    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1, not_signed_in: None })));
     assert!(app.session(&code).is_some() && !app.busy && app.launching.is_none());
     let _ = app.update(Message::AskStopGame);
     assert!(app.stop_dialog.is_some());
@@ -1464,7 +1496,7 @@ fn a_second_game_starts_while_the_first_one_runs() {
     app.selected.code = first.clone();
     app.busy = true;
     app.launching = Some(first.clone());
-    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1 })));
+    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1, not_signed_in: None })));
     assert!(!app.busy, "the launcher is free while the first game runs");
 
     // STOP belongs to the running game's tile, not to every tile.
@@ -1474,7 +1506,7 @@ fn a_second_game_starts_while_the_first_one_runs() {
 
     app.busy = true;
     app.launching = Some(second.clone());
-    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(2), generation: 2, slot: 1 })));
+    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(2), generation: 2, slot: 1, not_signed_in: None })));
     assert_eq!(app.playing.len(), 2);
 
     // One exiting leaves the other's session alone.
@@ -1494,7 +1526,7 @@ fn multibox_clients_of_one_game_are_tracked_and_stopped_apart() {
     for (pid, slot) in [(1, 1), (2, 2)] {
         app.busy = true;
         app.launching = Some(code.clone());
-        let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(pid), generation: pid.into(), slot })));
+        let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(pid), generation: pid.into(), slot, not_signed_in: None })));
     }
     assert_eq!(app.sessions(&code).count(), 2);
     let _ = app.view();
@@ -1516,7 +1548,7 @@ fn stop_ends_every_multibox_client_of_the_game() {
     app.config.product_mut(&code).unwrap().profile.multibox = Some(3);
     for (pid, slot) in [(1, 1), (2, 2), (3, 3)] {
         app.launching = Some(code.clone());
-        let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(pid), generation: pid.into(), slot })));
+        let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(pid), generation: pid.into(), slot, not_signed_in: None })));
     }
 
     let _ = app.update(Message::AskStopGame);
@@ -1539,7 +1571,7 @@ fn multibox_play_starts_the_next_client_once_one_is_up() {
     app.launching = Some(code.clone());
     app.more_clients = 1;
 
-    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1 })));
+    let _ = app.update(Message::GameStarted(Ok(tasks::Started::Up { game: game(1), generation: 1, slot: 1, not_signed_in: None })));
 
     assert_eq!(app.more_clients, 0);
     assert_eq!(app.launching.as_ref(), Some(&code), "the second client's pre-flight is under way");
@@ -1593,12 +1625,36 @@ fn env_edits_are_saved_once_typing_pauses_not_per_keystroke() {
     assert_eq!(app.config.battle_net_tweaks.env.get("DXVK_HUD").map(String::as_str), Some("1"), "in effect at once");
     assert!(!dirs.config_file().exists(), "nothing written while typing");
 
-    let _ = app.update(Message::EnvSettled(1));
+    let _ = app.update(Message::TypingPaused(1));
     assert!(!dirs.config_file().exists(), "a pause after an older keystroke saves nothing");
 
-    let _ = app.update(Message::EnvSettled(app.env_edits));
+    let _ = app.update(Message::TypingPaused(app.typed_edits));
     let saved = Config::load_or_default(&dirs.config_file()).unwrap();
     assert_eq!(saved.battle_net_tweaks.env.get("DXVK_HUD").map(String::as_str), Some("1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_typed_speed_limit_paces_at_once_and_is_saved_once_typing_pauses() {
+    let dir = std::env::temp_dir().join(format!("lightforge-limitsave-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dirs = AppDirs::with_dirs(dir.join("config"), dir.join("cache"), dir.join("data"));
+    std::fs::create_dir_all(dirs.config_dir()).unwrap();
+
+    let (mut app, _scratch) = test_app();
+    app.dirs = Some(dirs.clone());
+    app.config_error = None;
+
+    for value in ["1", "12"] {
+        let _ = app.update(Message::DownloadLimitChanged(value.to_owned()));
+    }
+    assert_eq!(app.download_limit.bytes_per_second(), app.config.download_limit_bytes(), "a running download follows");
+    assert!(app.download_limit.bytes_per_second() > 0);
+    assert!(!dirs.config_file().exists(), "nothing written while typing");
+
+    let _ = app.update(Message::TypingPaused(app.typed_edits));
+    let saved = Config::load_or_default(&dirs.config_file()).unwrap();
+    assert_eq!(saved.download_limit_mbps, Some(12));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1644,7 +1700,7 @@ fn launch_options_are_the_shown_games_and_saved_once_typing_pauses() {
     }
     assert!(!dirs.config_file().exists(), "nothing written while typing");
 
-    let _ = app.update(Message::EnvSettled(app.env_edits));
+    let _ = app.update(Message::TypingPaused(app.typed_edits));
     let saved = Config::load_or_default(&dirs.config_file()).unwrap();
     assert_eq!(saved.product(&shown).unwrap().profile.launch_options, "~/.local/bin/wow.sh %command%");
     assert!(
@@ -1676,6 +1732,7 @@ fn a_pre_download_leaves_play_alone() {
         version: Some("11.2.7.65000".to_owned()),
         executable: Some(PathBuf::from("/nowhere/Wow.exe")),
         store_files: 12,
+        standalone: false,
         staged: None,
         portal: None,
     };
@@ -1756,7 +1813,7 @@ fn a_committed_copy_points_the_config_at_the_new_library_first() {
 /// addon of the moved game as unmanaged.
 #[test]
 fn a_committed_copy_takes_the_addon_ledger_along() {
-    use lightforge_core::addons::{manage, Ledger};
+    use lightforge_core::addons::Ledger;
 
     let (mut app, scratch) = test_app();
     app.track_selected();
@@ -1768,14 +1825,14 @@ fn a_committed_copy_takes_the_addon_ledger_along() {
     app.config.product_mut(&code).unwrap().profile.library = Some(move_.from.id.clone());
     app.rebuild_layout();
     let data = app.dirs.as_ref().unwrap().data_dir().to_path_buf();
-    let before = manage::ledger_path(&data, &app.layout.addons_dir(&code), &code);
+    let before = Ledger::path_for(&data, &app.layout.addons_dir(&code), &code);
     Ledger::default().save(&before).unwrap();
     app.moving = Some(move_);
 
     let _ = app.update(Message::GameCopied(code.clone(), Ok(lightforge_core::migrate::Moved::Copied { files: 1, bytes: 1 })));
 
     assert!(!before.exists());
-    assert!(manage::ledger_path(&data, &app.layout.addons_dir(&code), &code).is_file());
+    assert!(Ledger::path_for(&data, &app.layout.addons_dir(&code), &code).is_file());
 }
 
 /// Releasing now would delete the copy the config on disk still points at.
@@ -2323,7 +2380,7 @@ fn a_settings_report_keeps_env_flags_and_hides_the_rest() {
     ]
     .into();
 
-    let sent = app.report_attachment(report::Category::Settings);
+    let sent = app.settings_attachment();
 
     assert!(sent.contains("DXVK_HUD = \"fps\""), "{sent}");
     assert!(sent.contains("API_TOKEN = \"(hidden)\""), "{sent}");
@@ -2546,6 +2603,7 @@ fn seamless_and_playable(registered: bool) -> (Lightforge, tempfile::TempDir, Pr
         version: Some("11.2.7.65000".to_owned()),
         executable: Some(PathBuf::from("/nowhere/Wow.exe")),
         store_files: 12,
+        standalone: false,
         staged: None,
         portal: None,
     };
@@ -2626,6 +2684,29 @@ fn a_store_without_the_textures_shows_no_texture_row() {
 }
 
 #[test]
+fn a_texture_plan_for_another_game_is_dropped() {
+    let (mut app, _scratch) = test_app();
+    let _ = app.update(Message::OpenGameSettings);
+    let _ = app.update(Message::DeleteTextures);
+    let other = ProductCode::ClassicEra;
+    assert_ne!(other, app.selected.code);
+
+    let _ = app.update(Message::OptionalPlanned(other, Err("listing failed".to_owned())));
+
+    let settings = app.game_settings.as_ref().expect("still open");
+    assert!(matches!(settings.textures, TexturesStep::Planning));
+    assert!(settings.note.is_none());
+}
+
+#[test]
+fn deleting_textures_holds_the_store_after_the_popup_closes() {
+    let (mut app, _scratch) = test_app();
+    app.removing_textures = Some(app.selected.code.clone());
+    let _ = app.update(Message::CloseGameSettings);
+    assert_eq!(app.store_writer(), Some("deleting the textures"));
+}
+
+#[test]
 fn another_client_joins_the_build_serving_the_prefix() {
     let (mut app, _scratch) = test_app();
     let code = app.selected.code.clone();
@@ -2691,4 +2772,584 @@ fn the_update_on_play_switch_is_saved_for_the_cli() {
 
     assert!(Config::load_or_default(&dirs.config_file()).unwrap().update_on_play);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn search_reply(query: &str) -> Box<addonwork::SearchOutcome> {
+    Box::new(addonwork::SearchOutcome { query: query.to_owned(), problems: vec!["late".to_owned()], ..Default::default() })
+}
+
+#[test]
+fn a_search_reply_for_an_older_query_runs_the_newer_one() {
+    let (mut app, _scratch) = test_app();
+    app.addon_tab = AddonTab::Browse;
+    app.search_input = "bigwigs".to_owned();
+    app.searching = true;
+
+    let _ = app.update(Message::SearchDone(app.selected.code.clone(), search_reply("big")));
+
+    assert!(app.search.problems.is_empty(), "the old reply is not shown");
+    assert!(app.searching, "the typed query was asked");
+}
+
+#[test]
+fn a_search_reply_for_another_game_is_not_shown() {
+    let (mut app, _scratch) = test_app();
+    app.addon_tab = AddonTab::Browse;
+    let other = ProductCode::ClassicEra;
+    assert_ne!(other, app.selected.code);
+
+    let _ = app.update(Message::SearchDone(other, search_reply("")));
+
+    assert!(app.search.problems.is_empty());
+}
+
+#[test]
+fn an_older_refresh_landing_last_is_dropped() {
+    let (mut app, _scratch) = test_app();
+    let code = app.selected.code.clone();
+    let answer = |version: &str| {
+        Box::new(tasks::Refreshed {
+            local: lightforge_core::state::Local { version: Some(version.to_owned()), ..Default::default() },
+            remote: None,
+            bgdl: None,
+            offline: None,
+        })
+    };
+    let _ = app.reload(code.clone());
+    let older = app.refreshes;
+    let _ = app.reload(code.clone());
+    let newer = app.refreshes;
+
+    let _ = app.update(Message::Refreshed(code.clone(), newer, answer("1.15.9.70000")));
+    let _ = app.update(Message::Refreshed(code, older, answer("1.15.8.60000")));
+    assert_eq!(app.local.version.as_deref(), Some("1.15.9.70000"));
+}
+
+fn wow_account(name: &str, region: &str) -> WowAccount {
+    WowAccount { name: name.into(), region: region.into() }
+}
+
+#[test]
+fn the_own_sign_in_stays_off_until_its_warning_is_accepted() {
+    let (mut app, _scratch) = test_app();
+    let _ = app.update(Message::OwnLogin(true));
+    assert!(matches!(app.top_dialog(), Some(Dialog::OwnLoginRisk)));
+    assert!(!app.config.own_login);
+    let _ = app.update(Message::OwnLoginDecline);
+    assert!(app.top_dialog().is_none() && !app.config.own_login);
+
+    let _ = app.update(Message::OwnLogin(true));
+    let _ = app.update(Message::OwnLoginAccept);
+    assert!(app.top_dialog().is_none() && app.config.own_login);
+}
+
+#[test]
+fn switching_the_own_sign_in_off_forgets_the_accounts() {
+    let (mut app, _scratch) = test_app();
+    app.config.own_login = true;
+    app.config.wow_accounts = vec![wow_account("WoW1", "EU"), wow_account("WoW2", "EU")];
+    let _ = app.update(Message::WowAccountPicked(wow_account("WoW2", "EU")));
+    assert!(app.config.products.iter().any(|p| p.profile.wow_account.is_some()));
+
+    let _ = app.update(Message::OwnLogin(false));
+    assert!(!app.config.own_login && app.config.wow_accounts.is_empty());
+    assert!(app.config.products.iter().all(|p| p.profile.wow_account.is_none()));
+}
+
+#[test]
+fn an_answer_to_a_cancelled_sign_in_changes_nothing() {
+    let (mut app, _scratch) = test_app();
+    app.config.own_login = true;
+    let _ = app.update(Message::AccountSignIn(lightforge_bnet::Method::DefaultBrowser));
+    let _ = app.update(Message::AccountSignInCancel);
+    let _ = app.update(Message::AccountSignedIn(Ok(())));
+    assert!(matches!(app.account, Account::Checking));
+}
+
+/// Signed in with the accounts a real one had: two in the EU, one for PTR.
+fn signed_in_app() -> (Lightforge, tempfile::TempDir) {
+    let (mut app, scratch) = test_app();
+    app.config.own_login = true;
+    app.account = Account::SignedIn;
+    app.config.wow_accounts = vec![wow_account("WoW1", "EU"), wow_account("WoW2", "EU"), wow_account("WoW1", "PTR")];
+    (app, scratch)
+}
+
+#[test]
+fn the_account_picker_offers_only_what_the_game_can_use() {
+    let (mut app, _scratch) = signed_in_app();
+    app.config.wow_accounts.push(wow_account("WoW1", "US"));
+    app.local.portal = Some(lightforge_core::portal::Portal::Eu);
+    let (accounts, picked) = app.account_picker().unwrap();
+    assert_eq!(accounts, [wow_account("WoW1", "EU"), wow_account("WoW2", "EU")]);
+    assert!(picked.is_none());
+
+    app.config.wow_accounts.remove(1);
+    assert!(app.account_picker().is_none(), "one left is no choice");
+    app.config.own_login = false;
+    assert!(app.account_picker().is_none());
+}
+
+#[test]
+fn play_signs_in_on_the_picked_account_and_never_guesses() {
+    let (mut app, _scratch) = signed_in_app();
+    let retail = ProductCode::Retail;
+    assert!(app.login_for(&retail).is_err());
+    let _ = app.preflight_for(Launch::Game, retail.clone());
+    assert!(app.error.is_some() && !app.busy, "nothing starts before the account is picked");
+
+    app.config.product_mut(&retail).unwrap().profile.wow_account = Some(wow_account("WoW2", "EU"));
+    assert_eq!(app.login_for(&retail), Ok(Some(wow_account("WoW2", "EU"))));
+    assert_eq!(app.login_for(&ProductCode::Ptr), Ok(Some(wow_account("WoW1", "PTR"))));
+}
+
+#[test]
+fn play_leaves_the_login_to_the_game_when_nobody_is_signed_in() {
+    let (mut app, _scratch) = signed_in_app();
+    app.account = Account::SignedOut;
+    assert_eq!(app.login_for(&ProductCode::Retail), Ok(None));
+}
+
+#[test]
+fn an_account_already_playing_is_not_signed_in_twice() {
+    let (mut app, _scratch) = signed_in_app();
+    let retail = ProductCode::Retail;
+    app.config.product_mut(&retail).unwrap().profile.wow_account = Some(wow_account("WoW1", "EU"));
+    app.playing.push(Session { code: retail.clone(), game: game(1), slot: 1, stopping: false });
+    assert_eq!(app.login_for(&retail), Ok(None));
+}
+
+#[test]
+fn the_own_sign_in_switches_seamless_mode_off() {
+    let (mut app, _scratch) = test_app();
+    app.config.battle_net_in_background = true;
+    let _ = app.update(Message::OwnLogin(true));
+    assert!(app.config.battle_net_in_background, "not before the warning is accepted");
+    let _ = app.update(Message::OwnLoginAccept);
+    assert!(app.config.own_login && !app.config.battle_net_in_background);
+    assert!(app.mode_restart.is_none());
+}
+
+#[test]
+fn a_game_that_could_not_be_signed_in_still_runs_and_says_why() {
+    let (mut app, _scratch) = signed_in_app();
+    app.launching = Some(ProductCode::Retail);
+    let up = tasks::Started::Up {
+        game: game(1),
+        generation: 1,
+        slot: 1,
+        not_signed_in: Some("the keyring is locked".into()),
+    };
+    let _ = app.update(Message::GameStarted(Ok(up)));
+    assert!(app.session(&ProductCode::Retail).is_some());
+    assert!(app.error.as_ref().unwrap().message.contains("the keyring is locked"));
+}
+
+#[test]
+fn the_sign_in_is_renewed_only_while_signed_in_and_not_playing() {
+    let (mut app, _scratch) = signed_in_app();
+    assert_eq!(app.update(Message::AccountRefresh).units(), 1);
+    app.launching = Some(ProductCode::Retail);
+    assert_eq!(app.update(Message::AccountRefresh).units(), 0);
+    app.launching = None;
+    app.account = Account::SignedOut;
+    assert_eq!(app.update(Message::AccountRefresh).units(), 0);
+}
+
+#[test]
+fn a_first_sign_in_offers_to_uninstall_the_client() {
+    let (mut app, _scratch) = test_app();
+    app.config.own_login = true;
+    app.setup = Some(setup_status(&app, true, true));
+    let _ = app.update(Message::AccountSignIn(lightforge_bnet::Method::DefaultBrowser));
+    let _ = app.update(Message::AccountSignedIn(Err("cancelled".into())));
+    assert!(app.uninstall_client_dialog.is_none(), "a failed sign-in still needs the client");
+
+    let _ = app.update(Message::AccountSignIn(lightforge_bnet::Method::DefaultBrowser));
+    let _ = app.update(Message::AccountSignedIn(Ok(())));
+    assert!(matches!(app.top_dialog(), Some(Dialog::UninstallClient(_))));
+    let _ = app.update(Message::UninstallClientDismiss);
+    assert!(app.top_dialog().is_none() && !app.config.battle_net_declined);
+}
+
+#[test]
+fn no_client_means_no_question_about_it() {
+    let (mut app, _scratch) = test_app();
+    app.config.own_login = true;
+    app.setup = Some(setup_status(&app, true, false));
+    let _ = app.update(Message::AccountSignIn(lightforge_bnet::Method::DefaultBrowser));
+    let _ = app.update(Message::AccountSignedIn(Ok(())));
+    assert!(app.uninstall_client_dialog.is_none());
+}
+
+#[test]
+fn the_uninstall_offer_names_the_games_it_strands() {
+    let (mut app, _scratch) = signed_in_app();
+    app.config.products.push(lightforge_core::Product::new("rtro".to_owned().into(), "Blizzard Arcade Collection"));
+    for code in ["rtro", "wow"] {
+        app.installed_versions.insert(code.to_owned(), "1.0".to_owned());
+    }
+    let _ = app.update(Message::AskUninstallClient);
+    assert_eq!(app.uninstall_client_dialog.as_ref().unwrap().games, ["Blizzard Arcade Collection"]);
+}
+
+#[test]
+fn an_uninstall_under_way_cannot_be_dismissed_and_holds_the_store() {
+    let (mut app, _scratch) = signed_in_app();
+    let _ = app.update(Message::AskUninstallClient);
+    let _ = app.update(Message::UninstallClientConfirm);
+    let _ = app.update(Message::UninstallClientDismiss);
+    assert!(app.uninstall_client_dialog.is_some());
+    assert!(app.store_writer().is_some());
+
+    let _ = app.update(Message::ClientUninstalled(Ok(2_000_000_000)));
+    assert!(app.uninstall_client_dialog.is_none());
+    assert!(app.config.battle_net_declined, "setup does not ask for it back");
+}
+
+#[test]
+fn a_failed_uninstall_keeps_the_client_wanted() {
+    let (mut app, _scratch) = signed_in_app();
+    let _ = app.update(Message::AskUninstallClient);
+    let _ = app.update(Message::UninstallClientConfirm);
+    let _ = app.update(Message::ClientUninstalled(Err("Wow.exe is running".into())));
+    assert!(app.uninstall_client_dialog.is_none() && app.error.is_some());
+    assert!(!app.config.battle_net_declined);
+}
+
+#[test]
+fn the_clients_settings_go_while_the_own_sign_in_is_on() {
+    let (mut app, _scratch) = test_app();
+    assert!(app.settings_tabs().any(|tab| tab == SettingsTab::BattleNet));
+    app.config.own_login = true;
+    assert!(app.settings_tabs().all(|tab| tab != SettingsTab::BattleNet));
+    assert!(app.settings_tabs().any(|tab| tab == SettingsTab::Account));
+}
+
+#[test]
+fn the_games_read_from_the_account_are_kept_until_sign_out() {
+    let (mut app, _scratch) = signed_in_app();
+    let _ = app.update(Message::AccountRead);
+    let games = tasks::AccountGames { wow_accounts: Vec::new(), owned: vec!["Fen".into()] };
+    let _ = app.update(Message::AccountsRead(Ok(Some(games))));
+    assert_eq!(app.config.owned_games, Some(vec!["Fen".to_owned()]));
+
+    let _ = app.update(Message::AccountSignOut);
+    assert_eq!(app.config.owned_games, None);
+}
+
+#[test]
+fn battle_net_is_asked_before_the_download_of_a_paid_game_the_account_does_not_list() {
+    let (mut app, _scratch) = signed_in_app();
+    let code = |code: &str| ProductCode::from(code.to_owned());
+    app.config.owned_games = Some(vec!["OSI".into()]);
+    assert!(app.may_not_own(&code("fenris")));
+    assert!(!app.may_not_own(&code("osi")) && !app.may_not_own(&code("hsb")) && !app.may_not_own(&ProductCode::Retail));
+    app.client_up = true;
+    assert!(!app.may_not_own(&code("fenris")), "asking would sign the client out");
+}
+
+#[test]
+fn a_game_under_two_codes_is_listed_once_as_the_one_already_added() {
+    let (mut app, _scratch) = test_app();
+    let entry = |code: &str| {
+        let code = ProductCode::from(code.to_owned());
+        CatalogEntry {
+            label: "Hearthstone".into(),
+            line: code.line(),
+            branch: code.branch(),
+            kind: Kind::HandOff,
+            code,
+        }
+    };
+    app.catalog = Catalog::with(["hsb", "hs_beta"].map(entry));
+    let listed = |app: &Lightforge| -> Vec<String> {
+        app.other_games().iter().filter(|e| e.label == "Hearthstone").map(|e| e.code.to_string()).collect()
+    };
+    assert_eq!(listed(&app), ["hsb"]);
+    let _ = app.update(Message::AddProduct(ProductCode::from("hs_beta".to_owned())));
+    assert_eq!(listed(&app), ["hs_beta"]);
+}
+
+/// Signed in, with a catalogue that has Game Pass games in it.
+fn games_app() -> (Lightforge, tempfile::TempDir) {
+    let (mut app, scratch) = signed_in_app();
+    let json = r#"{"schema": 2,
+        "products": {"osi": {"label": "Diablo II: Resurrected", "game_pass": true}},
+        "unsupported": {"aqua": {"label": "Avowed", "game_pass": true}, "W2": {"label": "Warcraft II"}}}"#;
+    app.manifest = Some(Arc::new(Manifest::parse(json.as_bytes()).unwrap()));
+    app.refresh_catalog();
+    app.config.owned_games = Some(vec!["WoW".into(), "OSI".into()]);
+    (app, scratch)
+}
+
+fn codes(games: &[crate::view::games::Listed]) -> Vec<&str> {
+    games.iter().map(|game| game.code.as_str()).collect()
+}
+
+#[test]
+fn the_games_page_keeps_what_lightforge_cannot_install_apart() {
+    let (app, _scratch) = games_app();
+    let games = app.games();
+    assert!(codes(&games.warcraft).contains(&"wow"));
+    assert_eq!(codes(&games.others)[0], "osi", "owned first");
+    let blocked = codes(&games.blocked);
+    assert!(["aqua", "W2"].iter().all(|code| blocked.contains(code)));
+    assert!(games.others.iter().all(|game| game.blocked.is_none()));
+}
+
+#[test]
+fn the_games_page_narrows_to_the_account_and_to_game_pass() {
+    let (mut app, _scratch) = games_app();
+    let _ = app.update(Message::GamesFilter(GamesFilter::Mine));
+    let games = app.games();
+    assert!(codes(&games.warcraft).contains(&"wow"));
+    assert_eq!((codes(&games.others), codes(&games.blocked)), (vec!["osi"], vec![]));
+
+    let _ = app.update(Message::GamesFilter(GamesFilter::GamePass));
+    let games = app.games();
+    assert!(games.warcraft.is_empty());
+    assert_eq!((codes(&games.others), codes(&games.blocked)), (vec!["osi"], vec!["aqua"]));
+}
+
+#[test]
+fn battle_net_keeps_its_own_games_on_the_games_page() {
+    let (mut app, _scratch) = games_app();
+    app.config.own_login = false;
+    app.config.battle_net_declined = false;
+    app.refresh_catalog();
+    assert!(codes(&app.games().others).contains(&"pro"));
+    app.config.battle_net_declined = true;
+    assert!(app.games().others.is_empty());
+}
+
+fn osi() -> ProductCode {
+    ProductCode::from("osi".to_owned())
+}
+
+fn w1r() -> ProductCode {
+    ProductCode::from("w1r".to_owned())
+}
+
+#[test]
+fn warcraft_1_is_ours_only_while_lightforge_signs_in_itself() {
+    let (mut app, _scratch) = signed_in_app();
+    assert_eq!(app.kind_of(&w1r()), Kind::Standalone);
+    app.config.own_login = false;
+    assert_eq!(app.kind_of(&w1r()), Kind::HandOff);
+    app.config.own_login = true;
+    assert_eq!(app.kind_of(&ProductCode::Retail), Kind::Managed);
+}
+
+#[test]
+fn a_hearthstone_tile_from_battle_net_becomes_ours_with_the_switch() {
+    let (mut app, _scratch) = signed_in_app();
+    let code = |code: &str| ProductCode::from(code.to_owned());
+    app.config.own_login = false;
+    app.known_codes = vec!["hs_beta".into()];
+    let json = r#"{"schema": 2, "products": {"hs_beta": {"label": "Hearthstone"}, "hsb": {"label": "Hearthstone"}}}"#;
+    app.manifest = Some(Arc::new(Manifest::parse(json.as_bytes()).unwrap()));
+    app.refresh_catalog();
+    let _ = app.update(Message::AddProduct(code("hs_beta")));
+    app.selected = Choice { code: code("hs_beta"), label: "Hearthstone".into() };
+
+    let _ = app.update(Message::OwnLoginAccept);
+    assert_eq!(app.selected.code, code("hsb"));
+    assert_eq!(app.kind_of(&app.selected.code), Kind::Standalone);
+    assert!(app.choices.iter().any(|c| c.code == code("hsb")) && !app.choices.iter().any(|c| c.code == code("hs_beta")));
+    assert!(app.catalog.get(&code("hsb")).is_some() && app.catalog.get(&code("hs_beta")).is_none());
+    assert_eq!(app.catalog.line_of(&code("hsb")), code("hsb").line(), "the tile's icon is looked up by its line");
+}
+
+#[test]
+fn warcraft_1_does_not_start_signed_out() {
+    let (mut app, _scratch) = signed_in_app();
+    let _ = app.update(Message::AddProduct(w1r()));
+    app.selected = Choice { code: w1r(), label: "Warcraft I: Remastered".into() };
+    app.account = Account::SignedOut;
+    let _ = app.preflight(Launch::Game);
+    assert!(!app.busy);
+    assert!(app.error.as_ref().unwrap().message.contains("sign in under Settings"));
+
+    app.account = Account::SignedIn;
+    assert!(matches!(app.sign_in_for(&w1r()), Ok(Some(tasks::Login::Standalone))));
+}
+
+#[test]
+fn warcraft_1_installs_beside_world_of_warcraft_not_into_it() {
+    let (app, _scratch) = signed_in_app();
+    let targets = app.install_targets(&w1r());
+    assert!(targets.iter().all(|t| t.install.ends_with("Warcraft I Remastered") && !t.shares));
+}
+
+#[tokio::test]
+async fn giving_up_or_removing_a_standalone_game_leaves_world_of_warcraft_alone() {
+    let (app, _scratch) = signed_in_app();
+    let wow = app.layout.wow_install(&ProductCode::Retail).join("Data/data/data.000");
+    for (code, remove) in [(w1r(), true), (w1r(), false), (osi(), true), (osi(), false)] {
+        let ours = app.layout.game_exe(&code);
+        for file in [&wow, &ours] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"1234").unwrap();
+        }
+        let (config, layout) = (app.config.clone(), app.layout.clone());
+        let freed = match remove {
+            true => tasks::uninstall(config, None, layout, code, Arc::default()).await.unwrap(),
+            false => tasks::discard_download(config, None, layout, code, Default::default()).await.unwrap(),
+        };
+        assert_eq!(freed, 4);
+        assert!(!ours.exists() && wow.exists());
+    }
+}
+
+#[test]
+fn a_drive_with_warcraft_1_on_it_is_not_dropped() {
+    let (mut app, _scratch) = signed_in_app();
+    let mut second = app.config.libraries[0].clone();
+    second.id = "second".into();
+    second.is_default = false;
+    second.games = app.layout.root().join("second");
+    std::fs::create_dir_all(second.games.join("Warcraft I Remastered")).unwrap();
+    app.config.libraries.push(second);
+    assert!(app.remove_drive("second").unwrap_err().contains("Warcraft I Remastered"));
+}
+
+#[test]
+fn warcraft_1s_page_menu_and_settings_draw() {
+    let (mut app, _scratch) = signed_in_app();
+    app.selected = Choice { code: w1r(), label: "Warcraft I: Remastered".into() };
+    app.local = Local { version: Some("1.0.0.2762".into()), standalone: true, ..Local::default() };
+    let _ = app.update(Message::OpenGameSettings);
+    let _ = app.dashboard();
+    let _ = app.gear_menu();
+    let _ = app.game_settings_card(app.game_settings.as_ref().unwrap());
+}
+
+#[tokio::test]
+async fn a_deep_scan_of_diablo_2_reads_its_own_store() {
+    let (app, _scratch) = signed_in_app();
+    let (tx, _rx) = tokio::sync::watch::channel(Default::default());
+    let error = tasks::deep_scan(app.layout.clone(), osi(), Cancel::new(), tx).await.unwrap_err();
+    assert!(error.contains("Diablo II Resurrected"), "{error}");
+}
+
+#[test]
+fn scan_and_repair_reads_diablo_2s_store_and_only_downloads_warcraft_1() {
+    let (mut app, _scratch) = signed_in_app();
+    app.selected = Choice { code: osi(), label: "Diablo II: Resurrected".into() };
+    let _ = app.update(Message::ScanAndRepair);
+    assert!(app.scanning && app.queue.is_empty());
+
+    let (mut app, _scratch) = signed_in_app();
+    app.selected = Choice { code: w1r(), label: "Warcraft I: Remastered".into() };
+    let _ = app.update(Message::ScanAndRepair);
+    assert!(!app.scanning && app.queue.len() == 1);
+}
+
+fn art_named(name: &str) -> Art {
+    let asset = |slot: &str| lightforge_core::assets::Asset { path: format!("/cache/{name}-{slot}").into(), fetched: false, height: None };
+    Art {
+        branding: lightforge_core::assets::Branding {
+            label: name.to_owned(),
+            logo: asset("logo"),
+            background: asset("background"),
+            icon: None,
+        },
+        logo: art::placeholder(),
+        logo_aspect: 1.0,
+        logo_ink: 1.0,
+        background: art::placeholder(),
+    }
+}
+
+/// The app on Retail with its art up, and Classic Era to switch to.
+fn app_with_two_games() -> (Lightforge, tempfile::TempDir, Choice, Choice) {
+    let (mut app, scratch) = test_app();
+    let choice = |code: &str| Choice { code: ProductCode::from(code.to_owned()), label: code.to_owned() };
+    let (retail, era) = (choice("wow"), choice("wow_classic_era"));
+    app.choices = vec![retail.clone(), era.clone()];
+    app.selected = retail.clone();
+    app.branding = Some(art_named("retail"));
+    (app, scratch, retail, era)
+}
+
+#[test]
+fn the_old_art_stays_until_the_next_games_is_read() {
+    let (mut app, _scratch, _, era) = app_with_two_games();
+    let _ = app.select(era.clone());
+    let fade = app.art_fade.as_ref().unwrap();
+    assert_eq!(fade.from.as_ref().unwrap().branding.label, "retail");
+    assert!(fade.began.is_none());
+
+    let themed = tasks::Themed { branding: Some(art_named("era")), ..Default::default() };
+    let _ = app.update(Message::CachedTheme(era.code, Box::new(themed)));
+    let fade = app.art_fade.as_ref().unwrap();
+    assert_eq!(fade.from.as_ref().unwrap().branding.label, "retail");
+    assert!(fade.began.is_some());
+    assert_eq!(app.branding.as_ref().unwrap().branding.label, "era");
+}
+
+#[test]
+fn a_finished_fade_lets_go_of_the_old_art() {
+    let (mut app, _scratch, _, _) = app_with_two_games();
+    app.show_art(Some(art_named("era")));
+    let _ = app.update(Message::ArtFrame);
+    assert!(app.art_fade.is_some());
+    app.art_fade.as_mut().unwrap().began = Instant::now().checked_sub(ART_FADE);
+    let _ = app.update(Message::ArtFrame);
+    assert!(app.art_fade.is_none());
+}
+
+#[test]
+fn an_unreachable_catalogue_keeps_the_cached_art() {
+    let (mut app, _scratch, retail, _) = app_with_two_games();
+    let _ = app.update(Message::Themed(retail.code, Box::default()));
+    assert!(app.branding.is_some());
+}
+
+#[test]
+fn returning_to_a_game_shows_its_last_state_at_once() {
+    let (mut app, _scratch, retail, era) = app_with_two_games();
+    let refreshed = tasks::Refreshed {
+        local: lightforge_core::state::Local { version: Some("11.2.7.65000".to_owned()), ..Default::default() },
+        remote: None,
+        bgdl: None,
+        offline: None,
+    };
+    let _ = app.update(Message::Refreshed(retail.code.clone(), app.refreshes, Box::new(refreshed)));
+    let _ = app.select(era);
+    assert_eq!(app.local.version, None);
+    let _ = app.select(retail);
+    assert_eq!(app.local.version.as_deref(), Some("11.2.7.65000"));
+}
+
+#[test]
+fn a_version_check_does_not_talk_over_a_launch() {
+    let (mut app, _scratch, retail, _) = app_with_two_games();
+    app.launching = Some(retail.code.clone());
+    app.status = "pre-flight…".to_owned();
+    let refreshed = tasks::Refreshed {
+        local: lightforge_core::state::Local::default(),
+        remote: None,
+        bgdl: None,
+        offline: Some("no route".to_owned()),
+    };
+    let _ = app.update(Message::Refreshed(retail.code, app.refreshes, Box::new(refreshed)));
+    assert_eq!(app.status, "pre-flight…");
+}
+
+#[test]
+fn signing_out_leaves_the_filter_that_goes_with_it() {
+    let (mut app, _scratch) = test_app();
+    app.games_filter = GamesFilter::Mine;
+    let _ = app.update(Message::AccountSignOut);
+    assert!(app.games_filter == GamesFilter::All);
+}
+
+#[test]
+fn versions_sharing_their_art_do_not_fade() {
+    let (mut app, _scratch, _, era) = app_with_two_games();
+    let _ = app.select(era);
+    app.show_art(Some(art_named("retail")));
+    assert!(app.art_fade.is_none() && app.branding.is_some());
 }

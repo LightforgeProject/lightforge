@@ -129,6 +129,9 @@ one you moved by hand:
 lightforge product-db
 ```
 
+It is a maintenance command, so `lightforge --help` does not list it;
+`lightforge product-db --help` explains its options.
+
 ### Lightforge says the store needs a repair
 
 There are two checks:
@@ -188,6 +191,52 @@ lightforge addon-adopt
 ```
 
 It only takes folders that no managed addon already owns.
+
+## The Battle.net sign-in
+
+This is about the optional sign-in in **Settings › Account**. When it fails,
+the game still starts and shows its normal login screen.
+
+### "no keyring is running"
+
+The sign-in is only ever kept in a keyring, so without one it can't be saved.
+Start GNOME Keyring or KWallet, or in KeePassXC switch on **Settings › Secret
+Service Integration** and open a database.
+
+### The browser signed me in, but Lightforge is still waiting
+
+The page has to get back to Lightforge on this computer. That fails when the
+browser runs somewhere else, or when an extension blocks `localhost`. Press
+Cancel and use the sign-in window instead, which needs Chrome, Chromium, Brave
+or Vivaldi installed.
+
+### "Battle.net no longer accepts the saved sign-in"
+
+It has expired, or Blizzard wants to check it, which happens when it gets old.
+Lightforge renews it when it starts, every few hours while it's open and with
+each Play, so this mostly comes up after not using Lightforge for a while. When
+you press Play, Lightforge opens the sign-in page in your browser and the game
+waits for up to three minutes. If the browser is still signed in to Battle.net,
+there may be nothing to do. Otherwise sign in there, or in **Settings ›
+Account**.
+
+### "this Lightforge was built without lightforge-gamelogin.exe"
+
+Only a build from source says this;
+[INSTALL.md](INSTALL.md#build-it-yourself) has the one command it needs.
+
+### Battle.net closes when I press Play
+
+On purpose: Battle.net allows only one of the two to be signed in. Seamless
+Battle.net Mode is off while the sign-in is on for the same reason.
+
+### Battle.net and my other games are gone from Lightforge
+
+While the sign-in is on, Lightforge works without Battle.net and hides it. It
+only installs and starts World of Warcraft that way so far. To play other
+Blizzard games, switch the sign-in off in **Settings › Account**. If you had
+Battle.net uninstalled, **Settings › Setup** installs it again, and it still
+knows your games.
 
 ## The launcher itself
 

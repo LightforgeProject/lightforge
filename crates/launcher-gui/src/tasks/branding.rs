@@ -9,6 +9,8 @@ pub async fn cached_theme(
     pipeline: Option<Pipeline>,
     codes: Vec<ProductCode>,
     code: ProductCode,
+    known: HashMap<ProductCode, Mark>,
+    art: Option<Art>,
 ) -> Themed {
     let Some(pipeline) = pipeline else {
         return Themed::default();
@@ -16,10 +18,14 @@ pub async fn cached_theme(
 
     // Reads and hashes every image it returns; off the UI thread.
     tokio::task::spawn_blocking(move || {
-        let branding = pipeline.cached(&code).map(Art::decode);
+        let branding = pipeline.cached(&code).map(|branding| Art::reuse(art, branding));
         let manifest = pipeline.cached_manifest();
+        let codes = manifest.as_ref().map_or_else(Vec::new, |manifest| with_unsupported(codes, manifest));
         let icons = match &manifest {
-            Some(manifest) => cached_icons(&pipeline, manifest, &codes),
+            Some(manifest) => marks(
+                &known,
+                codes.iter().filter_map(|code| Some((code.clone(), pipeline.cached_icon(manifest, code)?.path))),
+            ),
             None => HashMap::new(),
         };
         let warm = manifest.as_ref().is_some_and(|manifest| {
@@ -37,17 +43,27 @@ pub async fn cached_theme(
     .unwrap_or_default()
 }
 
-/// Every product's cached icon, skipping the ones that aren't there yet.
-pub(crate) fn cached_icons(
-    pipeline: &Pipeline,
-    manifest: &Manifest,
-    codes: &[ProductCode],
-) -> HashMap<ProductCode, Mark> {
+/// `codes`, and the games only the Games page shows.
+fn with_unsupported(mut codes: Vec<ProductCode>, manifest: &Manifest) -> Vec<ProductCode> {
+    codes.extend(manifest.unsupported.keys().map(|code| ProductCode::from(code.clone())));
     codes
-        .iter()
-        .filter_map(|code| {
-            let icon = pipeline.cached_icon(manifest, code)?;
-            Some((code.clone(), Mark::decode(icon.path)))
+}
+
+/// A mark for each icon file, reusing a decoded one whose file is the same, so
+/// a reload decodes only what changed. Blocking.
+fn marks(
+    known: &HashMap<ProductCode, Mark>,
+    found: impl IntoIterator<Item = (ProductCode, PathBuf)>,
+) -> HashMap<ProductCode, Mark> {
+    found
+        .into_iter()
+        .map(|(code, path)| {
+            let mark = match known.get(&code) {
+                Some(mark) if mark.path == path => mark.clone(),
+                // Scaled here: the renderer's reduction pixelates.
+                _ => Mark::decode(path),
+            };
+            (code, mark)
         })
         .collect()
 }
@@ -79,6 +95,12 @@ impl Mark {
     pub(crate) fn decode(path: PathBuf) -> Self {
         let handle = crate::art::mark(&path);
         Self { path, handle }
+    }
+
+    /// [`Mark::decode`], or `None` for a file that does not decode.
+    pub(crate) fn try_decode(path: PathBuf) -> Option<Self> {
+        let handle = crate::art::try_mark(&path)?;
+        Some(Self { path, handle })
     }
 }
 
@@ -138,6 +160,7 @@ pub async fn prefetch(
     };
     use futures_util::StreamExt;
 
+    let codes = with_unsupported(codes, &manifest);
     // A few at a time (no HTTP/2 here). Each future owns its handles, or
     // `buffer_unordered` fails the higher-ranked `Send` check.
     let manifest = Arc::new(manifest);
@@ -175,6 +198,8 @@ pub async fn theme(
     manifest: Option<Arc<Manifest>>,
     codes: Vec<ProductCode>,
     code: ProductCode,
+    known: HashMap<ProductCode, Mark>,
+    art: Option<Art>,
 ) -> Themed {
     let (Some(http), Some(pipeline)) = (http, pipeline) else {
         crate::trace::mark("theme skipped: no client or no asset source configured");
@@ -209,20 +234,23 @@ pub async fn theme(
         }
     };
 
-    // Every product's mark: the bar shows them all.
-    let mut icons = HashMap::new();
-    for product in &codes {
-        if let Ok(Some(icon)) = pipeline.icon(&http, &manifest, product).await {
-            // Scaled here: the renderer's reduction pixelates.
-            icons.insert(product.clone(), Mark::decode(icon.path));
-        }
-    }
+    let codes = with_unsupported(codes, &manifest);
+    // Every product's mark: the bar shows them all. Asked together, each
+    // is a revalidation round trip.
+    let fetched = futures_util::future::join_all(codes.iter().map(|product| pipeline.icon(&http, &manifest, product))).await;
+    let found: Vec<(ProductCode, PathBuf)> = codes
+        .into_iter()
+        .zip(fetched)
+        .filter_map(|(product, fetched)| Some((product, fetched?.path)))
+        .collect();
 
     // Decoded here, off the UI thread, so the dashboard never decodes on
     // draw; see [`crate::art`].
-    let branding = match branding {
-        Some(branding) => tokio::task::spawn_blocking(move || Art::decode(branding)).await.ok(),
-        None => None,
+    let decoded = tokio::task::spawn_blocking(move || {
+        (branding.map(|branding| Art::reuse(art, branding)), marks(&known, found))
+    }).await;
+    let Ok((branding, icons)) = decoded else {
+        return Themed { manifest: Some(manifest), ..Themed::default() };
     };
 
     Themed { manifest: Some(manifest), branding, icons, warm: false }
@@ -246,6 +274,17 @@ mod mark_tests {
 
         let c = HashMap::from([(retail, mark("/cache/def.png"))]);
         assert!(!same_marks(&a, &c), "a different file must swap");
+    }
+
+    #[test]
+    fn a_reload_keeps_the_decoded_mark_of_an_unchanged_file() {
+        let retail = ProductCode::from("wow".to_owned());
+        let known = HashMap::from([(retail.clone(), mark("/cache/abc.png"))]);
+        let kept = marks(&known, [(retail.clone(), PathBuf::from("/cache/abc.png"))]);
+        assert_eq!(kept[&retail].handle.id(), known[&retail].handle.id());
+
+        let swapped = marks(&known, [(retail.clone(), PathBuf::from("/cache/missing.png"))]);
+        assert_ne!(swapped[&retail].handle.id(), known[&retail].handle.id(), "a new file is decoded");
     }
 
     #[test]

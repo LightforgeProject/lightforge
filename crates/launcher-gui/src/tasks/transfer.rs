@@ -1,5 +1,7 @@
 //! Downloading a build, and the queue guard pre-flight pauses through.
 
+use lightforge_core::standalone;
+
 use super::*;
 
 /// What a running transfer publishes for the UI to read.
@@ -19,17 +21,14 @@ pub struct TransferState {
 /// Download `code` into its install directory, publishing progress to `tx`.
 ///
 /// A paused transfer is not an error; the next run resumes from the store.
-// Seven arguments, all of them a distinct input to one transfer; a struct
-// here would only move the same list one level out.
 #[allow(clippy::too_many_arguments)]
 pub async fn download(
     config: Config,
     layout: Layout,
     code: ProductCode,
     region: Region,
-    locale: String,
-    limit_bytes_per_second: u64,
     pre_download: bool,
+    limit: lightforge_core::tact::download::RateLimit,
     cancel: Cancel,
     tx: tokio::sync::watch::Sender<TransferState>,
 ) -> Result<Summary, Problem> {
@@ -45,9 +44,9 @@ pub async fn download(
             // corrupt both (GlitchTip #41). Held rather than refused, and
             // asked again each round: Agent outlives a hand-off by itself.
             let mut held = false;
-            while !make_way(&config, &layout) {
+            while standalone::of(&code).is_none() && !make_way(&config, &layout) {
                 if cancel.is_cancelled() {
-                    let _ = done_tx.send(Ok(Summary::cancelled(layout.wow_install(&code))));
+                    let _ = done_tx.send(Ok(Summary::cancelled(layout.game_install(&code))));
                     return;
                 }
                 if !held {
@@ -73,30 +72,16 @@ pub async fn download(
                 let result = async move {
                 // Its own client: connections belong to the runtime that opened them.
                 let http = Http::new().map_err(|e| Problem::of(&e))?;
-                let dest = layout.wow_install(&code);
-                // The library's own Windows path, for `.product.db`.
-                let windows_path = layout
-                    .library(&code)
-                    .map(|library| library.windows_wow_path())
-                    .unwrap_or_else(|| lightforge_core::paths::WINDOWS_WOW_PATH.to_owned());
-                let (account_country, geo_country) =
-                    lightforge_core::tact::productdb::countries(&layout.agent_dir());
+                if standalone::is_plain_files(&code) {
+                    return download_standalone(&http, &config, &layout, &code, region, limit, &cancel, &tx).await;
+                }
+                let dest = layout.game_install(&code);
                 let options = InstallOptions {
-                    region,
-                    locale,
-                    account_country,
-                    geo_country,
-                    // Empty for a new install: its product config decides.
-                    flavor: layout.known_flavor(&code).unwrap_or_default().to_owned(),
                     // Tighter than the CLI's 4 GiB: nobody watches a launcher.
                     checkpoint_bytes: 512 * 1024 * 1024,
-                    limit_bytes_per_second,
-                    // So Battle.net lists the product as installed instead of
-                    // offering to install what is already there.
-                    agent_dir: Some(layout.agent_dir()),
-                    windows_path: Some(windows_path),
                     stage: pre_download,
-                    ..InstallOptions::default()
+                    limit,
+                    ..InstallOptions::for_managed(&layout, &config, &code, region)
                 };
 
                 // Coalesce here, not in core: stages are rare and always
@@ -147,6 +132,50 @@ pub async fn download(
     done_rx.await.map_err(|_| "the download thread stopped unexpectedly".to_owned())?
 }
 
+/// [`download`] for a game without a store: a first install, an update and a
+/// repair are the same run.
+#[allow(clippy::too_many_arguments)]
+async fn download_standalone(
+    http: &Http,
+    config: &Config,
+    layout: &Layout,
+    code: &ProductCode,
+    region: Region,
+    limit: lightforge_core::tact::download::RateLimit,
+    cancel: &Cancel,
+    tx: &tokio::sync::watch::Sender<TransferState>,
+) -> Result<Summary, Problem> {
+    use lightforge_core::tact::download::{Options, Outcome};
+
+    let dest = layout.game_install(code);
+    let build = standalone::latest(http, code, region, config.locale_for(code)).await.map_err(|e| Problem::of(&e))?;
+    let _ = tx.send(TransferState { stage: "checking the files on disk".to_owned(), ..TransferState::default() });
+    let options = Options { concurrency: 32, limit, ..Options::default() };
+    let mut progress = Progress::default();
+    let report = standalone::install(http, &dest, code, &build, &options, cancel, |arrived| {
+        progress.files_stored += usize::from(arrived.file.is_some());
+        progress.bytes_stored += arrived.bytes;
+        progress.bytes_total = arrived.total;
+        let _ = tx.send(TransferState { stage: "downloading".to_owned(), progress, remaining: Some(arrived.total) });
+    })
+    .await
+    .map_err(|e| Problem::of(&e))?;
+
+    for (path, reason) in &report.failed {
+        tracing::warn!("{path} failed: {reason}");
+    }
+    let reasons = report.failed.first().map(|(path, reason)| {
+        format!("{} files failed (first: {path}: {reason})", report.failed.len())
+    });
+    Ok(Summary {
+        outcome: Outcome { files_stored: report.written.len(), cancelled: report.cancelled, ..Outcome::default() },
+        complete: report.is_complete(),
+        reasons: reasons.into_iter().collect(),
+        version: report.is_complete().then_some(build.remote.versions_name),
+        ..Summary::cancelled(dest)
+    })
+}
+
 /// How often a held download asks Battle.net to close again.
 const WAIT_FOR_CLIENT: Duration = Duration::from_secs(5);
 
@@ -190,8 +219,8 @@ pub(crate) fn describe(event: &Event) -> String {
         Event::Repaired { dir } => {
             format!("{} would not take a file; added owner write", dir.display())
         }
-        Event::Encoding { entries } => format!("encoding — {entries} entries"),
-        Event::Manifests { download, .. } => format!("manifests — {download} entries"),
+        Event::Encoding { entries } => format!("encoding: {entries} entries"),
+        Event::Manifests { download, .. } => format!("manifests: {download} entries"),
         // The whole product's size, not the job's, an update would flash
         // "90 GiB" before planning says 10. `Planned` states what is fetched.
         Event::Wanted { files, .. } => format!("checking {files} files against the store"),
@@ -201,7 +230,7 @@ pub(crate) fn describe(event: &Event) -> String {
         },
         Event::Indices(step) => format!("archive indices {}/{}", step.done, step.total),
         Event::IndicesDone { cached, downloaded, .. } => {
-            format!("indices ready — {cached} cached, {downloaded} fetched")
+            format!("indices ready: {cached} cached, {downloaded} fetched")
         }
         Event::Loose { files } => format!("{files} loose files"),
         Event::Located { located, wanted } => format!("located {located}/{wanted}"),
@@ -211,7 +240,7 @@ pub(crate) fn describe(event: &Event) -> String {
         Event::Progress(_) => String::new(),
         Event::InstallFile { path, .. } => format!("extracting {}", path.display()),
         Event::Extracted { files, unchanged, .. } => format!("extracted {files} install files, {unchanged} already in place"),
-        Event::BuildInfo { version, .. } => format!("finished — {version}"),
+        Event::BuildInfo { version, .. } => format!("finished: {version}"),
         Event::Staged { version } => format!("pre-downloaded {version}"),
         Event::ProductDb { .. } => "writing .product.db".to_owned(),
         Event::Registered { .. } => "registered with Battle.net".to_owned(),
@@ -274,6 +303,10 @@ pub async fn discard_download(
 ) -> Result<u64, String> {
     use lightforge_core::tact::{reclaim, uninstall, version};
 
+    if let Some(game) = standalone::of(&code) {
+        return super::remove_standalone(layout, code, game).await.map_err(|e| e.message);
+    }
+
     // The same gate a repair and an uninstall go through.
     let alive = layout.clone();
     let busy = tokio::task::spawn_blocking(move || {
@@ -283,7 +316,7 @@ pub async fn discard_download(
         .await
         .map_err(|e| chain(&e))?;
     if let Some(process) = busy.first() {
-        return Err(format!("close {} first — the game files are in use", process.name));
+        return Err(format!("close {} first: the game files are in use", process.name));
     }
 
     let install = layout.wow_install(&code);
@@ -295,10 +328,7 @@ pub async fn discard_download(
         .map(reclaim::Build::from_staged)
         .collect();
     let plan = uninstall::plan(&install, &code).map_err(|e| chain(&e))?;
-    let windows_path = layout
-        .library(&code)
-        .map(|library| library.windows_wow_path())
-        .unwrap_or_else(|| lightforge_core::paths::WINDOWS_WOW_PATH.to_owned());
+    let windows_path = layout.windows_wow_path(&code);
 
     // Whatever belongs to this product on the filesystem: a partial flavour
     // directory, and the store itself when nothing else is reading it.

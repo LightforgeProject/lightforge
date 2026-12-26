@@ -13,7 +13,7 @@ fn the_tag_column_is_written_the_way_agent_writes_it() {
     };
     // Forever's row after Agent rewrote it, 2026-11-04.
     assert_eq!(
-        options.tag_column(),
+        options.tag_column_for(&ProductCode::Retail, &options.locale),
         "Windows x86_64 EU? acct-AUT? geoip-AT? enUS speech?:Windows x86_64 EU? acct-AUT? geoip-AT? enUS text?"
     );
 }
@@ -21,7 +21,14 @@ fn the_tag_column_is_written_the_way_agent_writes_it() {
 #[test]
 fn an_arm_machine_asks_for_the_arm_client() {
     let options = Options { region: Region::Eu, cpu: Cpu::Arm64, locale: "enUS".into(), ..Options::default() };
-    assert_eq!(options.tag_column(), "Windows arm64 EU? enUS speech?:Windows arm64 EU? enUS text?");
+    assert_eq!(options.tag_column_for(&ProductCode::Retail, &options.locale), "Windows arm64 EU? enUS speech?:Windows arm64 EU? enUS text?");
+}
+
+#[test]
+fn overwatch_is_asked_for_by_its_own_platform_tags() {
+    let options = Options { region: Region::Eu, ..Options::default() };
+    let column = options.tag_column_for(&ProductCode::from("pro".to_owned()), "deDE");
+    assert!(column.starts_with("TPWin SPWin DevReg EExt DX11 DX12 EU? deDE speech?:"), "{column}");
 }
 
 fn locale_tag(name: &str) -> Tag {

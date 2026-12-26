@@ -12,7 +12,7 @@ use super::{blank, missing, ProviderResult};
 use crate::addons::catalog::{Request, Resolved};
 use crate::net::Http;
 
-const ADDONS_URL: &str = "https://api.tukui.org/v1/addons";
+pub(crate) const ADDONS_URL: &str = "https://api.tukui.org/v1/addons";
 
 #[derive(Debug, Clone, Deserialize)]
 struct Addon {
@@ -35,12 +35,7 @@ pub async fn resolve(http: &Http, requests: &[Request]) -> ProviderResult {
     Ok(requests
         .iter()
         .map(|request| {
-            // Ids can be negative (ElvUI is -2); the slug works too.
-            let found = addons.iter().find(|a| {
-                a.slug.eq_ignore_ascii_case(&request.id) || a.id.to_string() == request.id
-            });
-
-            let Some(addon) = found else {
+            let Some(addon) = find(&addons, &request.id) else {
                 return missing(&request.id, "no such addon on Tukui");
             };
 
@@ -59,11 +54,17 @@ pub async fn resolve(http: &Http, requests: &[Request]) -> ProviderResult {
         .collect())
 }
 
+/// Ids can be negative (ElvUI is -2); the slug works too.
+fn find<'a>(addons: &'a [Addon], key: &str) -> Option<&'a Addon> {
+    addons.iter().find(|a| a.slug.eq_ignore_ascii_case(key) || a.id.to_string() == key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Trimmed from the live response for ElvUI.
+    /// Trimmed from the live response for ElvUI; it still carries fields we
+    /// do not model, which must not be fatal.
     const ELVUI: &str = r#"[{
         "id": -2, "slug": "elvui", "author": "Elv", "name": "ElvUI",
         "url": "https://api.tukui.org/v1/download/elvui/VCv-XgT_GElUYXhiZc8V",
@@ -76,26 +77,15 @@ mod tests {
     #[test]
     fn elvui_resolves_by_slug_and_by_its_negative_id() {
         let addons: Vec<Addon> = serde_json::from_str(ELVUI).unwrap();
-        assert_eq!(addons[0].id, -2);
-
         for key in ["elvui", "ElvUI", "-2"] {
-            let found = addons
-                .iter()
-                .find(|a| a.slug.eq_ignore_ascii_case(key) || a.id.to_string() == key);
-            assert!(found.is_some(), "{key} should resolve");
+            assert!(find(&addons, key).is_some(), "{key} should resolve");
         }
+        assert!(find(&addons, "2").is_none(), "the sign is part of the id");
     }
 
     #[test]
     fn the_declared_folders_come_through() {
         let addons: Vec<Addon> = serde_json::from_str(ELVUI).unwrap();
         assert_eq!(addons[0].directories, ["ElvUI", "ElvUI_Libraries", "ElvUI_Options"]);
-    }
-
-    #[test]
-    fn the_extra_fields_tukui_sends_are_ignored_rather_than_fatal() {
-        // The live response carries a dozen fields we do not model.
-        let addons: Vec<Addon> = serde_json::from_str(ELVUI).unwrap();
-        assert_eq!(addons[0].version, "15.26");
     }
 }

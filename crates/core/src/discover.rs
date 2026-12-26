@@ -80,8 +80,6 @@ pub struct WowInstall {
     /// The products installed in it, as `.build.info` and `product.db` agree.
     pub products: Vec<ProductCode>,
     pub bytes: u64,
-    /// Why this install cannot be adopted as it stands, if it cannot.
-    pub blocked: Option<String>,
 }
 
 impl WowInstall {
@@ -254,7 +252,6 @@ pub fn inspect(prefix: &Path, origin: Origin) -> Option<Found> {
         }
         entry.wow.push(WowInstall {
             bytes: crate::fsutil::dir_size(&path),
-            blocked: None,
             products,
             path,
         });
@@ -287,7 +284,7 @@ pub fn inspect_pointed(path: &Path) -> Option<Found> {
 /// Read a WoW install root directly, with no Battle.net anywhere in sight.
 ///
 /// Requires a `.build.info`: it is what an adopted install is patched from.
-pub fn wow_install_at(path: &Path) -> Option<WowInstall> {
+pub(crate) fn wow_install_at(path: &Path) -> Option<WowInstall> {
     let info = BuildInfo::load(path.join(".build.info")).ok()?;
     let products: Vec<ProductCode> = info
         .products()
@@ -300,7 +297,6 @@ pub fn wow_install_at(path: &Path) -> Option<WowInstall> {
         path: path.to_path_buf(),
         products,
         bytes: crate::fsutil::dir_size(path),
-        blocked: None,
     })
 }
 
@@ -413,11 +409,7 @@ pub fn adopt(plan: &Plan, layout: &Layout) -> Result<Adopted, AdoptError> {
 
 /// The Windows path an adopted install is recorded under.
 fn windows_wow_path(library: &Library) -> String {
-    format!("{}/{}", drive(&library.games_letter), WOW_DIR)
-}
-
-fn drive(letter: &str) -> String {
-    letter.trim_end_matches(':').to_uppercase() + ":"
+    format!("{}/{}", crate::library::drive(&library.games_letter), WOW_DIR)
 }
 
 /// Make a game Battle.net installed elsewhere visible to Lightforge's

@@ -26,6 +26,7 @@ use crate::library::Library;
 use crate::net::Http;
 use crate::paths::Layout;
 use crate::product::ProductCode;
+use crate::storage::is_empty_dir;
 use crate::tact::download::Cancel;
 use crate::tact::entry::Header;
 use crate::tact::idx::{Entry, CASC_ENTRY_HEADER};
@@ -226,7 +227,7 @@ async fn copy_store(
 ) -> Result<(usize, u64), MoveError> {
     let build = Build::installed(info, code)?;
     let mut source = Storage::open(from)?;
-    let wanted = reclaim::keep_keys(http, from, &mut source, &build).await?;
+    let wanted = reclaim::keep_keys(http, from, &mut source, &build, None).await?;
     let present: HashSet<[u8; 9]> =
         Storage::open(dest).map(|store| store.files().map(|e| e.key).collect()).unwrap_or_default();
 
@@ -422,10 +423,6 @@ fn nearest_existing(path: &Path) -> PathBuf {
 }
 
 /// Missing counts as empty.
-fn is_empty_dir(path: &Path) -> bool {
-    std::fs::read_dir(path).map_or(true, |mut entries| entries.next().is_none())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -79,6 +79,40 @@ fn walk(encoded: &[u8], sink: &mut impl Sink) -> Result<(), BlteError> {
     }
 
     let table = encoded.get(..header_size).ok_or(BlteError::Truncated)?;
+    let rows = chunks(table)?;
+    let declared: u64 = rows.clone().map(|row| row.decompressed).sum();
+    if declared > MAX_DECODED_BYTES {
+        return Err(BlteError::TooLarge(declared));
+    }
+    sink.expect(declared);
+
+    let mut at = header_size;
+    for (index, row) in rows.enumerate() {
+        let chunk = encoded.get(at..at + row.compressed).ok_or(BlteError::Truncated)?;
+        if md5::compute(chunk).0 != *row.md5 {
+            return Err(BlteError::ChunkChecksum { index });
+        }
+
+        let got = inflater.chunk(index, chunk, row.decompressed, sink)?;
+        if got != row.decompressed {
+            return Err(BlteError::SizeMismatch { index, declared: row.decompressed, got });
+        }
+        at += row.compressed;
+    }
+    Ok(())
+}
+
+/// One row of a BLTE chunk table.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Chunk<'a> {
+    pub(crate) compressed: usize,
+    pub(crate) decompressed: u64,
+    pub(crate) md5: &'a [u8; 16],
+}
+
+/// The rows of a chunk table, `table` being the header from `BLTE` through
+/// the last row: what a chunked file's encoding key is the MD5 of.
+pub(crate) fn chunks(table: &[u8]) -> Result<impl Iterator<Item = Chunk<'_>> + Clone, BlteError> {
     let stride = match table.get(8) {
         Some(0x0f) => 24,
         Some(0x10) => 40,
@@ -86,33 +120,14 @@ fn walk(encoded: &[u8], sink: &mut impl Sink) -> Result<(), BlteError> {
         None => return Err(BlteError::Truncated),
     };
     let count = table.get(9..12).map_or(0, |c| usize::from(c[0]) << 16 | usize::from(c[1]) << 8 | usize::from(c[2]));
-    if count == 0 || 12 + count * stride != header_size {
-        return Err(BlteError::BadTable { header_size, count });
+    if count == 0 || 12 + count * stride != table.len() {
+        return Err(BlteError::BadTable { header_size: table.len(), count });
     }
-
-    let rows: Vec<&[u8]> = table[12..].chunks_exact(stride).collect();
-    let declared: u64 = rows.iter().map(|row| u64::from(be32(row, 4).expect("inside the table"))).sum();
-    if declared > MAX_DECODED_BYTES {
-        return Err(BlteError::TooLarge(declared));
-    }
-    sink.expect(declared);
-
-    let mut at = header_size;
-    for (index, row) in rows.iter().enumerate() {
-        let compressed = be32(row, 0).expect("inside the table") as usize;
-        let decompressed = u64::from(be32(row, 4).expect("inside the table"));
-        let chunk = encoded.get(at..at + compressed).ok_or(BlteError::Truncated)?;
-        if md5::compute(chunk).0 != row[8..24] {
-            return Err(BlteError::ChunkChecksum { index });
-        }
-
-        let got = inflater.chunk(index, chunk, decompressed, sink)?;
-        if got != decompressed {
-            return Err(BlteError::SizeMismatch { index, declared: decompressed, got });
-        }
-        at += compressed;
-    }
-    Ok(())
+    Ok(table[12..].chunks_exact(stride).map(|row| Chunk {
+        compressed: be32(row, 0).expect("inside the table") as usize,
+        decompressed: u64::from(be32(row, 4).expect("inside the table")),
+        md5: row[8..24].try_into().expect("sixteen bytes inside the table"),
+    }))
 }
 
 /// One zlib state and output buffer for every chunk of a file: a retail

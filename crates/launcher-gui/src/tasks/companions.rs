@@ -88,8 +88,8 @@ fn drive_c(layout: &Layout) -> PathBuf {
 /// The game's own Proton build: a companion shares the prefix's wineserver
 /// with the game, and two builds cannot share one.
 fn companion_runner(config: &Config, layout: &Layout, game: &ProductCode) -> Result<lightforge_core::prefix::ProtonRunner, Problem> {
-    let runs = match Kind::of(game) {
-        Kind::Managed => Runs::Game,
+    let runs = match config.kind_of(game) {
+        Kind::Managed | Kind::Standalone => Runs::Game,
         Kind::HandOff => Runs::BattleNet,
     };
     // The game's MangoHud setting is for the game, not a companion's window.

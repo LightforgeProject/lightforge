@@ -16,15 +16,20 @@
 
 ---
 
-Lightforge installs, patches, verifies and launches World of Warcraft on Linux
-without the Battle.net client. It speaks Blizzard's own distribution protocols
-(TACT and NGDP for the CDN, CASC for local storage), reimplemented in Rust, so
-your game lands in a store the real client can read: point Battle.net at the
-folder and it adopts it, no re-download.
+Lightforge installs, updates and starts World of Warcraft on Linux without the
+Battle.net client. It downloads straight from Blizzard's servers and keeps the
+game the way Blizzard's own client does. If you ever want Battle.net back,
+point it at the folder and it takes the game over, no re-download.
 
-For everything else (Diablo, Overwatch, Hearthstone, StarCraft) it sets up
-one Battle.net prefix and hands the launch to the client. Those games get a
-tile here and start with one press.
+Blizzard's other games, such as Diablo, Overwatch, Hearthstone and StarCraft,
+get a tile here too. You choose how they run:
+
+- **Through Battle.net**, the default. Lightforge sets the client up for you
+  and starts your games in it with one press.
+- **Without Battle.net**, experimental. Sign in once on Blizzard's page, and
+  Lightforge installs and starts these games itself and signs you in to WoW
+  too. Blizzard's terms don't allow this and your account could be suspended,
+  so [read this first](DISCLAIMER.md#the-optional-battlenet-sign-in).
 
 ## Install
 
@@ -168,6 +173,10 @@ Steam, Lutris or a system Wine.
   Wayland backend and your own environment variables.
 - **Sets Battle.net up for you**, then launches its games with one press. The
   in-game shop works too ([how](TECHDOC.md#the-in-game-shop)).
+- **Signs you in to your games** when you press Play, without the Battle.net
+  client. Experimental, off by default and at your own risk:
+  Blizzard's terms don't allow it, and your account could be suspended;
+  [read this first](DISCLAIMER.md#the-optional-battlenet-sign-in).
 - **Plays well on a controller**, with a handheld mode for the Steam Deck and
   similar devices.
 - **Runs only while it's open:** one native binary, no background service,
@@ -175,18 +184,21 @@ Steam, Lutris or a system Wine.
 
 ## What it doesn't do
 
-- **No credential handling.** You sign in to Battle.net yourself, in
-  Blizzard's own window.
+- **It never sees your password.** You type it into Blizzard's own sign-in
+  page, with the optional sign-in too.
 - **It never touches the running game.** No memory reads, no injection.
   Lightforge manages the prefix, the files and the process around `Wow.exe`,
   never inside it.
-- **No tracking.** No analytics, no crash pings, no account. It talks to
-  Blizzard's CDN for the game, to GitHub for updates, and to Lightforge's
-  own server for artwork and CurseForge lookups (CurseForge's API needs a
+- **No tracking.** No analytics, no crash pings, no Lightforge account. It talks to
+  Blizzard's CDN for the games and their artwork, to GitHub for updates, and
+  to Lightforge's own server for CurseForge lookups (CurseForge's API needs a
   key that can't live in a public repo). Bug reports only go out when you
   press Send, and you see the whole report first. Every host and what it
   sees is listed in [DISCLAIMER.md](DISCLAIMER.md#what-leaves-your-machine).
-- **WoW first.** Other Blizzard games are installed and run by Battle.net.
+- **WoW first.** Other Blizzard games are installed and run by Battle.net. With Lightforge's own
+  Battle.net sign-in on, it installs and starts Hearthstone, Heroes of the Storm, Overwatch,
+  StarCraft: Remastered and II, Diablo II: Resurrected, III, IV and Immortal, Warcraft I and II:
+  Remastered and Warcraft III: Reforged itself.
 - **Linux only.**
 
 ## How it was built

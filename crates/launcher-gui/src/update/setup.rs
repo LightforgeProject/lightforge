@@ -14,20 +14,26 @@ impl Lightforge {
         Ok(match message {
             Message::CopyRuntimeCommand(command) => iced::clipboard::write(command),
 
-            Message::RecheckRuntime => Task::perform(
-                provision::status(self.layout.clone(), self.config.clone()),
-                |status| Message::SetupStatus(status.map(Box::new)),
-            ),
+            Message::RecheckRuntime => self.setup_status(),
 
             Message::SetupStatus(status) => {
                 let status = status.map(|boxed| *boxed);
+                // A build's size does not change, and each is about 400 MB to
+                // walk: only new ones are measured.
                 let measure = match &status {
-                    Some(status) => Task::perform(
-                        provision::measure(
-                            status.installed.iter().map(|b| b.path.clone()).collect(),
-                        ),
-                        Message::ProtonSizes,
-                    ),
+                    Some(status) => {
+                        self.proton_sizes.retain(|path, _| status.installed.iter().any(|b| &b.path == path));
+                        let unmeasured: Vec<PathBuf> = status
+                            .installed
+                            .iter()
+                            .map(|b| b.path.clone())
+                            .filter(|path| !self.proton_sizes.contains_key(path))
+                            .collect();
+                        match unmeasured.is_empty() {
+                            true => Task::none(),
+                            false => Task::perform(provision::measure(unmeasured), Message::ProtonSizes),
+                        }
+                    }
                     None => Task::none(),
                 };
                 // Said, not jumped to: opening on Settings every start
@@ -48,8 +54,10 @@ impl Lightforge {
                     _ => {}
                 }
                 // Setup is what installs Battle.net's mark.
-                self.bnet_icon =
-                    self.layout.battle_net_icon().and_then(|path| art::try_mark(&path));
+                let icon = self.layout.battle_net_icon();
+                if icon.as_ref() != self.bnet_icon.as_ref().map(|mark| &mark.path) {
+                    self.bnet_icon = icon.and_then(tasks::Mark::try_decode);
+                }
                 // Not under the first run or another install, and once a
                 // session: offline it would fail again on every re-read.
                 let fetch = match &status {
@@ -100,10 +108,7 @@ impl Lightforge {
             // Quiet either way: it was nobody's request. A failure leaves the
             // build they have, and the next start asks again.
             Message::TestedProtonFetched(result) => match result {
-                Ok(()) => Task::perform(
-                    provision::status(self.layout.clone(), self.config.clone()),
-                    |status| Message::SetupStatus(status.map(Box::new)),
-                ),
+                Ok(()) => self.setup_status(),
                 Err(_) => Task::none(),
             },
 
@@ -117,10 +122,22 @@ impl Lightforge {
                 Task::done(Message::RunSetup)
             }
 
-            // Setup would build a new prefix behind one that is on its way.
-            Message::RunSetup if self.prefix_moving => Task::none(),
+            // A second press while it runs asks for the same thing.
+            Message::RunSetup if self.setup_running => Task::none(),
 
             Message::RunSetup => {
+                // Setup would build a new prefix behind one on its way, and
+                // the Battle.net it installs writes the `product.db` a
+                // download writes too.
+                let held = match () {
+                    _ if self.prefix_moving => Some("the prefix move"),
+                    _ if self.locked() => Some("the game"),
+                    _ => self.store_writer(),
+                };
+                if let Some(what) = held {
+                    self.error = Some(format!("wait for {what} to finish first").into());
+                    return Ok(Task::none());
+                }
                 let (tx, rx) = tokio::sync::watch::channel(provision::Progress::default());
                 self.setup_rx = Some(rx);
                 self.setup_sample = provision::Progress::default();
@@ -179,11 +196,62 @@ impl Lightforge {
                 self.update(Message::SetupFinished(Ok(Box::new(repaired.status))))
             }
 
+            Message::AskUninstallClient => {
+                self.offer_client_uninstall();
+                Task::none()
+            }
+
+            Message::UninstallClientDismiss => {
+                self.uninstall_client_dialog = self.uninstall_client_dialog.take().filter(|dialog| dialog.working);
+                Task::none()
+            }
+
+            Message::UninstallClientConfirm => {
+                let held = match () {
+                    _ if self.setup_running => Some("setup"),
+                    _ if self.prefix_moving => Some("the prefix move"),
+                    _ if self.locked() => Some("the game"),
+                    _ => self.store_writer(),
+                };
+                if let Some(what) = held {
+                    self.uninstall_client_dialog = None;
+                    self.error = Some(format!("wait for {what} to finish first").into());
+                    return Ok(Task::none());
+                }
+                if let Some(dialog) = &mut self.uninstall_client_dialog {
+                    dialog.working = true;
+                }
+                Task::perform(
+                    tasks::uninstall_battle_net(self.config.clone(), self.layout.clone()),
+                    Message::ClientUninstalled,
+                )
+            }
+
+            Message::ClientUninstalled(result) => {
+                self.uninstall_client_dialog = None;
+                match result {
+                    Ok(freed) => {
+                        // Gone on purpose, so setup does not ask for it back
+                        // when the own sign-in is switched off.
+                        self.config.battle_net_declined = true;
+                        self.save_config();
+                        self.client_up = false;
+                        self.status = format!("Battle.net uninstalled, {} freed", size_of(freed));
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+                self.setup_status()
+            }
+
             Message::SetupFinished(result) => {
                 self.setup_running = false;
                 self.setup_rx = None;
                 match result {
                     Ok(status) => {
+                        // Setup claimed the first library on disk; the config learns it here.
+                        if self.config.settle_claims() {
+                            self.save_config();
+                        }
                         let ready = status.is_ready();
                         self.setup = Some(*status);
                         if ready && self.wizard.is_none() {
@@ -260,10 +328,7 @@ impl Lightforge {
             Message::UseLocation => {
                 match self.relocate() {
                     Ok(()) => Task::batch([
-                        Task::perform(
-                            provision::status(self.layout.clone(), self.config.clone()),
-                            |status| Message::SetupStatus(status.map(Box::new)),
-                        ),
+                        self.setup_status(),
                         self.measure_storage(),
                         self.reload(self.selected.code.clone()),
                     ]),
@@ -367,10 +432,7 @@ impl Lightforge {
                         self.proton_notice = Some("installed".to_owned());
                         // What is installed just changed, so re-probe rather
                         // than editing the list we happen to be holding.
-                        let status = Task::perform(
-                            provision::status(self.layout.clone(), self.config.clone()),
-                            |status| Message::SetupStatus(status.map(Box::new)),
-                        );
+                        let status = self.setup_status();
                         match setup_again {
                             true => Task::batch([status, Task::done(Message::RunSetup)]),
                             false => status,
@@ -405,10 +467,7 @@ impl Lightforge {
                         self.proton_notice = Some(note);
                         // What is installed just changed, so re-probe rather
                         // than editing the list we happen to be holding.
-                        return Ok(Task::perform(
-                            provision::status(self.layout.clone(), self.config.clone()),
-                            |status| Message::SetupStatus(status.map(Box::new)),
-                        ));
+                        return Ok(self.setup_status());
                     }
                     Err(e) => self.proton_notice = Some(e),
                 }
@@ -416,7 +475,7 @@ impl Lightforge {
             }
 
             Message::ProtonSizes(sizes) => {
-                self.proton_sizes = sizes.into_iter().collect();
+                self.proton_sizes.extend(sizes);
                 Task::none()
             }
             other => return Err(other),

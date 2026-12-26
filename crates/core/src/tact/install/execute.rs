@@ -57,7 +57,7 @@ pub async fn execute(
         Err(source) => return Err(InstallError::Unwritable { dir: dest.to_path_buf(), source }),
     }
 
-    let mut writer = StoreWriter::create(dest.join("Data").join("data"))?;
+    let mut writer = StoreWriter::create(dest.join(crate::standalone::data_dir(code)).join("data"))?;
     // Before the first byte: a cancel later removes this build's data by it.
     if !options.stage {
         crate::tact::staged::begin_fetch(
@@ -76,11 +76,12 @@ pub async fn execute(
     // 141 MB for wowf, not to be held through an hours-long download.
     drop(encoding_blte);
     let source = Source { http, client: &client };
-    let downloader = Downloader::new(DownloadOptions {
+    let download_options = DownloadOptions {
         concurrency: options.concurrency,
-        limit: download::RateLimit::new(options.limit_bytes_per_second),
+        limit: options.limit.clone(),
         checkpoint_bytes: options.checkpoint_bytes,
-    });
+    };
+    let downloader = Downloader::new(download_options.clone());
 
     let outcome = downloader
         .run(source, &plan, &mut writer, cancel, |p| on_event(Event::Progress(p)))
@@ -93,8 +94,13 @@ pub async fn execute(
             source,
             &to_extract,
             &dest.join(&flavor),
+            &download_options,
             cancel,
-            |e| on_event(Event::InstallFile { path: e.path.clone(), bytes: e.bytes }),
+            |arrived| {
+                if let Some(file) = arrived.file {
+                    on_event(Event::InstallFile { path: file.path.clone(), bytes: file.bytes });
+                }
+            },
         )
         .await?;
         on_event(Event::Extracted { files: report.written.len(), bytes: report.bytes(), unchanged: report.unchanged });
@@ -105,8 +111,9 @@ pub async fn execute(
         install_failed = report.failed.clone();
 
         // Only on a complete extraction: a `.flavor.info` beside no game
-        // claims a product that is not installed.
-        if install_complete {
+        // claims a product that is not installed. `.` is a game without
+        // flavours.
+        if install_complete && flavor != "." {
             let flavor_dir = dest.join(&flavor);
             download::write_flavor_info(&flavor_dir, code).map_err(io(&flavor_dir))?;
         }
@@ -179,6 +186,9 @@ pub async fn execute(
                 ("Version", &remote.versions_name),
             ],
         )?;
+        if let Some(key_ring) = crate::standalone::key_ring(code, &remote) {
+            info.set(code, "KeyRing", key_ring)?;
+        }
         info.save(&info_path)
             .map_err(|source| InstallError::Metadata { what: ".build.info", source })?;
         on_event(Event::BuildInfo {
@@ -254,7 +264,7 @@ pub async fn run(
         options.locale,
         options.optional_tags,
         dest.display(),
-        options.limit_bytes_per_second,
+        options.limit.bytes_per_second(),
     );
     let started = std::time::Instant::now();
     let mut heartbeat = Heartbeat::new();

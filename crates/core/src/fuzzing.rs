@@ -1,5 +1,6 @@
 //! Entry points for the `cargo fuzz` targets in `fuzz/`, one per parser of
-//! bytes that arrive from Blizzard's CDN, a store on disk, Agent or Steam.
+//! bytes that arrive from Blizzard's CDN, a store on disk, Agent, Steam or a
+//! `.build.info` another launcher wrote.
 //!
 //! Compiled only under `--cfg fuzzing`, which `cargo fuzz` sets. Where a
 //! format carries its own checksums, they are recomputed over the fuzzed
@@ -142,4 +143,22 @@ pub fn steam_shortcuts(bytes: &[u8]) {
     };
     let written = crate::steam_shortcut::render(&root);
     assert_eq!(crate::steam_shortcut::parse(&written), Some(root), "shortcuts.vdf round-trips");
+}
+
+pub fn buildinfo(bytes: &[u8]) {
+    let _ = crate::buildinfo::BuildInfo::parse(&String::from_utf8_lossy(bytes));
+}
+
+pub fn bpsv(bytes: &[u8]) {
+    let _ = crate::tact::version::Bpsv::parse(&String::from_utf8_lossy(bytes));
+}
+
+pub fn tact_config(bytes: &[u8]) {
+    let text = String::from_utf8_lossy(bytes);
+    let _ = crate::tact::config::BuildConfig::parse(&text);
+    let _ = crate::tact::config::CdnConfig::parse(&text);
+}
+
+pub fn entry_header(bytes: &[u8]) {
+    let _ = crate::tact::entry::Header::parse(bytes);
 }

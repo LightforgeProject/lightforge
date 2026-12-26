@@ -12,6 +12,7 @@ name = "lightforge"
 path = "src/main.rs"
 
 [dependencies]
+lightforge-bnet.workspace = true
 lightforge-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true

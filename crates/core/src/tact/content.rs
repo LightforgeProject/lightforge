@@ -190,7 +190,7 @@ impl Content {
     }
 
     /// Read a file's decoded bytes by content key.
-    pub fn read_ckey(&self, storage: &mut Storage, ckey: &CKey) -> Result<Vec<u8>, ContentError> {
+    fn read_ckey(&self, storage: &mut Storage, ckey: &CKey) -> Result<Vec<u8>, ContentError> {
         let ekey = self
             .ekey_for_ckey(ckey)
             .ok_or(ContentError::UnknownContentKey { what: "file", ckey: *ckey })?;

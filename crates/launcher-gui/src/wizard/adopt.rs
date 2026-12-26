@@ -60,8 +60,10 @@ pub(super) fn adopt_taken(app: &mut Lightforge) {
     }
 
     if let Some(wizard) = app.wizard.as_mut() {
-        wizard.adopted = notes;
-        wizard.pending = pending;
+        // Added to, not replaced: Back then Next comes here again with
+        // nothing ticked, and the links still have to be made at the end.
+        wizard.adopted.append(&mut notes);
+        wizard.pending.append(&mut pending);
         // Ticked rows have been acted on; leaving them ticked would adopt them
         // again if the user stepped back and forward.
         for row in &mut wizard.rows {
@@ -90,7 +92,7 @@ fn adopt_one(app: &mut Lightforge, install: &WowInstall) -> Result<Vec<Note>, St
                     install.path.display()
                 )));
             }
-            if let Some(reason) = adopted.battle_net {
+            if let Some(reason) = adopted.battle_net.filter(|_| app.config.uses_battle_net()) {
                 notes.push(Note::warning(format!(
                     "Battle.net was not told about {}, so you may have to use its own \
                      Locate button for this one: {reason}",
@@ -139,7 +141,7 @@ fn adopt_one(app: &mut Lightforge, install: &WowInstall) -> Result<Vec<Note>, St
     notes.insert(
         0,
         Note::done(format!(
-            "{} — kept where it is, on {label}",
+            "{}, kept where it is, on {label}",
             install
                 .products
                 .iter()
@@ -194,7 +196,7 @@ pub(super) fn link_hand_offs(app: &mut Lightforge, pending: &[(HandOff, PathBuf)
     let Some(library) = app.config.libraries.iter().find(|l| l.is_default).cloned() else {
         return;
     };
-    if app.config.battle_net_declined {
+    if !app.config.uses_battle_net() {
         return;
     }
     let mut linked = Vec::new();
@@ -211,7 +213,7 @@ pub(super) fn link_hand_offs(app: &mut Lightforge, pending: &[(HandOff, PathBuf)
     app.status = match (linked.is_empty(), missed.is_empty()) {
         (true, true) => return,
         (false, true) => format!("Battle.net now knows about {}", linked.join(", ")),
-        (true, false) => format!("{} — ask Battle.net to locate these", missed.join(", ")),
+        (true, false) => format!("{}: ask Battle.net to locate these", missed.join(", ")),
         (false, false) => format!(
             "Battle.net now knows about {}; ask it to locate {}",
             linked.join(", "),

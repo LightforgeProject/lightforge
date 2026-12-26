@@ -9,44 +9,60 @@ impl Lightforge {
     }
 
     /// Re-read the disk, the version service, and the theme for one product.
-    pub(crate) fn reload(&self, code: ProductCode) -> Task<Message> {
+    pub(crate) fn reload(&mut self, code: ProductCode) -> Task<Message> {
+        self.refreshes += 1;
+        let generation = self.refreshes;
         Task::batch([
+            // The disk answers at once and the version service may not, so
+            // PLAY does not wait for it.
+            Task::perform(tasks::inspect(self.layout.clone(), code.clone()), |local| local).then({
+                let (http, code, region) = (self.http.clone(), code.clone(), self.build_region(&code));
+                let check_remote = self.kind_of(&code) != Kind::HandOff;
+                move |local| {
+                    let read = Message::LocalRead(code.clone(), generation, Box::new(local.clone()));
+                    let refreshed = {
+                        let code = code.clone();
+                        move |r| Message::Refreshed(code.clone(), generation, Box::new(r))
+                    };
+                    Task::done(read).chain(Task::perform(
+                        tasks::refresh(http.clone(), local, code.clone(), region, check_remote),
+                        refreshed,
+                    ))
+                }
+            }),
+            // The cache first, so the page has its art without the network,
+            // then the revalidation, which decodes only what that changed.
             Task::perform(
-                tasks::refresh(
-                    self.http.clone(),
-                    self.layout.clone(),
-                    code.clone(),
-                    self.build_region(&code),
-                    self.kind_of(&code) == Kind::Managed,
-                ),
-                {
-                    let code = code.clone();
-                    move |r| Message::Refreshed(code.clone(), Box::new(r))
-                },
-            ),
-            // Fires first and usually lands first: it reads the cache and
-            // nothing else, so the window opens themed instead of snapping
-            // to art once the revalidation below comes back.
-            Task::perform(
-                tasks::cached_theme(self.pipeline.clone(), self.product_codes(), code.clone()),
-                {
-                    let code = code.clone();
-                    move |t| Message::CachedTheme(code.clone(), Box::new(t))
-                },
-            ),
-            Task::perform(
-                tasks::theme(
-                    self.http.clone(),
+                tasks::cached_theme(
                     self.pipeline.clone(),
-                    self.manifest.clone(),
                     self.product_codes(),
                     code.clone(),
+                    self.icons.clone(),
+                    self.branding.clone(),
                 ),
-                {
-                    let code = code.clone();
-                    move |t| Message::Themed(code.clone(), Box::new(t))
-                },
-            ),
+                |cached| cached,
+            )
+            .then({
+                let (http, pipeline, manifest) = (self.http.clone(), self.pipeline.clone(), self.manifest.clone());
+                let (codes, code) = (self.product_codes(), code.clone());
+                move |cached| {
+                    let revalidated = tasks::theme(
+                        http.clone(),
+                        pipeline.clone(),
+                        manifest.clone(),
+                        codes.clone(),
+                        code.clone(),
+                        cached.icons.clone(),
+                        cached.branding.clone(),
+                    );
+                    let themed = {
+                        let code = code.clone();
+                        move |t| Message::Themed(code.clone(), Box::new(t))
+                    };
+                    Task::done(Message::CachedTheme(code.clone(), Box::new(cached)))
+                        .chain(Task::perform(revalidated, themed))
+                }
+            }),
             Task::perform(addonwork::list(self.layout.clone(), code.clone()), |listing| {
                 Message::AddonsListed(Box::new(listing))
             }),
@@ -55,7 +71,7 @@ impl Lightforge {
                     tasks::latest_build(self.http.clone(), self.layout.clone(), code.clone()),
                     move |latest| Message::LatestBuild(code.clone(), latest),
                 ),
-                Kind::Managed => Task::none(),
+                Kind::Managed | Kind::Standalone => Task::none(),
             },
         ])
     }
@@ -85,15 +101,15 @@ impl Lightforge {
         };
         let caption = match p.damaged {
             0 => what,
-            n => format!("{what} — {n} damaged so far"),
+            n => format!("{what}: {n} damaged so far"),
         };
         left.push(progress_bar(0.0..=1.0, done).girth(6)).push(muted(caption, theme::CAPTION))
     }
 
     /// Every product whose mark the UI may draw.
     ///
-    /// Not just the configured ones: the browse panel lists the whole catalog
-    /// and wants each row to wear the same mark its tile would, so a game you
+    /// Not just the configured ones: the Games page lists the whole catalog
+    /// and wants each card to wear the same mark its tile would, so a game you
     /// have not added yet is still recognisable at a glance. Marks are small,
     /// content-addressed and cached immutably, so the extra ones cost one
     /// fetch each, once, and nothing thereafter.
@@ -150,6 +166,23 @@ impl Lightforge {
             return Task::none();
         }
         Task::future(tasks::notify(format!("{} {what}", self.label_of(code)), detail)).discard()
+    }
+
+    /// What a window close waits for: the store writers, and work on the
+    /// prefix itself, which a half-done move or installer would leave broken.
+    pub(crate) fn close_waits_for(&self) -> Option<&'static str> {
+        self.store_writer()
+            .or(self.prefix_moving.then_some("moving the Wine prefix"))
+            .or(self.setup_running.then_some("setup"))
+    }
+
+    /// Close the window a close request left waiting, once nothing it waits
+    /// for is left. Run after every message.
+    pub(crate) fn close_when_free(&mut self) -> Task<Message> {
+        match self.close_waits_for() {
+            None => self.closing.take().map_or_else(Task::none, iced::window::close),
+            Some(_) => Task::none(),
+        }
     }
 
     /// Whether addon work may start: not while the user's own runs, nor
@@ -231,9 +264,9 @@ impl Lightforge {
         started
     }
 
-    /// Do whatever was waiting for the store to be free: close the window,
-    /// remove a cancelled download's files, or start the first queued
-    /// transfer, in that order. Called whenever a writer finishes.
+    /// Do whatever was waiting for the store to be free: remove a cancelled
+    /// download's files, or start the first queued transfer, in that order.
+    /// Called whenever a writer finishes.
     ///
     /// One at a time: two downloads would split one connection and
     /// write into the same CASC store, making both slower and both ETAs
@@ -253,8 +286,9 @@ impl Lightforge {
         if self.store_writer().is_some() || self.deep_cancel.is_some() {
             return Task::none();
         }
-        if let Some(id) = self.closing.take() {
-            return iced::window::close(id);
+        // `close_when_free` closes the window; nothing new starts before it.
+        if self.closing.is_some() {
+            return Task::none();
         }
         if !self.delete_after_cancel.is_empty() {
             let code = self.delete_after_cancel.remove(0);
@@ -287,9 +321,8 @@ impl Lightforge {
                 self.layout.clone(),
                 code.clone(),
                 self.build_region(&code),
-                self.config.locale_for(&code).to_owned(),
-                self.config.download_limit_bytes(),
                 self.queue[next].pre_download,
+                self.download_limit.clone(),
                 cancel,
                 tx,
             ),
@@ -458,6 +491,6 @@ impl Lightforge {
     /// has fetched so far belongs to no version yet, so freeing unused data
     /// would throw it away.
     pub(crate) fn downloading_into(&self, install: &Path) -> bool {
-        self.queue.iter().any(|d| self.layout.wow_install(&d.code) == install)
+        self.queue.iter().any(|d| self.layout.game_install(&d.code) == install)
     }
 }

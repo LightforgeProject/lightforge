@@ -6,6 +6,7 @@ use iced::widget::column;
 /// Why a hand-off game's Proton picker is locked.
 pub(crate) const FOLLOWS_CLIENT: &str = "Uses Battle.net's build while Seamless Battle.net Mode is on.";
 
+mod account;
 mod builds;
 mod drives;
 mod general;
@@ -18,7 +19,7 @@ impl Lightforge {
     /// Rows share one width.
     pub(crate) fn settings(&self) -> Element<'_, Message> {
         let mut nav = column![].spacing(theme::XS).width(Length::Fixed(SETTINGS_NAV_WIDTH));
-        for tab in SettingsTab::ALL {
+        for tab in self.settings_tabs() {
             // Pressable while marked too: the mark follows the scrolling, so
             // the marked entry is not necessarily where its section starts.
             let entry = button(text(tab.label()).size(theme::tap_text(theme::BODY)))
@@ -38,11 +39,12 @@ impl Lightforge {
         if let Some(e) = &self.error {
             content = content.push(problem(e));
         }
-        for tab in SettingsTab::ALL {
+        for tab in self.settings_tabs() {
             let body = match tab {
                 SettingsTab::Setup => self.setup_section(),
                 SettingsTab::General => self.general_section(),
                 SettingsTab::Proton => self.proton_section(),
+                SettingsTab::Account => self.own_login_group(),
                 SettingsTab::BattleNet => self.battle_net_section(),
                 SettingsTab::Downloads => self.downloads_section(),
                 SettingsTab::Addons => self.addons_section(),
@@ -78,6 +80,12 @@ impl Lightforge {
         .into()
     }
 
+    /// The sections there is something to say in.
+    pub(crate) fn settings_tabs(&self) -> impl Iterator<Item = SettingsTab> + use<> {
+        let own_login = self.config.own_login;
+        SettingsTab::ALL.into_iter().filter(move |tab| !(own_login && *tab == SettingsTab::BattleNet))
+    }
+
     /// Where one product stands on the build the in-game shop needs.
     pub(crate) fn shop_build_state(&self, code: &ProductCode) -> ShopBuild {
         if Kind::of(code) != Kind::Managed {
@@ -92,15 +100,15 @@ impl Lightforge {
     /// Whether a product's own Proton pin is out of play: a hand-off game goes
     /// to the background client, under the build that is already running.
     pub(crate) fn pin_follows_client(&self, code: &ProductCode) -> bool {
-        self.config.battle_net_in_background && Kind::of(code) == Kind::HandOff
+        self.config.battle_net_in_background && self.kind_of(code) == Kind::HandOff
     }
 
     /// The build a product's row resolves to, pin or no pin.
     ///
     /// A pin wins; the fallback is the app default, or Battle.net's for a hand-off.
     pub(crate) fn row_build(&self, code: &ProductCode) -> Option<&proton::ProtonRelease> {
-        let pin = match Kind::of(code) {
-            Kind::Managed => self.config.effective_proton(code),
+        let pin = match self.kind_of(code) {
+            Kind::Managed | Kind::Standalone => self.config.effective_proton(code),
             Kind::HandOff => self.config.handoff_proton(code),
         };
         let installed = self.setup.as_ref().map(|s| s.installed.as_slice())?;
@@ -121,7 +129,7 @@ impl Lightforge {
     /// The games this page has anything to say about: every configured
     /// product that is actually installed.
     ///
-    /// Installed, by Battle.net's `product.db`, not merely configured.
+    /// Installed ([`tasks::installed_versions`]), not merely configured.
     pub(crate) fn installed_products(&self) -> Vec<(ProductCode, String)> {
         self.config
             .products

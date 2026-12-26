@@ -240,8 +240,12 @@ impl Write for RotatingFile {
         let Ok(mut inner) = self.inner.lock() else {
             return Ok(buf.len());
         };
-        if inner.written >= inner.max || inner.file.is_none() {
+        // A file that would not open is retried in place: rotating for it
+        // would push every older log off the end, once per line.
+        if inner.written >= inner.max {
             inner.rotate();
+        } else if inner.file.is_none() {
+            inner.file = open_append(&inner.path).ok();
         }
         // Dropped, not reported: see the module docs.
         if let Some(file) = inner.file.as_mut() {

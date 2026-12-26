@@ -58,7 +58,7 @@ pub fn murmur2(bytes: &[u8], seed: u32) -> u32 {
 }
 
 /// The fingerprint of one file's contents, whitespace stripped first.
-pub fn of_bytes(bytes: &[u8]) -> u32 {
+fn of_bytes(bytes: &[u8]) -> u32 {
     let stripped: Vec<u8> = bytes
         .iter()
         .copied()
@@ -70,7 +70,7 @@ pub fn of_bytes(bytes: &[u8]) -> u32 {
 /// The fingerprint of a file on disk, or `None` if it cannot be read.
 ///
 /// Never a zero for unreadable: zero is a real hash value.
-pub fn of_file(path: &Path) -> Option<u32> {
+fn of_file(path: &Path) -> Option<u32> {
     std::fs::read(path).ok().map(|bytes| of_bytes(&bytes))
 }
 
@@ -126,7 +126,7 @@ fn declared(dir: &Path) -> std::collections::BTreeSet<std::path::PathBuf> {
     }
 
     for toc in tocs {
-        let Ok(text) = std::fs::read_to_string(&toc) else { continue };
+        let Ok(text) = super::read_toc(&toc) else { continue };
         out.insert(toc.clone());
 
         for line in text.lines() {
@@ -225,7 +225,7 @@ mod tests {
         assert_eq!(
             names,
             ["BigWigs_Core.toc", "Constants.lua", "Libs/Ace.lua"],
-            "the toc itself and what it loads without a condition — a \
+            "the toc itself and what it loads without a condition: a \
              conditional line, a file nothing references, and a line naming \
              a file that is not there are all out"
         );

@@ -64,7 +64,7 @@ pub(crate) fn casc_rebuild(src: PathBuf, dst: PathBuf, percent: u8) -> Result<()
     use lightforge_core::tact::writer::StoreWriter;
 
     if dst.starts_with(&src) {
-        anyhow::bail!("dst must not be inside src — the source is read-only");
+        anyhow::bail!("dst must not be inside src: the source is read-only");
     }
     let dst_data = dst.join("Data").join("data");
     if dst_data.exists() {
@@ -81,7 +81,7 @@ pub(crate) fn casc_rebuild(src: PathBuf, dst: PathBuf, percent: u8) -> Result<()
         .arg(format!("{}/", src.display()))
         .arg(format!("{}/", dst.display()))
         .status()
-        .context("running rsync — is it installed?")?;
+        .context("running rsync: is it installed?")?;
     anyhow::ensure!(status.success(), "rsync failed");
     std::fs::create_dir_all(&dst_data)?;
     println!("  done in {:?}", t.elapsed());
@@ -156,7 +156,7 @@ pub(crate) fn casc_rebuild(src: PathBuf, dst: PathBuf, percent: u8) -> Result<()
     if failed > 0 {
         println!("{failed} source entries could not be read");
     }
-    println!("\nverify with:  lightforge content {} --locale enUS", dst.display());
+    println!("\nverify with:  lightforge verify --deep {}", dst.display());
     Ok(())
 }
 
@@ -175,7 +175,7 @@ pub(crate) fn content(path: PathBuf, code: ProductCode, locale: String, fdid: Op
     let build_key = info.get(&code, lightforge_core::buildinfo::COL_BUILD_KEY)?;
     println!("build key       {build_key}");
 
-    let build = BuildConfig::load(path.join("Data").join("config"), build_key)
+    let build = BuildConfig::load(lightforge_core::standalone::data_dir_in(&path).join("config"), build_key)
         .context("loading the build config")?;
     println!("build name      {}", build.build_name.as_deref().unwrap_or("(unnamed)"));
 
@@ -283,7 +283,7 @@ pub(crate) fn casc(path: PathBuf, sample: usize) -> Result<()> {
     }
     let secs = t.elapsed().as_secs_f64();
     println!(
-        "decoded {ok}/{} ({encrypted} encrypted, {failed} failed) — {:.1} MB in {:.2}s ({:.0} MB/s)",
+        "decoded {ok}/{} ({encrypted} encrypted, {failed} failed): {:.1} MB in {:.2}s ({:.0} MB/s)",
         chosen.len(),
         bytes as f64 / 1e6,
         secs,
@@ -297,11 +297,8 @@ pub(crate) fn idx(path: PathBuf) -> Result<()> {
 
     // Accept either spelling so this is usable against an install root
     // or a bare data directory.
-    let dir = if path.join("Data").join("data").is_dir() {
-        path.join("Data").join("data")
-    } else {
-        path.clone()
-    };
+    let in_root = lightforge_core::standalone::data_dir_in(&path).join("data");
+    let dir = if in_root.is_dir() { in_root } else { path.clone() };
 
     let files = idx::discover(&dir).with_context(|| format!("scanning {}", dir.display()))?;
     if files.is_empty() {

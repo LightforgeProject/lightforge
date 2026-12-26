@@ -20,11 +20,8 @@ const FIXTURE: &str = r#"{
   }
 }"#;
 
-fn tmpdir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lightforge-assets-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn tmpdir() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
 }
 
 fn manifest() -> Manifest {
@@ -195,6 +192,7 @@ fn a_checksum_mismatch_is_an_error_not_a_cache_entry() {
     let asset = AssetRef {
         url: "logo.png".into(),
         sha256: Some("00".repeat(32)),
+        md5: None,
         height: None,
     };
     let err = verify(b"bytes", &asset, Slot::Logo, "logo.png").unwrap_err();
@@ -208,6 +206,7 @@ fn a_matching_checksum_passes_in_either_case() {
     let asset = AssetRef {
         url: "logo.png".into(),
         sha256: Some(digest.to_uppercase()),
+        md5: None,
         height: None,
     };
     assert!(verify(bytes, &asset, Slot::Logo, "logo.png").is_ok());
@@ -268,10 +267,9 @@ fn a_product_without_its_own_entry_has_no_mark() {
 
 #[test]
 fn prune_keeps_what_the_manifest_names_and_drops_the_rest() {
-    let dir = std::env::temp_dir().join("lightforge-prune-test");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let store = Store::new(&dir);
+    let scratch = tmpdir();
+    let dir = scratch.path();
+    let store = Store::new(dir);
 
     let live = "https://x/assets/retail-bg.0080bd8a.jpg".to_owned();
     let stale = "https://x/assets/retail-bg.deadbeef.jpg".to_owned();
@@ -305,7 +303,6 @@ fn prune_keeps_what_the_manifest_names_and_drops_the_rest() {
 
     // Idempotent: nothing left to remove.
     assert_eq!(store.prune(&[live]), 0);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -332,11 +329,14 @@ fn manifest_urls_cover_every_slot_and_resolve_relative() {
                 label: "Retail".into(),
                 line: None,
                 branch: None,
-                logo: Some(AssetRef { url: "l.png".into(), sha256: None, height: None }),
-                background: Some(AssetRef { url: "b.jpg".into(), sha256: None, height: None }),
+                logo: Some(AssetRef { url: "l.png".into(), sha256: None, md5: None, height: None }),
+                background: Some(AssetRef { url: "b.jpg".into(), sha256: None, md5: None, height: None }),
                 icon: None,
+                game_pass: false,
             },
         )]),
+        unsupported: BTreeMap::new(),
+        build: None,
     };
 
     let urls = manifest.urls("https://x/assets/manifest.json");
@@ -345,13 +345,15 @@ fn manifest_urls_cover_every_slot_and_resolve_relative() {
 
 #[tokio::test]
 async fn a_fixture_resolves_without_touching_the_network() {
-    let dir = tmpdir("fixture");
+    let scratch = tmpdir();
+    let dir = scratch.path().to_path_buf();
     let logo = b"PNG-logo".to_vec();
     std::fs::write(dir.join(MANIFEST_FILE), FIXTURE).unwrap();
     std::fs::write(dir.join("retail-logo.png"), &logo).unwrap();
     std::fs::write(dir.join("retail-bg.jpg"), b"JPG-bg").unwrap();
 
-    let pipeline = Pipeline::new(Origin::Dir(dir.clone()), Store::new(tmpdir("fixture-cache")));
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Dir(dir.clone()), Store::new(cache.path()));
     let http = Http::new().unwrap();
     let branding = pipeline.resolve(&http, &ProductCode::Retail).await.unwrap();
 
@@ -430,19 +432,22 @@ fn a_branch_the_client_cannot_render_falls_back_instead_of_vanishing() {
 
 #[test]
 fn a_theme_without_an_icon_is_still_a_theme() {
-    let dir = tmpdir("no-icon");
+    let scratch = tmpdir();
+    let dir = scratch.path().to_path_buf();
     std::fs::write(dir.join(MANIFEST_FILE), FIXTURE).unwrap();
     std::fs::write(dir.join("retail-logo.png"), b"PNG-logo").unwrap();
     std::fs::write(dir.join("retail-bg.jpg"), b"JPG-bg").unwrap();
 
-    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(tmpdir("no-icon-c")));
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(cache.path()));
     let branding = pipeline.cached(&ProductCode::Retail).unwrap();
     assert!(branding.icon.is_none());
 }
 
 #[test]
 fn a_declared_icon_resolves_beside_the_rest() {
-    let dir = tmpdir("icon");
+    let scratch = tmpdir();
+    let dir = scratch.path().to_path_buf();
     let body = FIXTURE.replace(
         "\"background\": { \"url\": \"retail-bg.jpg\" }",
         "\"background\": { \"url\": \"retail-bg.jpg\" }, \"icon\": { \"url\": \"retail-icon.png\" }",
@@ -452,7 +457,8 @@ fn a_declared_icon_resolves_beside_the_rest() {
     std::fs::write(dir.join("retail-bg.jpg"), b"JPG-bg").unwrap();
     std::fs::write(dir.join("retail-icon.png"), b"PNG-icon").unwrap();
 
-    let pipeline = Pipeline::new(Origin::Dir(dir.clone()), Store::new(tmpdir("icon-c")));
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Dir(dir.clone()), Store::new(cache.path()));
     let manifest = pipeline.cached_manifest().unwrap();
 
     let icon = pipeline.cached_icon(&manifest, &ProductCode::Retail).unwrap();
@@ -468,7 +474,8 @@ fn a_declared_icon_resolves_beside_the_rest() {
 /// wearing the beta's) must read the same icon both ways, which is none.
 #[test]
 fn a_borrowed_theme_does_not_lend_its_icon_to_the_cached_branding() {
-    let dir = tmpdir("borrowed");
+    let scratch = tmpdir();
+    let dir = scratch.path().to_path_buf();
     let body = r#"{
         "schema": 2,
         "default": "wow",
@@ -487,7 +494,8 @@ fn a_borrowed_theme_does_not_lend_its_icon_to_the_cached_branding() {
     std::fs::write(dir.join("retail-bg.jpg"), b"JPG-bg").unwrap();
     std::fs::write(dir.join("forever-icon.png"), b"PNG-icon").unwrap();
 
-    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(tmpdir("borrowed-c")));
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(cache.path()));
     let manifest = pipeline.cached_manifest().unwrap();
 
     let branding = pipeline.cached(&ProductCode::Forever).unwrap();
@@ -500,7 +508,8 @@ fn a_borrowed_theme_does_not_lend_its_icon_to_the_cached_branding() {
 
 #[test]
 fn a_declared_icon_that_is_missing_costs_only_the_icon() {
-    let dir = tmpdir("icon-gone");
+    let scratch = tmpdir();
+    let dir = scratch.path().to_path_buf();
     let body = FIXTURE.replace(
         "\"background\": { \"url\": \"retail-bg.jpg\" }",
         "\"background\": { \"url\": \"retail-bg.jpg\" }, \"icon\": { \"url\": \"retail-icon.png\" }",
@@ -510,7 +519,8 @@ fn a_declared_icon_that_is_missing_costs_only_the_icon() {
     std::fs::write(dir.join("retail-bg.jpg"), b"JPG-bg").unwrap();
     // No icon file: the bar falls back, the theme survives.
 
-    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(tmpdir("icon-gone-c")));
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(cache.path()));
     let branding = pipeline.cached(&ProductCode::Retail).unwrap();
     assert_eq!(branding.label, "Retail");
     assert!(branding.icon.is_none());
@@ -518,7 +528,8 @@ fn a_declared_icon_that_is_missing_costs_only_the_icon() {
 
 #[test]
 fn a_logo_height_hint_survives_the_round_trip() {
-    let dir = tmpdir("logo-height");
+    let scratch = tmpdir();
+    let dir = scratch.path().to_path_buf();
     let body = FIXTURE.replace(
         "\"url\": \"retail-logo.png\"",
         "\"url\": \"retail-logo.png\", \"height\": 150.0",
@@ -527,7 +538,8 @@ fn a_logo_height_hint_survives_the_round_trip() {
     std::fs::write(dir.join("retail-logo.png"), b"PNG-logo").unwrap();
     std::fs::write(dir.join("retail-bg.jpg"), b"JPG-bg").unwrap();
 
-    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(tmpdir("logo-height-c")));
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(cache.path()));
     let branding = pipeline.cached(&ProductCode::Retail).unwrap();
 
     assert_eq!(branding.logo.height, Some(150.0));
@@ -544,12 +556,14 @@ fn a_manifest_without_height_hints_still_parses() {
 
 #[test]
 fn the_cache_paints_before_the_network_is_asked() {
-    let dir = tmpdir("cached-hit");
+    let scratch = tmpdir();
+    let dir = scratch.path().to_path_buf();
     std::fs::write(dir.join(MANIFEST_FILE), FIXTURE).unwrap();
     std::fs::write(dir.join("retail-logo.png"), b"PNG-logo").unwrap();
     std::fs::write(dir.join("retail-bg.jpg"), b"JPG-bg").unwrap();
 
-    let pipeline = Pipeline::new(Origin::Dir(dir.clone()), Store::new(tmpdir("cached-hit-c")));
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Dir(dir.clone()), Store::new(cache.path()));
     let branding = pipeline.cached(&ProductCode::Retail).unwrap();
 
     assert_eq!(branding.label, "Retail");
@@ -559,18 +573,21 @@ fn the_cache_paints_before_the_network_is_asked() {
 
 #[test]
 fn half_a_cache_is_no_cache() {
-    let dir = tmpdir("cached-partial");
+    let scratch = tmpdir();
+    let dir = scratch.path().to_path_buf();
     std::fs::write(dir.join(MANIFEST_FILE), FIXTURE).unwrap();
     // Logo only: the background was never fetched.
     std::fs::write(dir.join("retail-logo.png"), b"PNG-logo").unwrap();
 
-    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(tmpdir("cached-partial-c")));
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(cache.path()));
     assert!(pipeline.cached(&ProductCode::Retail).is_none());
 }
 
 #[test]
 fn the_cache_refuses_bytes_a_fetch_would_have_refused() {
-    let dir = tmpdir("cached-checksum");
+    let scratch = tmpdir();
+    let dir = scratch.path().to_path_buf();
     // A checksum the files cannot match, standing in for truncation.
     let body = FIXTURE.replace(
         "\"url\": \"retail-logo.png\"",
@@ -580,7 +597,8 @@ fn the_cache_refuses_bytes_a_fetch_would_have_refused() {
     std::fs::write(dir.join("retail-logo.png"), b"PNG-logo").unwrap();
     std::fs::write(dir.join("retail-bg.jpg"), b"JPG-bg").unwrap();
 
-    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(tmpdir("cached-checksum-c")));
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(cache.path()));
     assert!(pipeline.cached(&ProductCode::Retail).is_none());
 }
 
@@ -592,7 +610,8 @@ fn network_art_without_a_hash_is_not_used() {
 
     let base = "https://assets.example/wow/";
     let with_hashes = |hashed: bool| {
-        let store = Store::new(tmpdir(if hashed { "unhashed-control" } else { "unhashed" }));
+        let cache = tmpdir();
+        let store = Store::new(cache.path());
         let mut body = FIXTURE.to_owned();
         for (url, bytes) in [("retail-logo.png", &b"PNG-logo"[..]), ("retail-bg.jpg", &b"JPG-bg"[..])] {
             std::fs::write(store.path_for(&format!("{base}{url}")), bytes).unwrap();
@@ -611,20 +630,20 @@ fn network_art_without_a_hash_is_not_used() {
 
 #[test]
 fn an_empty_cache_is_not_an_error() {
-    let pipeline = Pipeline::new(
-        Origin::Http("https://assets.example/wow/".to_owned()),
-        Store::new(tmpdir("cached-cold")),
-    );
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Http("https://assets.example/wow/".to_owned()), Store::new(cache.path()));
     assert!(pipeline.cached(&ProductCode::Retail).is_none());
 }
 
 #[tokio::test]
 async fn a_fixture_pointing_at_the_network_is_refused() {
-    let dir = tmpdir("fixture-remote");
+    let scratch = tmpdir();
+    let dir = scratch.path().to_path_buf();
     let body = FIXTURE.replace("\"url\": \"retail-logo.png\"", "\"url\": \"https://x/l.png\"");
     std::fs::write(dir.join(MANIFEST_FILE), body).unwrap();
 
-    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(tmpdir("fixture-remote-cache")));
+    let cache = tmpdir();
+    let pipeline = Pipeline::new(Origin::Dir(dir), Store::new(cache.path()));
     let http = Http::new().unwrap();
     let err = pipeline.resolve(&http, &ProductCode::Retail).await.unwrap_err();
     assert!(matches!(err, AssetError::RemoteInFixture { .. }));

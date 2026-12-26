@@ -3,8 +3,8 @@
 use super::proton_runner;
 use crate::*;
 
-pub(crate) fn proton() -> Result<()> {
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
+pub(crate) fn proton(ctx: Ctx) -> Result<()> {
+    let Ctx { dirs, .. } = ctx;
     let steam = lightforge_core::steam::SteamRoot::discover();
     match &steam {
         Some(s) => {
@@ -41,16 +41,19 @@ pub(crate) fn proton() -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn proton_check() -> Result<()> {
+pub(crate) async fn proton_check(ctx: Ctx) -> Result<()> {
     use lightforge_core::net::{ETagCache, Http};
     use lightforge_core::proton;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let cache = ETagCache::new(dirs.cache_dir().join("proton-releases.json"));
+    let Ctx { dirs, .. } = ctx;
+    // The file setup and the GUI revalidate, so a check here is not a
+    // second full fetch against GitHub's rate limit.
+    let family = proton::ProtonFamily::GloriousEggroll;
+    let cache = ETagCache::new(dirs.asset_cache_dir().join(family.cache_file()));
     let cached = cache.etag().is_some();
 
     let http = Http::new()?;
-    let releases = proton::fetch_releases(&http, &cache, proton::ProtonFamily::GloriousEggroll)
+    let releases = proton::fetch_releases(&http, &cache, family)
         .await
         .context("fetching Proton-GE releases")?;
 
@@ -91,59 +94,35 @@ pub(crate) async fn proton_check() -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn proton_install(version: Option<String>) -> Result<()> {
-    use lightforge_core::net::{ETagCache, Http};
+pub(crate) async fn proton_install(ctx: Ctx, version: Option<String>) -> Result<()> {
     use lightforge_core::proton;
+    use lightforge_core::setup::{self, Event};
     use std::io::Write;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let family = version
-        .as_deref()
-        .and_then(proton::ProtonFamily::of_tag)
-        .unwrap_or(proton::ProtonFamily::GloriousEggroll);
-    let cache = ETagCache::new(dirs.cache_dir().join(family.cache_file()));
-    let http = Http::new()?;
-    let releases = proton::fetch_releases(&http, &cache, family).await?;
-
-    let release = match &version {
-        Some(tag) => releases
-            .iter()
-            .find(|r| &r.tag_name == tag)
-            .with_context(|| format!("no release tagged `{tag}`"))?,
-        // What setup installs: newer GE builds have broken Battle.net's installer.
-        None => releases
-            .iter()
-            .find(|r| r.tag_name == proton::TESTED)
-            .or_else(|| proton::latest_stable(&releases))
-            .context("no stable release found")?,
-    };
-
-    let dest = dirs.proton_dir();
-    println!("installing {} -> {}", release.tag_name, dest.display());
+    let Ctx { dirs, .. } = ctx;
+    // What setup installs: newer GE builds have broken Battle.net's installer.
+    let tag = version.as_deref().unwrap_or(proton::TESTED);
+    println!("installing {tag} -> {}", dirs.proton_dir().display());
 
     let start = std::time::Instant::now();
     let mut last = 0u64;
-    let installed =
-        proton::install_release(&http, release, &dest, dirs.cache_dir(), |done, total| {
-            // Redraw at most once per MB to keep the callback cheap.
-            if done - last < 1_048_576 && Some(done) != total {
-                return;
-            }
-            last = done;
-            let mb = done as f64 / 1_048_576.0;
-            let rate = mb / start.elapsed().as_secs_f64().max(0.001);
-            match total {
-                Some(t) => print!(
-                    "\r  {:.0}/{:.0} MB  {:.1} MB/s  ",
-                    mb,
-                    t as f64 / 1_048_576.0,
-                    rate
-                ),
-                None => print!("\r  {mb:.0} MB  {rate:.1} MB/s  "),
-            }
-            let _ = std::io::stdout().flush();
-        })
-        .await?;
+    let installed = setup::install_build(&dirs, tag, |event| {
+        let Event::Progress { done, total } = event else { return };
+        // Redraw at most once per MB to keep the callback cheap.
+        if done - last < 1_048_576 && Some(done) != total {
+            return;
+        }
+        last = done;
+        let mb = done as f64 / 1_048_576.0;
+        let rate = mb / start.elapsed().as_secs_f64().max(0.001);
+        match total {
+            Some(t) => print!("\r  {:.0}/{:.0} MB  {:.1} MB/s  ", mb, t as f64 / 1_048_576.0, rate),
+            None => print!("\r  {mb:.0} MB  {rate:.1} MB/s  "),
+        }
+        let _ = std::io::stdout().flush();
+    })
+    .await
+    .with_context(|| format!("installing {tag}"))?;
 
     println!("\nverified and extracted");
     println!("  {} at {}", installed.version, installed.path.display());
@@ -174,8 +153,8 @@ pub(crate) fn prefix(ctx: Ctx) -> Result<()> {
 }
 
 pub(crate) fn prefix_init(ctx: Ctx, proton: Option<String>) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
-    let (runner, build) = proton_runner(&layout, proton.as_deref())?;
+    let Ctx { layout, dirs, .. } = ctx;
+    let (runner, build) = proton_runner(&layout, &dirs, proton.as_deref())?;
     println!("using {} ({})", build.version, build.path.display());
     println!("prefix {}", runner.prefix().display());
 
@@ -192,7 +171,7 @@ pub(crate) fn prefix_init(ctx: Ctx, proton: Option<String>) -> Result<()> {
 pub(crate) fn prefix_move(ctx: Ctx, folder: PathBuf) -> Result<()> {
     use lightforge_core::prefix_move::{self, How};
 
-    let Ctx { layout, mut config } = ctx;
+    let Ctx { layout, mut config, dirs } = ctx;
     // The move is recorded in the config, which `--root` does not describe.
     if config.layout().context("resolving the Blizzard root")?.root() != layout.root() {
         anyhow::bail!("--root cannot be combined with prefix-move");
@@ -201,7 +180,7 @@ pub(crate) fn prefix_move(ctx: Ctx, folder: PathBuf) -> Result<()> {
     let moved = prefix_move::place(&layout, &folder).context("moving the prefix")?;
 
     config.set_prefix_dir(&layout, moved.to.clone());
-    if let Err(e) = config.save(&AppDirs::discover()?.config_file()) {
+    if let Err(e) = config.save(&dirs.config_file()) {
         moved.undo().with_context(|| format!("the prefix stayed at {}", moved.to.display()))?;
         return Err(e).context("recording the new place, so the prefix was put back");
     }
@@ -234,12 +213,9 @@ pub(crate) fn prefix_link(ctx: Ctx) -> Result<()> {
 }
 
 pub(crate) async fn setup(ctx: Ctx, status: bool, proton: Option<String>) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
-    use lightforge_core::config::Config;
+    let Ctx { layout, mut config, dirs } = ctx;
     use lightforge_core::setup::{self, Event};
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let config = Config::load_or_default(&dirs.config_file())?;
     let current = setup::Status::inspect(&layout, &dirs, &config);
 
     let mark = |done: bool| if done { "ok " } else { "-- " };
@@ -273,9 +249,11 @@ pub(crate) async fn setup(ctx: Ctx, status: bool, proton: Option<String>) -> Res
     }
 
     let mut last = std::time::Instant::now();
-    let final_status = setup::run(&layout, &dirs, &config, proton.as_deref(), |event| {
+    // The pin from Settings, as the GUI's setup takes it.
+    let pin = proton.as_deref().or(config.default_proton.version());
+    let final_status = setup::run(&layout, &dirs, &config, pin, |event| {
         match event {
-            Event::Started(step) => println!("\n> {} — {}", step.label(), step.detail()),
+            Event::Started(step) => println!("\n> {}: {}", step.label(), step.detail()),
             Event::Progress { done, total } => {
                 if last.elapsed().as_millis() >= 500 {
                     last = std::time::Instant::now();
@@ -291,7 +269,7 @@ pub(crate) async fn setup(ctx: Ctx, status: bool, proton: Option<String>) -> Res
                 }
             }
             Event::Finished { step, skipped, note } => println!(
-                "  {} {} — {note}",
+                "  {} {}: {note}",
                 step.label(),
                 if skipped { "already done" } else { "done" }
             ),
@@ -299,6 +277,10 @@ pub(crate) async fn setup(ctx: Ctx, status: bool, proton: Option<String>) -> Res
     })
     .await?;
 
+    // Setup claimed the first library on disk; the config learns it here.
+    if config.settle_claims() {
+        config.save(&dirs.config_file())?;
+    }
     println!("\nready           {}", final_status.is_ready());
     Ok(())
 }

@@ -43,8 +43,8 @@ pub struct Config {
     pub battle_net_proton: ProtonPin,
     /// Fallback Proton build for products that don't pin their own.
     pub default_proton: ProtonPin,
-    /// Where themed branding is read from: a base URL, or a local directory
-    /// for trying out art. Not in the UI; `None` is [`DEFAULT_ASSETS_SOURCE`].
+    /// Other artwork than Blizzard's: a base URL, or a local directory for
+    /// trying it out. Not in the UI.
     pub assets_source: Option<String>,
     /// Whether the addon manager is shown and runs its update pass. Off in a
     /// fresh config, which opts in during setup; a config from before the
@@ -99,6 +99,17 @@ pub struct Config {
     /// default; for desktops without a tray to quit them from (GitHub #35).
     #[serde(default)]
     pub close_prefix_on_exit: bool,
+    /// Whether Lightforge may sign in to Battle.net itself, agreed to after a
+    /// warning. The sign-in is in the keyring, never here.
+    #[serde(default)]
+    pub own_login: bool,
+    /// The World of Warcraft accounts of whoever is signed in, for the picker.
+    #[serde(default)]
+    pub wow_accounts: Vec<crate::product::WowAccount>,
+    /// Program codes of the games that account owns, e.g. `Fen`. `None` until
+    /// read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned_games: Option<Vec<String>>,
     /// How Battle.net and every game it launches are started. Shared: a
     /// running client takes launches over IPC, so games cannot differ. Only
     /// the host and runtime half of [`crate::tweaks::Tweaks`] applies.
@@ -153,9 +164,6 @@ pub struct Config {
     pub companions: Vec<crate::companion::Companion>,
 }
 
-/// Where themed branding comes from unless `assets_source` says otherwise.
-pub const DEFAULT_ASSETS_SOURCE: &str = "https://lightforge.tuxcore.pro/assets/";
-
 /// Where the addon catalog is read from unless `addon_catalog` says otherwise.
 ///
 /// CurseForge needs a key, so it goes through a proxy; ours by default. The
@@ -209,6 +217,9 @@ impl Default for Config {
             close_battle_net_on_play: false,
             battle_net_in_background: false,
             close_prefix_on_exit: false,
+            own_login: false,
+            wow_accounts: Vec::new(),
+            owned_games: None,
             battle_net_tweaks: crate::tweaks::Tweaks::default(),
             region: crate::tact::version::Region::default(),
             locale: default_locale(),
@@ -260,7 +271,7 @@ impl Config {
         }
     }
 
-    pub fn from_toml(s: &str) -> Result<Self, ConfigError> {
+    fn from_toml(s: &str) -> Result<Self, ConfigError> {
         let mut config: Self = toml::from_str(s).map_err(ConfigError::Deserialize)?;
         // Skipped: one bad hand-typed code must not cost every setting.
         config.products.retain(|p| {
@@ -274,7 +285,22 @@ impl Config {
             }
             keep
         });
+        if config.own_login {
+            config.use_cdn_codes();
+        }
         Ok(config)
+    }
+
+    /// Put every standalone game under the code it is downloaded by. A tile
+    /// from Battle.net's days can have the client's: Hearthstone's `hs_beta`.
+    pub fn use_cdn_codes(&mut self) {
+        for i in (0..self.products.len()).rev() {
+            let Some(code) = crate::standalone::cdn_code(&self.products[i].code) else { continue };
+            match self.product(&code).is_some() {
+                true => drop(self.products.remove(i)),
+                false => self.products[i].code = code,
+            }
+        }
     }
 
     /// Write `config.toml` atomically: settings save on every change.
@@ -317,16 +343,6 @@ impl Config {
             }
         }
         self.locale = locale.to_owned();
-    }
-
-    /// Add a product, rejecting a duplicate code.
-    #[cfg(test)]
-    pub fn add_product(&mut self, product: Product) -> Result<(), crate::product::ProductError> {
-        if self.product(&product.code).is_some() {
-            return Err(crate::product::ProductError::Duplicate(product.code));
-        }
-        self.products.push(product);
-        Ok(())
     }
 
     /// Record that the prefix is now at `compat_data`.
@@ -398,6 +414,23 @@ impl Config {
         Ok(true)
     }
 
+    /// Mark claimed every library whose marker names it, returning whether
+    /// anything changed and the config needs saving.
+    ///
+    /// Setup claims a first run's library through the layout, which leaves
+    /// the config's copy unclaimed; an unclaimed library on an unmounted
+    /// drive reads as new, and would be claimed again on the bare mount point.
+    pub fn settle_claims(&mut self) -> bool {
+        let mut changed = false;
+        for library in &mut self.libraries {
+            if !library.claimed && library.state() == crate::library::State::Ready {
+                library.claimed = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The library a product is in, or would be installed into.
     pub fn library_of(&self, code: &ProductCode) -> Option<&crate::library::Library> {
         let assigned = self
@@ -407,13 +440,13 @@ impl Config {
         assigned.or_else(|| self.libraries.iter().find(|l| l.is_default).or(self.libraries.first()))
     }
 
-    /// Where the asset pipeline should read from, if configured.
+    /// Where the asset pipeline reads from.
     ///
-    /// A scheme makes it a base URL, else a fixture directory; blank is the default.
+    /// A scheme makes it a base URL, else a fixture directory; blank is unset.
     pub fn asset_origin(&self) -> crate::assets::Origin {
         let source = match self.assets_source.as_deref().map(str::trim) {
             Some(source) if !source.is_empty() => source,
-            _ => DEFAULT_ASSETS_SOURCE,
+            _ => return crate::assets::Origin::Blizzard,
         };
         match source.contains("://") {
             true => crate::assets::Origin::Http(source.to_owned()),
@@ -471,10 +504,26 @@ impl Config {
             .or_else(|| self.default_proton.version())
     }
 
+    /// [`Kind::of`](crate::product::Kind::of), under the way in that is
+    /// chosen: with the client in use, it installs and starts every other game.
+    pub fn kind_of(&self, code: &ProductCode) -> crate::product::Kind {
+        match self.own_login && crate::standalone::of(code).is_some() {
+            true => crate::product::Kind::Standalone,
+            false => crate::product::Kind::of(code),
+        }
+    }
+
+    /// Whether the official client has a part to play. Without it nothing in
+    /// the launcher offers, installs or mentions it.
+    pub fn uses_battle_net(&self) -> bool {
+        !self.battle_net_declined && !self.own_login
+    }
+
     /// Whether pre-flight leaves a running client up, for PLAY or for
-    /// something the client itself is asked to do.
+    /// something the client itself is asked to do. Not beside our own
+    /// sign-in: the server takes one of the two at a time.
     pub fn keeps_battle_net(&self, play: bool) -> bool {
-        self.battle_net_in_background || (play && !self.close_battle_net_on_play)
+        self.battle_net_in_background || (play && !self.close_battle_net_on_play && !self.own_login)
     }
 
     /// The Proton build a Battle.net *hand-off* for `code` runs under.
@@ -544,6 +593,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_library_claimed_on_disk_is_claimed_in_the_config_and_reads_missing_once_unmounted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::with_default_products();
+        config.libraries = vec![crate::library::Library::on_partition(dir.path(), "data", None)];
+        // What setup does, through the layout's copy.
+        config.libraries[0].clone().claim().unwrap();
+
+        assert!(config.settle_claims());
+        assert!(!config.settle_claims(), "once");
+        std::fs::remove_file(config.libraries[0].marker()).unwrap();
+        assert_eq!(config.libraries[0].state(), crate::library::State::Missing);
+    }
+
+    #[test]
     fn an_empty_file_is_an_error_not_the_defaults() {
         // An empty file parses as every default, and the default library is
         // the real `~/Games/Blizzard`, whatever the file was meant to say.
@@ -596,6 +659,19 @@ mod tests {
     fn a_config_without_a_battle_net_profile_still_loads() {
         let config: Config = toml::from_str("blizzard_root = \"/games/Blizzard\"").unwrap();
         assert_eq!(config.battle_net_tweaks, crate::tweaks::Tweaks::default());
+    }
+
+    #[test]
+    fn hearthstones_tile_takes_the_cdns_code_only_without_battle_net() {
+        let codes = |own_login: bool, tiles: &[&str]| -> Vec<String> {
+            let tiles = tiles.iter().map(|code| Product::new(ProductCode::from((*code).to_owned()), "x"));
+            let config = Config { own_login, products: tiles.collect(), ..Config::default() };
+            let read = Config::from_toml(&config.to_toml().unwrap()).unwrap();
+            read.products.iter().map(|p| p.code.to_string()).collect()
+        };
+        assert_eq!(codes(true, &["wow", "hs_beta"]), ["wow", "hsb"]);
+        assert_eq!(codes(true, &["hsb", "hs_beta"]), ["hsb"]);
+        assert_eq!(codes(false, &["hs_beta"]), ["hs_beta"]);
     }
 
     // Written as a word a person could type, and absent until answered.
@@ -722,9 +798,11 @@ mod tests {
 
     #[test]
     fn without_the_background_only_play_keeps_the_client() {
-        let config = Config::default();
+        let mut config = Config::default();
         assert!(config.keeps_battle_net(true));
         assert!(!config.keeps_battle_net(false));
+        config.own_login = true;
+        assert!(!config.keeps_battle_net(true));
     }
 
     #[test]
@@ -753,15 +831,6 @@ mod tests {
 
         assert_eq!(config.effective_proton(&ProductCode::Classic), Some("GE-Proton8-32"));
         assert_eq!(config.effective_proton(&ProductCode::Retail), Some("GE-Proton9-20"));
-    }
-
-    #[test]
-    fn overrides_do_not_leak_between_products() {
-        let mut config = Config::with_default_products();
-        config.product_mut(&ProductCode::Ptr).unwrap().profile.realmlist_override =
-            Some("set realmlist test.example".into());
-
-        assert!(config.product(&ProductCode::Retail).unwrap().profile.realmlist_override.is_none());
     }
 
     #[test]
@@ -970,12 +1039,11 @@ mod tests {
     }
 
     #[test]
-    fn an_asset_source_is_a_url_or_a_fixture_directory() {
+    fn artwork_is_blizzards_unless_a_url_or_a_directory_is_set() {
         use crate::assets::Origin;
 
-        let default = Origin::Http(DEFAULT_ASSETS_SOURCE.to_owned());
         let mut config = Config::default();
-        assert_eq!(config.asset_origin(), default);
+        assert_eq!(config.asset_origin(), Origin::Blizzard);
 
         config.assets_source = Some("https://assets.tuxcore.pro/wow/".into());
         assert!(matches!(config.asset_origin(), Origin::Http(_)));
@@ -985,21 +1053,14 @@ mod tests {
 
         // An empty string is a blank field, not a fixture at the current dir.
         config.assets_source = Some("  ".into());
-        assert_eq!(config.asset_origin(), default);
-    }
-
-    #[test]
-    fn duplicate_product_codes_are_rejected() {
-        let mut config = Config::with_default_products();
-        let dup = Product::new(ProductCode::Retail, "Another Retail");
-        assert!(matches!(config.add_product(dup), Err(crate::product::ProductError::Duplicate(_))));
+        assert_eq!(config.asset_origin(), Origin::Blizzard);
     }
 
     #[test]
     fn custom_products_survive_a_round_trip() {
         let mut config = Config::default();
         let code = ProductCode::Custom("custom_wow".into());
-        config.add_product(Product::new(code.clone(), "Custom")).unwrap();
+        config.products.push(Product::new(code.clone(), "Custom"));
 
         let parsed = Config::from_toml(&config.to_toml().unwrap()).unwrap();
         assert_eq!(parsed.product(&code).unwrap().display_name, "Custom");

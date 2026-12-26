@@ -22,10 +22,10 @@ use super::richtext;
 use crate::net::{Http, NetError};
 
 /// Path prefix of the proxy API, versioned so the server can move on.
-pub const API_PREFIX: &str = "addons/v1";
+const API_PREFIX: &str = "addons/v1";
 
 /// Most entries a single resolve request may carry, matching the server's cap.
-pub const RESOLVE_LIMIT: usize = 50;
+const RESOLVE_LIMIT: usize = 50;
 
 /// Where the catalog is read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +62,7 @@ pub struct Resolved {
     pub file_name: Option<String>,
     #[serde(default)]
     pub file_length: Option<u64>,
-    /// Package MD5, when the provider publishes one (only WoWInterface).
+    /// Package MD5, when the provider publishes one: CurseForge and WoWInterface do.
     #[serde(default)]
     pub md5: Option<String>,
     /// Absent for anything but [`Status::Ok`].
@@ -113,7 +113,7 @@ impl Resolved {
             Status::Ok if self.download_url.is_some() => None,
             Status::Ok => Some("the catalog returned no download URL".to_owned()),
             Status::OptOut => Some(
-                "the author has disabled third-party downloads — install it from the project page"
+                "the author has disabled third-party downloads; install it from the project page"
                     .to_owned(),
             ),
             // A provider says why; it knows more than that nothing came back.
@@ -126,7 +126,7 @@ impl Resolved {
     /// The author's own GitHub repository, `owner/repo`, for an opt-out.
     /// Only a button the user presses: switching sources on their behalf
     /// would ignore the author's choice.
-    pub fn github_repo(&self) -> Option<String> {
+    pub(crate) fn github_repo(&self) -> Option<String> {
         if self.status != Status::OptOut {
             return None;
         }
@@ -269,10 +269,6 @@ impl Catalog {
         Self { origin }
     }
 
-    pub fn origin(&self) -> &Origin {
-        &self.origin
-    }
-
     fn url(&self, path: &str) -> Option<String> {
         match &self.origin {
             Origin::Http(base) => {
@@ -365,6 +361,7 @@ impl Catalog {
         flavor: &str,
         limit: usize,
     ) -> Result<Vec<FileInfo>, CatalogError> {
+        let id = numeric(id)?;
         match &self.origin {
             Origin::Dir(_) => self.fixture(&format!("files-{id}.json")),
             Origin::Http(_) => {
@@ -379,7 +376,7 @@ impl Catalog {
 
     /// Which project each folder fingerprint belongs to, keyed by the
     /// fingerprints sent, in one call. Unknown ones are absent.
-    pub async fn match_fingerprints(
+    pub(crate) async fn match_fingerprints(
         &self,
         http: &Http,
         fingerprints: &[u32],
@@ -403,6 +400,7 @@ impl Catalog {
 
     /// One project's metadata.
     pub async fn project(&self, http: &Http, id: &str) -> Result<Project, CatalogError> {
+        let id = numeric(id)?;
         match &self.origin {
             Origin::Dir(_) => self.fixture(&format!("project-{id}.json")),
             Origin::Http(_) => {
@@ -416,6 +414,7 @@ impl Catalog {
     ///
     /// See [`crate::addons::richtext`] for why no markup reaches us.
     pub async fn description(&self, http: &Http, id: &str) -> Result<richtext::Document, CatalogError> {
+        let id = numeric(id)?;
         match &self.origin {
             Origin::Dir(_) => self.fixture(&format!("description-{id}.json")),
             Origin::Http(_) => {
@@ -432,6 +431,7 @@ impl Catalog {
         id: &str,
         file_id: &str,
     ) -> Result<richtext::Document, CatalogError> {
+        let (id, file_id) = (numeric(id)?, numeric(file_id)?);
         match &self.origin {
             Origin::Dir(_) => self.fixture(&format!("changelog-{id}-{file_id}.json")),
             Origin::Http(_) => {
@@ -441,6 +441,15 @@ impl Catalog {
                 Ok(http.get_json(&url).await?)
             }
         }
+    }
+}
+
+/// A CurseForge project or file id, which goes into a URL path: digits only,
+/// so a stored `../` cannot walk the proxy's routes or a fixture directory.
+fn numeric(id: &str) -> Result<&str, CatalogError> {
+    match !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+        true => Ok(id),
+        false => Err(CatalogError::BadId(id.to_owned())),
     }
 }
 
@@ -463,6 +472,9 @@ fn urlencode(value: &str) -> String {
 pub enum CatalogError {
     #[error(transparent)]
     Net(#[from] NetError),
+
+    #[error("`{0}` is not a CurseForge id")]
+    BadId(String),
 
     #[error("could not read the catalog fixture at {path}")]
     Fixture {
@@ -487,6 +499,14 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> CatalogError + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_id_that_is_not_digits_never_reaches_a_path() {
+        assert_eq!(numeric("3358").unwrap(), "3358");
+        for bad in ["", "../users", "3358/files", "-2"] {
+            assert!(matches!(numeric(bad), Err(CatalogError::BadId(_))), "{bad}");
+        }
+    }
 
     fn resolved(status: Status, url: Option<&str>) -> Resolved {
         Resolved {

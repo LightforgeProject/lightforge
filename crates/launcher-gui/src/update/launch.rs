@@ -64,7 +64,13 @@ impl Lightforge {
             }
 
             Message::GameStarted(result) => match result {
-                Ok(tasks::Started::Up { game, generation, slot }) => self.game_up(game, Some(generation), slot),
+                Ok(tasks::Started::Up { game, generation, slot, not_signed_in }) => {
+                    let up = self.game_up(game, Some(generation), slot);
+                    if let Some(why) = not_signed_in {
+                        self.error = Some(format!("the game started without signing in: {why}").into());
+                    }
+                    up
+                }
                 Ok(tasks::Started::Over(note)) => self.update(Message::Launched(Ok(note))),
                 Err(e) => self.update(Message::Launched(Err(e))),
             },
@@ -169,21 +175,21 @@ impl Lightforge {
                     }
                     // Closed while signing in, or quit in the middle of the launch.
                     Ok(tasks::Handoff::ClientClosed) => {
-                        self.launch_failed("Battle.net closed before the game could start — press Play again")
+                        self.launch_failed("Battle.net closed before the game could start: press Play again")
                     }
                     // Waiting on a person (two-factor, an update); left running,
                     // and said where: a minimized client is in the tray.
                     Ok(tasks::Handoff::NeedsAttention { minimized: true }) => self.launch_failed(
-                        "Battle.net needs attention — open it from the tray, finish there and press Play",
+                        "Battle.net needs attention: open it from the tray, finish there and press Play",
                     ),
                     Ok(tasks::Handoff::NeedsAttention { minimized: false }) => {
-                        self.launch_failed("Battle.net needs attention — finish in its window and press Play there")
+                        self.launch_failed("Battle.net needs attention: finish in its window and press Play there")
                     }
                     // Nothing went wrong that the user could act on: start it
                     // again and send the same launch. The button stays held.
                     Ok(tasks::Handoff::ClientUpdated) if self.config.battle_net_in_background => {
                         if self.client_update_retries >= 2 {
-                            return Ok(self.launch_failed("Battle.net keeps restarting — open it to finish its update"));
+                            return Ok(self.launch_failed("Battle.net keeps restarting: open it to finish its update"));
                         }
                         self.client_update_retries += 1;
                         self.status = "Battle.net updated itself, starting it again…".to_owned();
@@ -200,18 +206,18 @@ impl Lightforge {
                         }
                     }
                     Ok(tasks::Handoff::ClientUpdated) => {
-                        self.launch_failed("Battle.net updated itself — press Play again")
+                        self.launch_failed("Battle.net updated itself: press Play again")
                     }
                     Ok(tasks::Handoff::NeedsUpdate) => {
                         let code = self.launching.clone().unwrap_or_else(|| self.selected.code.clone());
-                        match Kind::of(&code) {
+                        match self.kind_of(&code) {
                             // Its store is ours: Agent must not patch it.
-                            Kind::Managed => match self.plays_via_battle_net(&code) {
+                            Kind::Managed | Kind::Standalone => match self.plays_via_battle_net(&code) {
                                 true => self.launch_failed(
-                                    "Battle.net wants to update this game — press Launch via Lightforge to start it here",
+                                    "Battle.net wants to update this game: press Launch via Lightforge to start it here",
                                 ),
                                 false => {
-                                    self.launch_failed("Battle.net wants to update this game — press Play to start it here")
+                                    self.launch_failed("Battle.net wants to update this game: press Play to start it here")
                                 }
                             },
                             // The lock is released: an update can take an hour,
@@ -228,11 +234,11 @@ impl Lightforge {
                         }
                     }
                     Ok(tasks::Handoff::Ignored) => {
-                        self.launch_failed("Battle.net did not start the game — open Battle.net to see why")
+                        self.launch_failed("Battle.net did not start the game: open Battle.net to see why")
                     }
                     // Signed in, told to launch, and nothing came up.
                     Ok(tasks::Handoff::NothingStarted) => {
-                        self.launch_failed("Battle.net is open — no game started")
+                        self.launch_failed("Battle.net is open: no game started")
                     }
                     Err(e) => self.update(Message::Launched(Err(e))),
                 }
@@ -286,7 +292,11 @@ impl Lightforge {
             }
 
             Message::OpenFiles => {
-                let dir = self.layout.product_dir(&self.selected.code);
+                let code = &self.selected.code;
+                let dir = match self.kind_of(code) {
+                    Kind::Standalone => self.layout.game_install(code),
+                    Kind::Managed | Kind::HandOff => self.layout.product_dir(code),
+                };
                 let dir = if dir.is_dir() { dir } else { self.layout.games_root() };
                 if let Err(e) = tasks::open_path(dir) {
                     self.error = Some(e.into());
@@ -329,6 +339,7 @@ impl Lightforge {
                 }
                 match up {
                     true => self.check_update_pending(),
+                    false if vanished => self.read_missing_accounts(),
                     false => Task::none(),
                 }
             }
@@ -396,7 +407,7 @@ impl Lightforge {
                         };
                         self.client_phase = ClientPhase::NeedsSignIn;
                         let released = match waiting {
-                            Some(_) => self.launch_failed("Battle.net needs you to sign in — press its button"),
+                            Some(_) => self.launch_failed("Battle.net needs you to sign in: press its button"),
                             None => Task::none(),
                         };
                         Task::batch([watch, released, self.check_client()])

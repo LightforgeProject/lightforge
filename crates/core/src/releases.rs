@@ -32,14 +32,16 @@ pub struct Release {
     pub notes: Vec<String>,
 }
 
-/// Every release in the file, in the file's order (newest first).
-pub fn all() -> Vec<Release> {
-    parse(SOURCE)
+/// Every release in the file, in the file's order (newest first). Parsed
+/// once: the Updates page asks on every frame.
+pub fn all() -> &'static [Release] {
+    static RELEASES: std::sync::OnceLock<Vec<Release>> = std::sync::OnceLock::new();
+    RELEASES.get_or_init(|| parse(SOURCE))
 }
 
 /// The notes for one version, `None` for a development build.
 pub fn notes_for(version: &str) -> Option<Release> {
-    parse(SOURCE).into_iter().find(|r| r.version == version)
+    all().iter().find(|r| r.version == version).cloned()
 }
 
 fn parse(source: &str) -> Vec<Release> {

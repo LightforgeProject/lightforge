@@ -20,11 +20,11 @@ use crate::product::ProductCode;
 
 /// Refuse a package that expands beyond this (zip bombs). Voice packs are the
 /// real ceiling and their audio barely compresses.
-pub const MAX_UNCOMPRESSED: u64 = 8 * 1024 * 1024 * 1024;
+const MAX_UNCOMPRESSED: u64 = 8 * 1024 * 1024 * 1024;
 
 /// Refuse a package download past this, half of [`MAX_UNCOMPRESSED`].
 /// `YAVO_Data_Forever`, the largest seen on 2026-11-07, is 1752 MiB.
-pub const MAX_PACKAGE_BYTES: usize = 4 * 1024 * 1024 * 1024;
+pub(crate) const MAX_PACKAGE_BYTES: usize = 4 * 1024 * 1024 * 1024;
 
 /// What Lightforge installed, so it can be updated and removed again. Kept in
 /// Lightforge's data directory, out of the game's.
@@ -109,7 +109,7 @@ fn civil_from_unix(secs: u64) -> (i64, u32, u32) {
 impl Record {
     /// Whether an unattended pass should update this addon. Ignoring wins;
     /// the auto-update choice survives for when it stops being ignored.
-    pub fn updates_itself(&self, default: bool) -> bool {
+    pub(crate) fn updates_itself(&self, default: bool) -> bool {
         self.tracks_updates() && self.auto_update.unwrap_or(default)
     }
 
@@ -126,13 +126,6 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl Ledger {
-    /// Drop records none of whose folders is left in `addons_dir`. Deleted by
-    /// hand, an addon would still read as installed and up to date, and
-    /// installing it again would do nothing.
-    pub fn forget_missing(&mut self, addons_dir: &Path) {
-        self.addons.retain(|record| record.folders.iter().any(|folder| addons_dir.join(folder).is_dir()));
-    }
-
     /// Folders records from more than one provider claim, with those
     /// providers. Each record's update writes the folder, so the two overwrite
     /// each other and removing one takes the other's files.
@@ -217,8 +210,10 @@ impl Ledger {
     }
 
     /// Drop records whose folders have all vanished from disk (deleted by
-    /// hand, lost to a reinstall). One folder left keeps the record. Only
-    /// against a directory that can be read: an offline library says nothing.
+    /// hand, lost to a reinstall), returning their names. Left in, an addon
+    /// would read as installed and up to date, and installing it again would
+    /// do nothing. One folder left keeps the record. Only against a directory
+    /// that can be read: an offline library says nothing.
     pub fn prune_missing(&mut self, addons_dir: &Path) -> Vec<String> {
         let mut dropped = Vec::new();
         self.addons.retain(|record| {
@@ -262,6 +257,19 @@ pub struct Extracted {
     pub folders: Vec<String>,
     pub files: usize,
     pub bytes: u64,
+}
+
+/// Make `Interface/AddOns` inside an installed client folder.
+///
+/// Creating the whole chain would conjure a `_retail_` for a game that is
+/// not installed.
+pub(crate) fn create_addons_dir(addons_dir: &Path) -> Result<(), InstallError> {
+    if let Some(client) = addons_dir.ancestors().nth(2) {
+        if !client.is_dir() {
+            return Err(InstallError::GameNotInstalled(client.to_path_buf()));
+        }
+    }
+    std::fs::create_dir_all(addons_dir).map_err(io(addons_dir))
 }
 
 /// Extract an addon package into `addons_dir`.
@@ -342,14 +350,7 @@ fn extract_within(
         }
     }
 
-    // Creating the whole chain would conjure a `_retail_` for a game that is
-    // not installed.
-    if let Some(client) = addons_dir.ancestors().nth(2) {
-        if !client.is_dir() {
-            return Err(InstallError::GameNotInstalled(client.to_path_buf()));
-        }
-    }
-    std::fs::create_dir_all(addons_dir).map_err(io(addons_dir))?;
+    create_addons_dir(addons_dir)?;
     // In `Interface`: nothing there is read as an addon.
     let interface = addons_dir.parent().unwrap_or(addons_dir);
     // Dropped at the end either way, taking the replaced copies with it.
@@ -474,7 +475,7 @@ pub fn remove(
 
 /// Delete addon folders a [`Record`] names, and report which were there. The
 /// path check is a second lock on "only what we installed".
-pub fn delete_folders(addons_dir: &Path, folders: &[String]) -> Result<Vec<String>, InstallError> {
+fn delete_folders(addons_dir: &Path, folders: &[String]) -> Result<Vec<String>, InstallError> {
     let mut removed = Vec::new();
     for folder in folders {
         if safe_relative(Path::new(folder)).is_none() {
@@ -568,7 +569,7 @@ mod tests {
         let mut ledger = Ledger {
             addons: vec![record("Questie", &["Questie", "QuestieTrace"]), record("QuestieDB", &["QuestieDB"])],
         };
-        ledger.forget_missing(addons.path());
+        ledger.prune_missing(addons.path());
         assert_eq!(ledger.addons.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Questie"]);
     }
 
@@ -630,7 +631,8 @@ mod tests {
     fn an_entry_that_inflates_past_its_declared_size_is_stopped() {
         let body = vec![0u8; 64 * 1024];
         let package = understated(zip_with(&[("Bomb/Bomb.toc", b"## Title: Bomb"), ("Bomb/big.lua", &body)]));
-        let dir = tmpdir("understated");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         let addons = dir.join("Interface/AddOns");
 
         // The declared total is 2 bytes, well under the limit; only the
@@ -640,11 +642,8 @@ mod tests {
         assert!(!addons.join("Bomb").exists(), "nothing half-written is left installed");
     }
 
-    fn tmpdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lightforge-addon-{name}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmpdir() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
     }
 
     #[test]
@@ -655,7 +654,8 @@ mod tests {
             ("BigWigs/core.lua", b"-- core"),
             ("BigWigs_Options/BigWigs_Options.toc", b"## Title: Options"),
         ]);
-        let dir = tmpdir("multi");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
 
         let extracted = extract(Cursor::new(&package), &dir, &[]).unwrap();
         assert_eq!(extracted.folders, vec!["BigWigs", "BigWigs_Options"]);
@@ -666,7 +666,8 @@ mod tests {
 
     #[test]
     fn an_update_spelled_in_another_case_replaces_the_installed_folder() {
-        let dir = tmpdir("case-update");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         std::fs::create_dir_all(dir.join("BigWigs")).unwrap();
         std::fs::write(dir.join("BigWigs/old.lua"), b"-- old").unwrap();
         let package = zip_with(&[("bigwigs/bigwigs.toc", b"## Title: BigWigs")]);
@@ -681,7 +682,8 @@ mod tests {
 
     #[test]
     fn one_folder_spelled_two_ways_in_a_package_is_installed_once() {
-        let dir = tmpdir("case-package");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         let package = zip_with(&[
             ("BigWigs/BigWigs.toc", b"## Title: BigWigs"),
             ("bigwigs/core.lua", b"-- core"),
@@ -697,7 +699,8 @@ mod tests {
 
     #[test]
     fn a_path_escaping_the_addons_directory_is_refused_before_anything_is_written() {
-        let dir = tmpdir("traversal");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         let package = zip_with(&[
             ("Good/Good.toc", b"## Title: Good"),
             ("../../../evil.txt", b"pwned"),
@@ -715,7 +718,8 @@ mod tests {
 
     #[test]
     fn an_update_replaces_a_folder_rather_than_merging_into_it() {
-        let dir = tmpdir("replace");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         extract(Cursor::new(zip_with(&[("Addon/old.lua", b"old"), ("Addon/keep.toc", b"v1")])), &dir, &[]).unwrap();
         assert!(dir.join("Addon/old.lua").is_file());
 
@@ -728,10 +732,11 @@ mod tests {
 
     /// An `AddOns` inside its own `Interface`, so the staging folder an
     /// extract makes is this test's alone to look for.
-    fn addons_dir(name: &str) -> PathBuf {
-        let dir = tmpdir(name).join("AddOns");
+    fn addons_dir() -> (tempfile::TempDir, PathBuf) {
+        let scratch = tmpdir();
+        let dir = scratch.path().join("AddOns");
         std::fs::create_dir_all(&dir).unwrap();
-        dir
+        (scratch, dir)
     }
 
     fn staging_left(addons: &Path) -> bool {
@@ -743,7 +748,7 @@ mod tests {
 
     #[test]
     fn a_failed_write_leaves_the_installed_addon_untouched() {
-        let dir = addons_dir("failed-write");
+        let (_scratch, dir) = addons_dir();
         extract(Cursor::new(zip_with(&[("Addon/Addon.toc", b"v1"), ("Addon/core.lua", b"v1")])), &dir, &[]).unwrap();
 
         // `x` as a file and then as a folder: the second write fails halfway
@@ -758,7 +763,8 @@ mod tests {
 
     #[test]
     fn nothing_is_created_for_a_game_that_is_not_installed() {
-        let client = tmpdir("no-game").join("_retail_");
+        let scratch = tmpdir();
+        let client = scratch.path().join("_retail_");
         let dir = client.join("Interface").join("AddOns");
 
         let result = extract(Cursor::new(zip_with(&[("Addon/Addon.toc", b"v1")])), &dir, &[]);
@@ -769,7 +775,7 @@ mod tests {
 
     #[test]
     fn a_retired_folder_goes_in_the_same_swap() {
-        let dir = addons_dir("retire");
+        let (_scratch, dir) = addons_dir();
         extract(Cursor::new(zip_with(&[("Main/Main.toc", b"v1"), ("Main_Old/Main_Old.toc", b"v1")])), &dir, &[])
             .unwrap();
         std::fs::create_dir_all(dir.join("Someone_Else")).unwrap();
@@ -785,7 +791,7 @@ mod tests {
 
     #[test]
     fn a_retired_folder_must_be_one_plain_name() {
-        let dir = addons_dir("retire-unsafe");
+        let (_scratch, dir) = addons_dir();
         let package = zip_with(&[("Main/Main.toc", b"v1")]);
         for bad in ["../Elsewhere", "Main/Sub"] {
             let err = extract(Cursor::new(&package), &dir, &[bad.to_owned()]).unwrap_err();
@@ -796,14 +802,16 @@ mod tests {
 
     #[test]
     fn a_package_with_only_top_level_files_has_no_addon_to_install() {
-        let dir = tmpdir("flat");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         let package = zip_with(&[("readme.txt", b"hello")]);
         assert!(matches!(extract(Cursor::new(&package), &dir, &[]), Err(InstallError::NoAddonFolders)));
     }
 
     #[test]
     fn removal_deletes_only_what_the_ledger_recorded() {
-        let dir = tmpdir("remove");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         extract(Cursor::new(zip_with(&[("Mine/Mine.toc", b"x"), ("Mine_Extra/Mine_Extra.toc", b"y")])), &dir, &[])
             .unwrap();
         std::fs::create_dir_all(dir.join("HandInstalled")).unwrap();
@@ -862,7 +870,8 @@ mod tests {
     #[test]
     fn removal_leaves_a_folder_another_record_still_names() {
         // A ledger written before ownership was enforced.
-        let dir = tmpdir("shared-folder");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         std::fs::create_dir_all(dir.join("Questie")).unwrap();
         std::fs::create_dir_all(dir.join("QuestieDB")).unwrap();
         let mut ledger = Ledger::default();
@@ -876,7 +885,8 @@ mod tests {
 
     #[test]
     fn an_untracked_addon_is_refused_rather_than_guessed_at() {
-        let dir = tmpdir("untracked");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         let mut ledger = Ledger::default();
         assert!(matches!(
             remove(&mut ledger, &dir, "curse", "999"),
@@ -899,7 +909,8 @@ mod tests {
 
     #[test]
     fn deleting_folders_reports_what_was_there_and_refuses_an_escape() {
-        let dir = tmpdir("delete-folders");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         std::fs::create_dir_all(dir.join("BigWigs")).unwrap();
         std::fs::write(dir.join("BigWigs/BigWigs.toc"), b"x").unwrap();
 
@@ -918,8 +929,6 @@ mod tests {
             delete_folders(&dir, &["../elsewhere".to_owned()]),
             Err(InstallError::UnsafePath(_))
         ));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -969,7 +978,8 @@ mod tests {
 
     #[test]
     fn a_ledger_round_trips_and_a_missing_one_is_empty() {
-        let dir = tmpdir("ledger");
+        let scratch = tmpdir();
+        let dir = scratch.path().to_path_buf();
         let path = Ledger::path_for(&dir, Path::new("/games/x/AddOns"), &ProductCode::Retail);
         assert_eq!(Ledger::load(&path).unwrap(), Ledger::default());
 
@@ -990,7 +1000,8 @@ mod tests {
 
     #[test]
     fn pruning_drops_only_the_records_whose_folders_are_all_gone() {
-        let addons = tmpdir("prune");
+        let scratch = tmpdir();
+        let addons = scratch.path().to_path_buf();
         std::fs::create_dir_all(addons.join("BigWigs")).unwrap();
 
         let mut ledger = Ledger::default();

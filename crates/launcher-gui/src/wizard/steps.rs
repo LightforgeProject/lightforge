@@ -1,6 +1,7 @@
 //! The body of each step.
 
 use super::view::{mark, note};
+use crate::widgets::{hairline, BROWSE_MARK};
 use super::*;
 // Named, not globbed: std's own `column!` would otherwise win the glob.
 use iced::widget::column;
@@ -17,8 +18,7 @@ pub(super) fn welcome_answered(app: &Lightforge) -> bool {
 pub(super) fn welcome(app: &Lightforge) -> Element<'_, Message> {
     let mut body = column![
         text(
-            "Lightforge installs and launches World of Warcraft on Linux itself, and hands \
-             everything else to Battle.net. This takes a couple of minutes, and nothing is \
+            "Lightforge installs and launches World of Warcraft on Linux. This takes a couple of minutes, and nothing is \
              downloaded until you say so."
         )
         .size(theme::BODY),
@@ -26,7 +26,7 @@ pub(super) fn welcome(app: &Lightforge) -> Element<'_, Message> {
     .spacing(theme::MD);
 
     // Said before 400 MB of Proton: the Battle.net installer is 32-bit.
-    if app.setup.as_ref().is_some_and(|s| !s.thirty_two_bit) {
+    if app.setup.as_ref().is_some_and(|s| !s.thirty_two_bit && s.battle_net_wanted) {
         body = body.push(Lightforge::runtime_row());
     }
 
@@ -98,8 +98,8 @@ pub(super) fn welcome(app: &Lightforge) -> Element<'_, Message> {
 
 pub(super) fn place<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, Message> {
     let mut body = column![text(
-        "The Wine prefix and Battle.net live in one place, on your home drive. Games can go \
-         on any drive you add."
+        "The Wine prefix lives in one place, on your home drive. Games can go on any drive \
+         you add."
     )
     .size(theme::BODY)]
     .spacing(theme::MD);
@@ -125,8 +125,8 @@ pub(super) fn place<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
 
     let mut drives = column![muted("Drives for games".to_owned(), theme::LABEL)].spacing(theme::SM);
     for library in &app.config.libraries {
-        let free = match library.disk() {
-            Some(disk) => format!("{} free", size_of(disk.free)),
+        let free = match app.drive_free.get(&library.id) {
+            Some(free) => format!("{} free", size_of(*free)),
             None => "not mounted".to_owned(),
         };
         let mut facts = column![text(library.label.clone()).size(theme::BODY)].spacing(theme::XS);
@@ -193,7 +193,8 @@ pub(super) fn place<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
     }
     body = body.extend(
         app.hint(
-            "Adding a drive creates a Lightforge folder on it. Nothing is moved, and removing              a drive again deletes nothing.",
+            "Adding a drive creates a Lightforge folder on it. Nothing is moved, and removing \
+             a drive again deletes nothing.",
         )
         .map(Element::from),
     );
@@ -207,7 +208,7 @@ pub(super) fn found<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
         body = body.push(text("Looking through the Wine prefixes on this machine…").size(theme::BODY));
         body = body.extend(
             app.hint(
-                "Only where a Battle.net prefix is normally kept — Lutris, Bottles, Heroic, \
+                "Only where a Battle.net prefix is normally kept: Lutris, Bottles, Heroic, \
                  Faugus, Steam and ~/.wine. Nothing leaves this machine.",
             )
             .map(Element::from),
@@ -223,9 +224,9 @@ pub(super) fn found<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
 
     body = body.push(
         text(match wizard.rows.len() {
-            0 => "No Battle.net games found".to_owned(),
-            1 => "1 Battle.net game found".to_owned(),
-            n => format!("{n} Battle.net games found"),
+            0 => "No Blizzard games found".to_owned(),
+            1 => "1 Blizzard game found".to_owned(),
+            n => format!("{n} Blizzard games found"),
         })
         .size(theme::BODY),
     );
@@ -235,7 +236,7 @@ pub(super) fn found<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
         let (name, detail) = match &row.kind {
             RowKind::Wow(install) => (
                 format!(
-                    "World of Warcraft — {}",
+                    "World of Warcraft: {}",
                     install
                         .products
                         .iter()
@@ -271,10 +272,10 @@ pub(super) fn found<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, 
                 );
             }
         }
-        if matches!(row.kind, RowKind::Game(_)) {
+        if matches!(row.kind, RowKind::Game(_)) && app.config.uses_battle_net() {
             facts = facts.extend(
                 app.hint(
-                    "Battle.net's to update, not Lightforge's — ours is pointed at it where it \
+                    "Battle.net's to update, not Lightforge's; ours is pointed at it where it \
                      is.",
                 )
                 .map(Element::from),
@@ -344,20 +345,27 @@ pub(super) fn install<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a
     body = body.extend(wizard.adopted.iter().map(note));
 
     body = body.push(
-        text("Install Proton-GE, the Wine prefix and Battle.net (opt-out possible).")
-            .size(theme::BODY),
+        text(match app.config.own_login {
+            true => "Install Proton-GE and the Wine prefix.",
+            false => "Install Proton-GE, the Wine prefix and Battle.net (opt-out possible).",
+        })
+        .size(theme::BODY),
     );
 
-    body = body.push(clickable(
-        "wizard battle.net",
-        crate::tick(wizard.battle_net)
-            .label("Install Battle.net")
-            .on_toggle(|on| Message::Wizard(Msg::WantBattleNet(on)))
-            .text_size(theme::tap_text(theme::BODY)),
-    ));
-    if !wizard.battle_net {
+    // Before the tick: signing in without Battle.net is a reason not to install it.
+    body = body.push(app.own_login_group());
+    if !app.config.own_login {
+        body = body.push(clickable(
+            "wizard battle.net",
+            crate::tick(wizard.battle_net)
+                .label("Install Battle.net")
+                .on_toggle(|on| Message::Wizard(Msg::WantBattleNet(on)))
+                .text_size(theme::tap_text(theme::BODY)),
+        ));
+    }
+    if !app.config.own_login && !wizard.battle_net {
         body = body.push(muted(
-            "Important! Only World of Warcraft games will work for now. You can install \
+            "Without it, only World of Warcraft games will work for now. You can install \
              Battle.net at any time later in the Settings menu."
                 .to_owned(),
             theme::CAPTION,
@@ -367,7 +375,14 @@ pub(super) fn install<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a
     // The same section Settings shows, dots and live log and all: there is one
     // setup and it should look like one thing in both places.
     body = body.push(app.setup_section_in_wizard());
-    body.into()
+    // The log of a running setup can outgrow the slide.
+    focus::region(
+        "wizard install",
+        scrollable(body)
+            .height(Length::Fill)
+            .direction(scrollable::Direction::Vertical(theme::scrollbar_shape()))
+            .style(theme::scrollbar),
+    )
 }
 
 pub(super) fn games<'a>(app: &'a Lightforge) -> Element<'a, Message> {
@@ -384,10 +399,10 @@ pub(super) fn games<'a>(app: &'a Lightforge) -> Element<'a, Message> {
         let mark: Element<Message> = match app.tile_art(&entry.line) {
             Some(mark) => image(mark.handle.clone())
                 .content_fit(ContentFit::Contain)
-                .width(Length::Fixed(28.0))
-                .height(Length::Fixed(28.0))
+                .width(Length::Fixed(BROWSE_MARK))
+                .height(Length::Fixed(BROWSE_MARK))
                 .into(),
-            None => Space::new().width(Length::Fixed(28.0)).into(),
+            None => Space::new().width(Length::Fixed(BROWSE_MARK)).into(),
         };
         let mut facts = column![text(entry.label.clone()).size(theme::BODY)];
         if app.installed_versions.contains_key(entry.code.as_str()) {
@@ -396,7 +411,7 @@ pub(super) fn games<'a>(app: &'a Lightforge) -> Element<'a, Message> {
         let key = format!("game {}", entry.code.as_str());
         let action: Element<Message> = match tracked(&entry.code) {
             true => secondary("Remove", Message::RemoveProduct(entry.code.clone()))
-                .keyed(key, app.choices.len() > 1),
+                .keyed(key, app.leaves_a_game(&entry.code)),
             false => secondary("Add", Message::AddProduct(entry.code.clone())).keyed(key, true),
         };
         container(
@@ -414,16 +429,10 @@ pub(super) fn games<'a>(app: &'a Lightforge) -> Element<'a, Message> {
         list = list.push(row_for(entry));
     }
 
-    match app.config.battle_net_declined {
+    list = list.push(muted("Other Blizzard games".to_owned(), theme::LABEL));
+    match app.config.uses_battle_net() {
+        false => list = list.push(muted(app.no_hand_offs().to_owned(), theme::CAPTION)),
         true => {
-            list = list.push(muted("Other Blizzard games".to_owned(), theme::LABEL));
-            list = list.push(muted(
-                "Battle.net is not installed, so there is nothing to hand these to.".to_owned(),
-                theme::CAPTION,
-            ));
-        }
-        false => {
-            list = list.push(muted("Other Blizzard games".to_owned(), theme::LABEL));
             for entry in app.catalog.hand_offs().filter(|e| e.kind == Kind::HandOff) {
                 list = list.push(row_for(entry));
             }
@@ -433,6 +442,8 @@ pub(super) fn games<'a>(app: &'a Lightforge) -> Element<'a, Message> {
     body = body.push(focus::region(
         "wizard games",
         scrollable(list)
+            // What the questions under it leave, or they fall off the slide.
+            .height(Length::Fill)
             .direction(scrollable::Direction::Vertical(theme::scrollbar_shape()))
             .style(theme::scrollbar),
     ));
@@ -470,7 +481,7 @@ pub(super) fn done<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, M
         ));
     }
 
-    if !wizard.pending.is_empty() {
+    if !wizard.pending.is_empty() && app.config.uses_battle_net() {
         body = body.push(muted(
             format!(
                 "{} will be pointed out to Battle.net as we close this.",
@@ -509,9 +520,7 @@ pub(super) fn done<'a>(app: &'a Lightforge, wizard: &'a Wizard) -> Element<'a, M
 
     // Asked once, here, below the help links.
     body = body.push(
-        container(Space::new().height(Length::Fixed(1.0)))
-            .width(Length::Fill)
-            .style(theme::divider),
+        hairline(),
     );
     body = body.push(
         container(

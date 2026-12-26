@@ -2,9 +2,6 @@
 
 use crate::*;
 
-/// How long a typed edit waits after the last keystroke before saving.
-const ENV_SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(750);
-
 impl Lightforge {
     pub(crate) fn update_game(&mut self, message: Message) -> Result<Task<Message>, Message> {
         self.update_game_version(message)
@@ -28,7 +25,7 @@ impl Lightforge {
                 });
                 Task::perform(
                     addonwork::versions(
-                        self.http.clone(),
+                        self.addon_remote(),
                         self.selected.code.clone(),
                         provider,
                         id,
@@ -58,7 +55,7 @@ impl Lightforge {
 
             Message::ShowInExplorer => {
                 self.gear_open = false;
-                let dir = self.layout.wow_install(&self.selected.code);
+                let dir = self.layout.game_install(&self.selected.code);
                 if let Err(e) = tasks::open_path(dir) {
                     self.error = Some(e.into());
                 }
@@ -70,7 +67,7 @@ impl Lightforge {
                 self.version_dialog = Some(VersionDialog {
                     label: self.selected.label.clone(),
                     version: self.local.version.clone().unwrap_or_else(|| "unknown".to_owned()),
-                    location: self.layout.wow_install(&self.selected.code).display().to_string(),
+                    location: self.layout.game_install(&self.selected.code).display().to_string(),
                 });
                 Task::none()
             }
@@ -164,6 +161,9 @@ impl Lightforge {
                 // Up to beta.14 the texture pack was fetched on request; a
                 // store still holding some of it gets a Delete.
                 let code = self.selected.code.clone();
+                if self.kind_of(&code) == Kind::Standalone {
+                    return Ok(Task::none());
+                }
                 Task::batch([
                     self.list_backups(),
                     Task::perform(
@@ -221,9 +221,9 @@ impl Lightforge {
             }
 
             Message::EnvEdit(scope, action) => {
-                let editor = match scope {
-                    Scope::Product => &mut self.env_editor,
-                    Scope::BattleNet => &mut self.bnet_env_editor,
+                let (editor, unused) = match scope {
+                    Scope::Product => (&mut self.env_editor, &mut self.env_unused),
+                    Scope::BattleNet => (&mut self.bnet_env_editor, &mut self.bnet_env_unused),
                 };
                 let edited = action.is_edit();
                 editor.perform(action);
@@ -231,7 +231,8 @@ impl Lightforge {
                     return Ok(Task::none());
                 }
                 // The lines that parse apply as typed; bad ones show under it.
-                let (env, _) = lightforge_core::tweaks::parse_env(&editor.text());
+                let (env, bad) = lightforge_core::tweaks::parse_env(&editor.text());
+                *unused = bad.iter().map(ToString::to_string).collect();
                 self.change_tweaks(scope, |tweaks| tweaks.env = env);
                 self.save_once_typing_pauses()
             }
@@ -243,12 +244,6 @@ impl Lightforge {
                 self.save_once_typing_pauses()
             }
 
-            Message::EnvSettled(edit) => {
-                if edit == self.env_edits && self.env_unsaved {
-                    self.save_config();
-                }
-                Task::none()
-            }
             Message::ClearGameCache => {
                 let Some(settings) = self.game_settings.as_ref() else {
                     return Ok(Task::none());
@@ -275,15 +270,6 @@ impl Lightforge {
         })
     }
 
-    /// Save a typed edit, of the environment or the launch options, once typing
-    /// pauses: a save is a full rewrite with two fsyncs, on this thread.
-    fn save_once_typing_pauses(&mut self) -> Task<Message> {
-        self.env_edits += 1;
-        self.env_unsaved = true;
-        let edit = self.env_edits;
-        Task::perform(async { tokio::time::sleep(ENV_SAVE_AFTER).await }, move |()| Message::EnvSettled(edit))
-    }
-
     /// High-resolution textures an earlier opt-in left on disk: finding and deleting them.
     fn update_optional_content(&mut self, message: Message) -> Result<Task<Message>, Message> {
         Ok(match message {
@@ -307,19 +293,17 @@ impl Lightforge {
                 };
                 settings.note = None;
                 settings.textures = TexturesStep::Planning;
+                let code = settings.code.clone();
                 Task::perform(
-                    tasks::optional_plan(
-                        self.http.clone(),
-                        self.layout.clone(),
-                        settings.code.clone(),
-                        HIGH_RES.to_owned(),
-                    ),
-                    |result| Message::OptionalPlanned(result.map(Box::new)),
+                    tasks::optional_plan(self.http.clone(), self.layout.clone(), code.clone(), HIGH_RES.to_owned()),
+                    move |result| Message::OptionalPlanned(code.clone(), result.map(Box::new)),
                 )
             }
 
-            Message::OptionalPlanned(result) => {
-                if let Some(settings) = self.game_settings.as_mut() {
+            Message::OptionalPlanned(code, result) => {
+                // Planned for the popup's product: a plan landing in another
+                // product's popup would be carried out on that install.
+                if let Some(settings) = self.game_settings.as_mut().filter(|s| s.code == code) {
                     settings.textures = TexturesStep::Idle;
                     match result {
                         // Everything found is shared with a build still on disk.
@@ -349,28 +333,36 @@ impl Lightforge {
                 let Some(code) = self.game_settings.as_ref().map(|s| s.code.clone()) else {
                     return Ok(Task::none());
                 };
-                let busy = self.downloading_into(&self.layout.wow_install(&code));
+                let held = match self.store_writer() {
+                    Some(what) => Some(format!("Wait for {what} to finish.")),
+                    // Queued or paused, it would resume on rewritten archives.
+                    None if self.downloading_into(&self.layout.wow_install(&code)) => {
+                        Some("A download is writing to this install; wait for it.".to_owned())
+                    }
+                    None => None,
+                };
                 let layout = self.layout.clone();
                 let Some(settings) = self.game_settings.as_mut() else {
                     return Ok(Task::none());
                 };
+                if let Some(held) = held {
+                    settings.note = Some(Err(held));
+                    return Ok(Task::none());
+                }
                 let TexturesStep::Ask(plan) = std::mem::take(&mut settings.textures) else {
                     return Ok(Task::none());
                 };
-                if busy {
-                    settings.textures = TexturesStep::Ask(plan);
-                    settings.note =
-                        Some(Err("A download is writing to this install; wait for it.".to_owned()));
-                    return Ok(Task::none());
-                }
                 settings.note = None;
-                settings.textures = TexturesStep::Removing;
-                Task::perform(tasks::optional_remove(self.config.clone(), layout, code, *plan), Message::OptionalRemoved)
+                self.removing_textures = Some(code.clone());
+                Task::perform(
+                    tasks::optional_remove(self.config.clone(), layout, code.clone(), *plan),
+                    move |result| Message::OptionalRemoved(code.clone(), result),
+                )
             }
 
-            Message::OptionalRemoved(result) => {
-                if let Some(settings) = self.game_settings.as_mut() {
-                    settings.textures = TexturesStep::Idle;
+            Message::OptionalRemoved(code, result) => {
+                self.removing_textures = None;
+                if let Some(settings) = self.game_settings.as_mut().filter(|s| s.code == code) {
                     if result.is_ok() {
                         settings.textures_found = None;
                     }
@@ -379,7 +371,7 @@ impl Lightforge {
                         Err(e) => Err(e.to_string()),
                     });
                 }
-                Task::none()
+                self.pump()
             }
             other => return Err(other),
         })
@@ -388,9 +380,10 @@ impl Lightforge {
     /// WTF backups: listing, taking, restoring, deleting.
     fn update_backups(&mut self, message: Message) -> Result<Task<Message>, Message> {
         Ok(match message {
-            Message::BackupsListed(result) => {
-                // Dropped if the popup closed while the listing was out.
-                if let Some(settings) = self.game_settings.as_mut() {
+            Message::BackupsListed(code, result) => {
+                // Dropped if the popup closed, or moved to another game, while
+                // the listing was out.
+                if let Some(settings) = self.game_settings.as_mut().filter(|s| s.code == code) {
                     match result {
                         Ok(backups) => settings.backups = Some(backups),
                         Err(e) => {
@@ -408,9 +401,10 @@ impl Lightforge {
                 };
                 settings.working = true;
                 settings.confirm = None;
+                let code = settings.code.clone();
                 Task::perform(
-                    tasks::create_backup(self.layout.clone(), settings.code.clone()),
-                    Message::BackupFinished,
+                    tasks::create_backup(self.layout.clone(), code.clone()),
+                    move |result| Message::BackupFinished(code.clone(), result),
                 )
             }
 
@@ -436,9 +430,10 @@ impl Lightforge {
                     return Ok(Task::none());
                 };
                 settings.working = true;
+                let code = settings.code.clone();
                 Task::perform(
-                    tasks::delete_backup(self.layout.clone(), settings.code.clone(), archive),
-                    Message::BackupFinished,
+                    tasks::delete_backup(self.layout.clone(), code.clone(), archive),
+                    move |result| Message::BackupFinished(code.clone(), result),
                 )
             }
 
@@ -457,14 +452,15 @@ impl Lightforge {
                     return Ok(Task::none());
                 };
                 settings.working = true;
+                let code = settings.code.clone();
                 Task::perform(
-                    tasks::restore_backup(self.layout.clone(), settings.code.clone(), archive, account),
-                    Message::BackupFinished,
+                    tasks::restore_backup(self.layout.clone(), code.clone(), archive, account),
+                    move |result| Message::BackupFinished(code.clone(), result),
                 )
             }
 
-            Message::BackupFinished(result) => {
-                let Some(settings) = self.game_settings.as_mut() else {
+            Message::BackupFinished(code, result) => {
+                let Some(settings) = self.game_settings.as_mut().filter(|s| s.code == code) else {
                     return Ok(Task::none());
                 };
                 settings.working = false;

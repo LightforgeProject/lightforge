@@ -64,7 +64,11 @@ fn check(name: impl Into<String>, status: Status, detail: impl Into<String>, hin
 }
 
 pub fn run(config: &Config, layout: &Layout, proton_dir: &Path) -> Vec<Check> {
-    let mut checks = vec![open_files(), ntsync(), vulkan(), loader(), battle_net_libraries()];
+    let mut checks = vec![open_files(), ntsync(), vulkan()];
+    // Only the client is 32-bit.
+    if config.uses_battle_net() {
+        checks.extend([loader(), battle_net_libraries()]);
+    }
     checks.extend(libraries(layout));
     checks.push(proton(config, proton_dir));
     checks.push(python());
@@ -192,13 +196,9 @@ fn loader() -> Check {
     if runtime::has_32bit_loader() {
         return check("32-bit runtime", Status::Ok, "present", None);
     }
-    let remedy = runtime::remedy();
-    let fix = match (remedy.command, remedy.note) {
-        (Some(command), Some(note)) => format!("on {}: {command} ({note})", remedy.distro),
-        (Some(command), None) => format!("on {}: {command}", remedy.distro),
-        (None, Some(note)) => note,
-        (None, None) => "install your distribution's 32-bit libraries".to_owned(),
-    };
+    let fix = runtime::remedy()
+        .sentence()
+        .unwrap_or_else(|| "install your distribution's 32-bit libraries".to_owned());
     let hint = format!("Battle.net is 32-bit, the games are not; {fix}");
     check("32-bit runtime", Status::Warn, "no 32-bit loader", Some(hint))
 }
@@ -347,13 +347,7 @@ fn nvidia(version: &str) -> Vec<Check> {
     let gl32 = match runtime::has_32bit_lib("libGLX_nvidia.so.0") {
         Some(true) => check("nvidia 32-bit gl", Status::Ok, "present", None),
         Some(false) => {
-            let remedy = runtime::nvidia_remedy(version);
-            let fix = match (remedy.command, remedy.note) {
-                (Some(command), Some(note)) => format!("; on {}: {command} ({note})", remedy.distro),
-                (Some(command), None) => format!("; on {}: {command}", remedy.distro),
-                (None, Some(note)) => format!("; {note}"),
-                (None, None) => String::new(),
-            };
+            let fix = runtime::nvidia_remedy(version).sentence().map(|s| format!("; {s}")).unwrap_or_default();
             check(
                 "nvidia 32-bit gl",
                 Status::Warn,

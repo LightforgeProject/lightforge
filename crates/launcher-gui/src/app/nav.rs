@@ -35,6 +35,7 @@ impl Lightforge {
             {
                 self.popular_if_unasked()
             }
+            Screen::Games => self.read_installed_versions(),
             Screen::Settings => self.settings_arrived(),
             _ => Task::none(),
         }
@@ -183,25 +184,53 @@ impl Lightforge {
     ///
     /// In the order the view stacks them, so Escape closes the one on top.
     pub(crate) fn dialog_dismissal(&self) -> Option<Message> {
-        Some(match () {
-            _ if self.stop_dialog.is_some() => Message::StopGameDismiss,
-            _ if self.quit_client_dialog.is_some() => Message::QuitBattleNetDismiss,
-            _ if self.mode_restart.is_some() => Message::ModeRestartLater,
-            _ if self.version_dialog.is_some() => Message::CloseGameVersion,
-            _ if self.modify_dialog.is_some() => Message::ModifyCancel,
-            _ if self.install_dialog.is_some() => Message::InstallCancel,
-            _ if self.uninstall_dialog.is_some() => Message::UninstallCancel,
-            _ if self.cancel_dialog.is_some() => Message::CancelDownloadDismiss,
-            _ if self.downgrade_dialog.is_some() => Message::DowngradeCancel,
-            _ if self.version_picker.is_some() => Message::CancelVersionPicker,
-            _ if self.addon_detail.is_some() => Message::CloseAddonDetail,
-            _ if self.report_dialog.is_some() => Message::ReportCancel,
-            _ if self.game_settings.is_some() => Message::CloseGameSettings,
-            _ if self.proton_installer.is_some() => Message::CloseProtonInstaller,
-            _ if self.patch_notes.is_some() => Message::DismissPatchNotes,
-            _ if self.update_notice.is_some() => Message::DismissUpdate,
-            _ => return None,
+        Some(match self.top_dialog()? {
+            Dialog::Stop(_) => Message::StopGameDismiss,
+            Dialog::QuitClient(_) => Message::QuitBattleNetDismiss,
+            Dialog::ModeRestart(_) => Message::ModeRestartLater,
+            Dialog::OwnLoginRisk => Message::OwnLoginDecline,
+            Dialog::UninstallClient(_) => Message::UninstallClientDismiss,
+            Dialog::Version(_) => Message::CloseGameVersion,
+            Dialog::Modify(_) => Message::ModifyCancel,
+            Dialog::Install(_) => Message::InstallCancel,
+            Dialog::Uninstall(_) => Message::UninstallCancel,
+            Dialog::CancelDownload(_) => Message::CancelDownloadDismiss,
+            Dialog::Downgrade(_) => Message::DowngradeCancel,
+            Dialog::VersionPicker(_) => Message::CancelVersionPicker,
+            Dialog::AddonDetail(_) => Message::CloseAddonDetail,
+            Dialog::Report(_) => Message::ReportCancel,
+            Dialog::GameSettings(_) => Message::CloseGameSettings,
+            Dialog::ProtonInstaller(_) => Message::CloseProtonInstaller,
+            Dialog::PatchNotes(_) => Message::DismissPatchNotes,
+            Dialog::UpdateNotice(_) => Message::DismissUpdate,
         })
+    }
+
+    /// The dialog drawn on top, which is also the one Escape closes. Each
+    /// the user opens is modal, so only the ones Lightforge raises itself can
+    /// stack: those come first when they answer something just done, and the
+    /// startup notes and update notice last, under anything the user opened.
+    pub(crate) fn top_dialog(&self) -> Option<Dialog<'_>> {
+        self.stop_dialog
+            .as_ref()
+            .map(Dialog::Stop)
+            .or(self.quit_client_dialog.as_ref().map(Dialog::QuitClient))
+            .or(self.mode_restart.map(Dialog::ModeRestart))
+            .or(self.own_login_risk.then_some(Dialog::OwnLoginRisk))
+            .or(self.uninstall_client_dialog.as_ref().map(Dialog::UninstallClient))
+            .or(self.version_dialog.as_ref().map(Dialog::Version))
+            .or(self.modify_dialog.as_ref().map(Dialog::Modify))
+            .or(self.install_dialog.as_ref().map(Dialog::Install))
+            .or(self.uninstall_dialog.as_ref().map(Dialog::Uninstall))
+            .or(self.cancel_dialog.as_ref().map(Dialog::CancelDownload))
+            .or(self.downgrade_dialog.as_ref().map(Dialog::Downgrade))
+            .or(self.version_picker.as_ref().map(Dialog::VersionPicker))
+            .or(self.addon_detail.as_ref().map(Dialog::AddonDetail))
+            .or(self.report_dialog.as_ref().map(Dialog::Report))
+            .or(self.game_settings.as_ref().map(Dialog::GameSettings))
+            .or(self.proton_installer.map(Dialog::ProtonInstaller))
+            .or(self.patch_notes.as_ref().map(Dialog::PatchNotes))
+            .or(self.update_notice.as_ref().map(Dialog::UpdateNotice))
     }
 
     /// Scroll the page, for an arrow with no control in its direction.
@@ -326,7 +355,6 @@ impl Lightforge {
         self.picker_open.is_some()
             || self.gear_open
             || self.manager_open
-            || self.browse_open
             || self.strip_open
             || self.app_menu_open
             || self.client_menu_open
@@ -341,7 +369,6 @@ impl Lightforge {
         self.picker_open = None;
         self.gear_open = false;
         self.manager_open = false;
-        self.browse_open = false;
         self.strip_open = false;
         self.app_menu_open = false;
         self.client_menu_open = false;

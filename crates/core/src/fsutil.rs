@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// rename, so a crash leaves the old file or the new one, never a torn one.
 ///
 /// An existing file keeps its mode. A new one gets 0644, not tempfile's 0600.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mode = match std::fs::metadata(path) {
         Ok(meta) => meta.permissions().mode() & 0o7777,
         Err(_) => 0o644,
@@ -20,6 +20,13 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// [`write_atomic`] at a fixed mode: game files Wine and the client read, and
 /// the config, which is the user's alone.
 pub(crate) fn write_atomic_with_mode(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    // A linked file, a dotfile manager's `config.toml`, is written where the
+    // link points: renaming over the link would replace it with a copy.
+    let target = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(path).ok(),
+        _ => None,
+    };
+    let path = target.as_deref().unwrap_or(path);
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
 
@@ -60,7 +67,9 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<(), (PathBuf, io::Erro
 
 fn copy_entries(from: &Path, to: &Path) -> Result<(), (PathBuf, io::Error)> {
     std::fs::create_dir_all(to).map_err(at(to))?;
-    for entry in std::fs::read_dir(from).map_err(at(from))?.filter_map(Result::ok) {
+    // An entry that cannot be listed fails the copy: the source goes next.
+    for entry in std::fs::read_dir(from).map_err(at(from))? {
+        let entry = entry.map_err(at(from))?;
         let (source, target) = (entry.path(), to.join(entry.file_name()));
         match entry.file_type().map_err(at(&source))? {
             kind if kind.is_dir() => copy_entries(&source, &target)?,
@@ -86,23 +95,26 @@ fn copy_entries(from: &Path, to: &Path) -> Result<(), (PathBuf, io::Error)> {
     Ok(())
 }
 
-/// Whether `path`'s filesystem is mounted read-only, as an image-based
-/// system's root is. `false` when it cannot be asked.
-pub(crate) fn read_only(path: &Path) -> bool {
+/// The filesystem facts for `path`, which must exist.
+pub(crate) fn statvfs(path: &Path) -> io::Result<libc::statvfs> {
     use std::os::unix::ffi::OsStrExt;
 
-    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: `c_path` is NUL-terminated and `stat` is a correctly sized
     // out-parameter that statvfs fills on success.
     if unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) } != 0 {
-        return false;
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: statvfs returned 0, so the struct is initialised.
-    let stat = unsafe { stat.assume_init() };
-    stat.f_flag & libc::ST_RDONLY != 0
+    Ok(unsafe { stat.assume_init() })
+}
+
+/// Whether `path`'s filesystem is mounted read-only, as an image-based
+/// system's root is. `false` when it cannot be asked.
+pub(crate) fn read_only(path: &Path) -> bool {
+    statvfs(path).is_ok_and(|stat| stat.f_flag & libc::ST_RDONLY != 0)
 }
 
 /// Recursive size, best-effort: an unreadable entry counts as nothing rather
@@ -124,9 +136,32 @@ pub(crate) fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
+/// [`dir_size`] of a folder, or the size of a file.
+pub(crate) fn entry_size(path: &Path) -> u64 {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => dir_size(path),
+        Ok(meta) if meta.is_file() => meta.len(),
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_through_a_symlink_keeps_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles/config.toml");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "old").unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        write_atomic(&link, b"new").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
+    }
 
     #[test]
     fn an_extracted_file_lands_readable_with_its_directories_made() {

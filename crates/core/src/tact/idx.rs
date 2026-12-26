@@ -55,10 +55,10 @@ const DATA_SECTION_ALIGN: usize = 16;
 /// Byte size a fresh index file is padded to, 28 × 64 KiB as on retail. A
 /// floor, not a cap: the client rewrites small stores' indices at 196,608 or
 /// 262,144. All are whole 64 KiB units; see [`Index::to_bytes`].
-pub const DEFAULT_FILE_SIZE: usize = 1_835_008;
+const DEFAULT_FILE_SIZE: usize = 1_835_008;
 
 /// Index files are allocated in whole 64 KiB units, Agent's and the client's alike.
-pub const SIZE_GRANULARITY: usize = 65_536;
+const SIZE_GRANULARITY: usize = 65_536;
 
 /// Free space left after the entries, for the client's own use.
 ///
@@ -74,7 +74,7 @@ pub const SIZE_GRANULARITY: usize = 65_536;
 ///
 /// and refuses the store. Agent's files leave 61-91 KiB free; one 64 KiB unit
 /// of reserve reproduces its sizing for 17 of 18 files.
-pub const KMT_RESERVE: usize = 65_536;
+const KMT_RESERVE: usize = 65_536;
 
 /// A sanity bound, far above anything observed (retail's buckets are ~2 MB).
 pub const MAX_FILE_SIZE: usize = 64 * 1024 * 1024;
@@ -105,13 +105,17 @@ pub struct Entry {
     pub size: u32,
 }
 
+/// Which bucket a 9-byte key belongs to: xor every key byte, fold to a
+/// nibble. Right for all 1,564,901 files of a real install.
+pub(crate) fn bucket_of(key: &[u8; 9]) -> u8 {
+    let x = key.iter().fold(0u8, |a, b| a ^ b);
+    (x & 0x0f) ^ (x >> 4)
+}
+
 impl Entry {
-    /// Which bucket this key belongs to: xor every key byte, fold to a nibble.
-    /// Right for all 1,564,901 files of a real install; archive markers sit
-    /// in every bucket regardless.
+    /// See [`bucket_of`]; archive markers sit in every bucket regardless.
     pub fn bucket(&self) -> u8 {
-        let x = self.key.iter().fold(0u8, |a, b| a ^ b);
-        (x & 0x0f) ^ (x >> 4)
+        bucket_of(&self.key)
     }
 
     /// Whether this is an archive marker, not a file.
@@ -262,6 +266,7 @@ impl Index {
         }
     }
 
+    #[cfg(test)]
     pub fn remove(&mut self, key: &[u8; KEY_SIZE]) -> Option<Entry> {
         let i = self.entries.binary_search_by(|e| e.key.cmp(key)).ok()?;
         Some(self.entries.remove(i))
@@ -435,6 +440,26 @@ impl Index {
     }
 }
 
+/// Delete every generation of `bucket` but `keep`, once it is written: a real
+/// install has sixteen `.idx` files and no history.
+pub(crate) fn prune_generations(dir: &Path, bucket: u8, keep: &Path) -> Result<(), IdxError> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io(dir)(e)),
+    };
+    for entry in entries.flatten() {
+        let Some((b, _)) = parse_file_name(&entry.file_name().to_string_lossy()) else {
+            continue;
+        };
+        if b == bucket && entry.path() != keep {
+            // Not fatal: readers pick the highest generation.
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
 /// `<bucket:02x><sequence:08x>.idx`
 pub fn file_name(bucket: u8, sequence: u32) -> String {
     format!("{bucket:02x}{sequence:08x}.idx")
@@ -518,10 +543,10 @@ pub enum IdxError {
     #[error(".idx is truncated: need at least {need} bytes, got {got}")]
     Truncated { need: usize, got: usize },
 
-    #[error(".idx header hash is {found:08x}, expected {expected:08x} — the file is corrupt")]
+    #[error(".idx header hash is {found:08x}, expected {expected:08x}: the file is corrupt")]
     HeaderHash { expected: u32, found: u32 },
 
-    #[error(".idx data hash is {found:08x}, expected {expected:08x} — the file is corrupt")]
+    #[error(".idx data hash is {found:08x}, expected {expected:08x}: the file is corrupt")]
     DataHash { expected: u32, found: u32 },
 
     #[error(".idx version {0} is not supported (only {VERSION} is)")]

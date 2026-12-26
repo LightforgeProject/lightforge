@@ -282,6 +282,61 @@ mod downloading {
         assert!(options.interval_for(0) > 0);
     }
 
+    /// A CDN serving each body at the path that ends in its key.
+    fn serving(files: Vec<(String, Vec<u8>)>) -> String {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = [0u8; 4096];
+                let read = stream.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]).into_owned();
+                let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+                let body = files.iter().find(|(key, _)| path.ends_with(key.as_str())).map_or(&[][..], |(_, body)| body);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        origin
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_still_indexes_what_was_stored_before_it() {
+        use crate::tact::cdn::{Client, Endpoint};
+        use crate::tact::plan::Loose;
+
+        let small = blte(b"stored first");
+        let large = blte(&(0..4096u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect::<Vec<_>>());
+        let (small_key, large_key) = (ekey_of(&small), ekey_of(&large));
+        let origin = serving(vec![(hex(&small_key), small.clone()), (hex(&large_key), large.clone())]);
+        let client = Client::new(vec![Endpoint { origin, path: "tpr/wow".into() }]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // Room for the first file only: the second is refused as too large.
+        let mut writer = StoreWriter::create(dir.path())
+            .unwrap()
+            .with_max_archive_size(crate::tact::idx::CASC_ENTRY_HEADER as u64 + small.len() as u64);
+        let plan = Plan {
+            loose: vec![
+                Loose { ekey: small_key, ckey: None, size: small.len() as u32 },
+                Loose { ekey: large_key, ckey: None, size: large.len() as u32 },
+            ],
+            ..Plan::default()
+        };
+
+        let http = Http::new().unwrap();
+        let run = Downloader::new(Options { concurrency: 1, ..Options::default() })
+            .run(Source { http: &http, client: &client }, &plan, &mut writer, &Cancel::new(), |_| {})
+            .await;
+        drop(writer);
+
+        assert!(run.is_err());
+        let store = crate::tact::storage::Storage::open(dir.path()).unwrap();
+        assert!(store.contains(&small_key));
+    }
+
     #[test]
     fn a_cancel_token_is_shared_between_clones() {
         let cancel = Cancel::new();
@@ -323,16 +378,40 @@ mod downloading {
 mod rate_limit {
     use super::*;
 
-    #[test]
-    fn no_limit_is_no_limiter_at_all() {
-        assert!(RateLimit::new(0).is_none());
+    #[tokio::test(start_paused = true)]
+    async fn no_limit_never_waits() {
+        let limit = RateLimit::new(0);
+        let started = tokio::time::Instant::now();
+        for _ in 0..10 {
+            limit.acquire(1_000_000_000).await;
+        }
+        assert_eq!(started.elapsed(), std::time::Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_limit_set_on_a_clone_reaches_a_waiting_request() {
+        // Ten seconds overdrawn, so the next request owes nine more.
+        let limit = RateLimit::new(1_000);
+        limit.acquire(10_000).await;
+        let waiting = tokio::spawn({
+            let limit = limit.clone();
+            async move {
+                let started = tokio::time::Instant::now();
+                limit.acquire(1).await;
+                started.elapsed()
+            }
+        });
+        tokio::task::yield_now().await;
+        limit.set(0);
+        let waited = waiting.await.unwrap();
+        assert!(waited.as_secs_f64() <= 1.0, "waited {waited:?}");
     }
 
     #[tokio::test(start_paused = true)]
     async fn the_average_converges_on_the_limit() {
         // 1 MB/s, so ten 1 MB requests must take about ten seconds, minus
         // the first, which the full bucket pays for outright.
-        let limit = RateLimit::new(1_000_000).unwrap();
+        let limit = RateLimit::new(1_000_000);
         let started = tokio::time::Instant::now();
         for _ in 0..10 {
             limit.acquire(1_000_000).await;
@@ -344,7 +423,7 @@ mod rate_limit {
 
     #[tokio::test(start_paused = true)]
     async fn a_burst_is_bounded_by_one_second_of_the_limit() {
-        let limit = RateLimit::new(1_000_000).unwrap();
+        let limit = RateLimit::new(1_000_000);
 
         // The bucket starts full, so exactly one second's worth is free.
         let free = tokio::time::Instant::now();
@@ -361,7 +440,7 @@ mod rate_limit {
     /// download deadlocks.
     #[tokio::test(start_paused = true)]
     async fn a_request_larger_than_the_bucket_still_goes_through() {
-        let limit = RateLimit::new(1_000_000).unwrap();
+        let limit = RateLimit::new(1_000_000);
         limit.acquire(8 * 1024 * 1024).await;
         // And the overdraft is repaid before the next one starts.
         let started = tokio::time::Instant::now();
@@ -450,7 +529,7 @@ mod extracting {
 
     /// Extract one entry for `Wow.exe` whose content is `wanted`, over a
     /// catalog that knows nothing: any fetch it tried fails, without a request.
-    async fn extract_over(dest: &std::path::Path, wanted: &[u8]) -> InstallReport {
+    async fn extract_over(dest: &std::path::Path, wanted: &[u8], cancel: &Cancel) -> InstallReport {
         let http = Http::new().unwrap();
         let client = Client::new(vec![Endpoint { origin: "http://127.0.0.1:9".into(), path: "tpr/wow".into() }]).unwrap();
         let entry = InstallEntry { path: "Wow.exe".into(), ckey: *md5::compute(wanted), size: wanted.len() as u32 };
@@ -460,7 +539,8 @@ mod extracting {
             Source { http: &http, client: &client },
             &files,
             dest,
-            &Cancel::new(),
+            &Options::default(),
+            cancel,
             |_| {},
         )
         .await
@@ -472,10 +552,19 @@ mod extracting {
         let dest = tempfile::tempdir().unwrap();
         std::fs::write(dest.path().join("Wow.exe"), b"this build's client").unwrap();
 
-        let report = extract_over(dest.path(), b"this build's client").await;
+        let report = extract_over(dest.path(), b"this build's client", &Cancel::new()).await;
         assert_eq!(report.unchanged, 1);
         assert!(report.written.is_empty());
         assert!(report.failed.is_empty(), "{:?}", report.failed);
+    }
+
+    /// `.build.info` is written on a complete report, and that offers PLAY.
+    #[tokio::test]
+    async fn an_extraction_that_was_paused_is_not_complete() {
+        let dest = tempfile::tempdir().unwrap();
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert!(!extract_over(dest.path(), b"this build's client", &cancel).await.is_complete());
     }
 
     #[tokio::test]
@@ -483,7 +572,7 @@ mod extracting {
         let dest = tempfile::tempdir().unwrap();
         std::fs::write(dest.path().join("Wow.exe"), b"last build's client").unwrap();
 
-        let report = extract_over(dest.path(), b"this build's client").await;
+        let report = extract_over(dest.path(), b"this build's client", &Cancel::new()).await;
         assert_eq!(report.unchanged, 0);
         assert_eq!(report.failed.len(), 1, "it went looking for the new one");
     }

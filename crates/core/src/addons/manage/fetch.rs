@@ -22,23 +22,26 @@ pub async fn install_all(
 ) -> Result<Report, ManageError> {
     // Read once to decide. The save reads it again: a pin set meanwhile survives.
     let mut ledger = Ledger::load(&options.ledger_path)?;
-    ledger.forget_missing(&options.addons_dir);
+    ledger.prune_missing(&options.addons_dir);
     let mut written: Vec<(Record, Option<String>)> = Vec::new();
     let mut report = Report::default();
 
-    // A named file only for a picked version; otherwise the newest on the channel.
+    // A named file only for a picked version; otherwise the newest on the
+    // channel. The provider as the ledger keys it: `Curse` typed on the CLI
+    // must find the `curse` row.
     let mut asking: Vec<Request> = requests
         .iter()
-        .map(|r| Request {
-            version_id: options.pinned.then(|| r.version_id.clone()).flatten(),
-            channel: Some(effective_channel(&ledger, r, options)),
-            ..r.clone()
+        .map(|r| {
+            let r = Request { provider: addons::Provider::parse(&r.provider).as_str().to_owned(), ..r.clone() };
+            Request {
+                version_id: options.pinned.then(|| r.version_id.clone()).flatten(),
+                channel: Some(effective_channel(&ledger, &r, options)),
+                ..r
+            }
         })
         .collect();
     let mut seen: HashSet<(String, String)> =
         asking.iter().map(|r| (r.provider.clone(), r.id.clone())).collect();
-
-    std::fs::create_dir_all(&options.addons_dir).map_err(io(&options.addons_dir))?;
 
     let mut backup = options.backup.clone();
     let mut failed = None;
@@ -52,14 +55,7 @@ pub async fn install_all(
             options.reinstall,
             options.pinned
         );
-        let resolved = match resolve_everywhere(http, catalog, &asking, &options.flavor).await {
-            Ok(resolved) => resolved,
-            // A later pass has installed things the ledger must still record.
-            Err(e) => {
-                failed = Some(e);
-                break;
-            }
-        };
+        let resolved = resolve_everywhere(http, catalog, &asking, &options.flavor).await;
         let unavailable = resolved.iter().filter(|(_, r)| r.downloadable().is_none()).count();
         on_event(Event::Resolved {
             ok: resolved.len() - unavailable,
@@ -186,6 +182,9 @@ pub async fn install_all(
 /// Write what a pass installed into the ledger as it is now. The user's
 /// choices (channel, ignore, auto-update, pin) come from the current row.
 pub(super) fn save_merged(path: &std::path::Path, written: Vec<(Record, Option<String>)>, holding: bool) -> Result<(), ManageError> {
+    if written.is_empty() {
+        return Ok(());
+    }
     let mut ledger = Ledger::load(path)?;
     for (mut record, asked) in written {
         if let Some(current) = ledger.find(&record.provider, &record.id) {
@@ -209,7 +208,7 @@ pub async fn update_all(
     on_event: impl FnMut(Event),
 ) -> Result<Report, ManageError> {
     let mut ledger = Ledger::load(&options.ledger_path)?;
-    ledger.forget_missing(&options.addons_dir);
+    ledger.prune_missing(&options.addons_dir);
     let requests = update_requests(&ledger, options.channel);
 
     let options = Options { pinned: false, reinstall: false, ..options.clone() };
@@ -224,7 +223,7 @@ pub async fn resolve_everywhere(
     catalog: Option<&Catalog>,
     requests: &[Request],
     flavor: &str,
-) -> Result<Vec<(String, Resolved)>, ManageError> {
+) -> Vec<(String, Resolved)> {
     use std::collections::BTreeMap;
 
     let mut grouped: BTreeMap<crate::addons::Provider, Vec<Request>> = BTreeMap::new();
@@ -238,18 +237,23 @@ pub async fn resolve_everywhere(
     let mut resolved = Vec::with_capacity(requests.len());
     for (provider, batch) in grouped {
         let answers = match (&provider, catalog) {
-            (crate::addons::Provider::Curse, Some(catalog)) => catalog.resolve(http, flavor, &batch).await?,
+            // The proxy being down is CurseForge's problem, not GitHub's.
+            (crate::addons::Provider::Curse, Some(catalog)) => match catalog.resolve(http, flavor, &batch).await {
+                Ok(answers) => answers,
+                Err(e) => {
+                    tracing::warn!("addons: the CurseForge catalogue did not answer: {}", crate::error::chain(&e));
+                    providers::unsupported(&batch, &format!("CurseForge could not be reached: {e}"))
+                }
+            },
             (crate::addons::Provider::Curse, None) => providers::unsupported(
                 &batch,
                 "no addon catalog is configured, so CurseForge addons cannot be resolved",
             ),
             _ => providers::resolve(http, &provider, &batch, flavor).await,
         };
-        // As the request spelled it: the ledger's key.
-        let named = batch.first().map(|r| r.provider.clone()).unwrap_or_default();
-        resolved.extend(answers.into_iter().map(|answer| (named.clone(), answer)));
+        resolved.extend(answers.into_iter().map(|answer| (provider.as_str().to_owned(), answer)));
     }
-    Ok(resolved)
+    resolved
 }
 
 /// Fetch one package and write it, updating the ledger entry.
@@ -273,6 +277,7 @@ async fn fetch_and_install(
         return Err(ManageError::InsecureDownload(url.to_owned()));
     }
     // On the game's disk, not in memory: voice packs run to gigabytes.
+    install::create_addons_dir(&options.addons_dir)?;
     let interface = options.addons_dir.parent().unwrap_or(&options.addons_dir);
     let mut package = http.download_temp(url, interface, install::MAX_PACKAGE_BYTES).await?;
 
@@ -346,7 +351,7 @@ pub(super) fn pin_after_install(
 
 /// Check a package against a published MD5, when there is one.
 ///
-/// Only WoWInterface publishes one. A mismatch fails before anything is written.
+/// CurseForge and WoWInterface publish one. A mismatch fails before anything is written.
 pub(super) fn verify_md5(
     mut package: impl Read,
     path: &std::path::Path,

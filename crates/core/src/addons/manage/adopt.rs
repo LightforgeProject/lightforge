@@ -33,11 +33,14 @@ pub async fn adopt(
         .flat_map(|record| record.folders.iter().cloned())
         .collect();
 
-    let present: Vec<String> = crate::addons::scan(&options.addons_dir, &crate::addons::Client::default())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|addon| addon.folder)
-        .collect();
+    // No `AddOns` yet is nothing to adopt; one that cannot be read is an error,
+    // not an empty folder.
+    let installed = match crate::addons::scan(&options.addons_dir, &crate::addons::Client::default()) {
+        Ok(installed) => installed,
+        Err(crate::addons::AddonError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let present: Vec<String> = installed.into_iter().map(|addon| addon.folder).collect();
 
     // Fingerprint to folder, to read the catalog's answer back.
     let mut by_print: std::collections::BTreeMap<u32, String> = Default::default();
@@ -59,17 +62,7 @@ pub async fn adopt(
     let by_project = group_by_project(&matches, &by_print);
     let mut adopted = Vec::new();
     for (id, (found, matched)) in by_project {
-        // The package's folders that are here and unclaimed, plus every match.
-        let mut folders: Vec<String> = found
-            .folders
-            .iter()
-            .filter(|f| on_disk.contains(f.as_str()) && !claimed.contains(*f))
-            .cloned()
-            .chain(matched)
-            .filter(|f| !claimed.contains(f))
-            .collect();
-        folders.sort();
-        folders.dedup();
+        let folders = claimable(&found.folders, matched, &on_disk, &claimed);
         if folders.is_empty() {
             continue;
         }
@@ -111,6 +104,29 @@ pub async fn adopt(
     }
     adopted.sort_by_key(|a| a.name.to_lowercase());
     Ok(adopted)
+}
+
+/// What one recognised package may claim: its folders that are here and
+/// unclaimed, plus every folder that matched, minus what a record owns.
+///
+/// The whole package, because a match on one folder identifies all of it.
+/// Only what is present, or Remove would promise to delete what is not there.
+pub(super) fn claimable(
+    package: &[String],
+    matched: Vec<String>,
+    on_disk: &std::collections::BTreeSet<&str>,
+    claimed: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    let mut folders: Vec<String> = package
+        .iter()
+        .filter(|f| on_disk.contains(f.as_str()))
+        .cloned()
+        .chain(matched)
+        .filter(|f| !claimed.contains(f))
+        .collect();
+    folders.sort();
+    folders.dedup();
+    folders
 }
 
 /// Gather fingerprint matches into one entry per project.

@@ -12,7 +12,8 @@ corpus=$(dirname "$0")/corpus
 steam=${STEAM_ROOT:-$HOME/.local/share/Steam}
 
 for t in archive_index idx idx_file_name encoding manifest blte \
-    productdb_decode productdb_splice steam_libraryfolders steam_loginusers steam_shortcuts; do
+    productdb_decode productdb_splice steam_libraryfolders steam_loginusers steam_shortcuts \
+    buildinfo bpsv tact_config entry_header; do
     mkdir -p "$corpus/$t"
 done
 
@@ -21,6 +22,11 @@ ls "$install/Data/data/"*.idx | head -n 3 | while read -r f; do
     cp "$f" "$corpus/idx/"
     basename "$f" > "$corpus/idx_file_name/$(basename "$f")"
 done
+
+cp "$install/.build.info" "$corpus/buildinfo/"
+cp "$install/.build.info" "$corpus/bpsv/"
+find "$install/Data/config" -type f 2>/dev/null | head -n 4 | while read -r f; do cp "$f" "$corpus/tact_config/"; done
+head -c 30 "$install/Data/data/data.000" > "$corpus/entry_header/data.000"
 
 printf 'EN' > "$corpus/encoding/magic"
 printf 'IN' > "$corpus/manifest/install"

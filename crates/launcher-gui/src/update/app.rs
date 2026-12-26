@@ -18,9 +18,19 @@ impl Lightforge {
             }
 
             Message::CloseRequested(id) => {
-                // A typed edit still waiting for typing to pause.
-                if self.env_unsaved {
+                // Typed edits still waiting for typing to pause.
+                if self.config_unsaved {
                     self.save_config();
+                }
+                if self.bnet_limit_unsaved {
+                    let written = lightforge_core::battlenet::set_download_limit(
+                        &self.layout,
+                        &self.config.prefix_user,
+                        self.typed_battle_net_limit().map(|mbps| mbps * 1_000_000),
+                    );
+                    if let Err(e) = written {
+                        tracing::warn!("battle.net download limit not saved on close: {}", chain(&e));
+                    }
                 }
                 // A deep scan only reads; there is nothing to wind down.
                 if let Some(cancel) = &self.deep_cancel {
@@ -33,8 +43,8 @@ impl Lightforge {
                     self.queue_frozen = true;
                     self.pause(&code);
                 }
-                // Other store writers finish too; `pump` closes the window after.
-                match self.store_writer() {
+                // Other writers finish too; the window closes after them.
+                match self.close_waits_for() {
                     Some(what) => {
                         self.closing = Some(id);
                         self.status = format!("finishing {what} safely…");

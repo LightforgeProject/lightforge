@@ -49,6 +49,29 @@ pub struct Options {
     pub backup: Option<crate::backup::Plan>,
 }
 
+impl Options {
+    /// A game's own addons: its `AddOns` folder, its ledger, and its settings
+    /// backed up before an update, keeping the newest `backup_keep`.
+    pub fn for_game(
+        layout: &crate::paths::Layout,
+        dirs: &crate::paths::AppDirs,
+        code: &crate::product::ProductCode,
+        channel: super::Channel,
+        backup_keep: usize,
+    ) -> Self {
+        let addons_dir = layout.addons_dir(code);
+        Self {
+            flavor: super::flavor_of(code).to_owned(),
+            ledger_path: Ledger::path_for(dirs.data_dir(), &addons_dir, code),
+            addons_dir,
+            pinned: false,
+            reinstall: false,
+            channel,
+            backup: Some(crate::backup::Plan::for_product(layout, dirs, code, backup_keep)),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Event {
     Resolving { count: usize },
@@ -83,13 +106,6 @@ pub struct Report {
     pub unavailable: Vec<Unavailable>,
 }
 
-impl Report {
-    /// True when every addon asked for is now present at the wanted version.
-    pub fn is_complete(&self) -> bool {
-        self.unavailable.is_empty()
-    }
-}
-
 /// An installed addon replaced by another build, by its `## Version` lines.
 /// `None` where a `.toc` names none.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -107,15 +123,6 @@ pub struct Change {
     pub file_id: Option<String>,
 }
 
-/// The ledger path for one install of a product.
-pub fn ledger_path(
-    data_dir: &Path,
-    addons_dir: &Path,
-    code: &crate::product::ProductCode,
-) -> PathBuf {
-    Ledger::path_for(data_dir, addons_dir, code)
-}
-
 /// Take `code`'s ledger along when its AddOns folder changed path, by a move
 /// to another library or the library turning up at a new mount point. Keyed
 /// by the path, a ledger left behind shows every addon as unmanaged and none
@@ -127,7 +134,7 @@ pub fn carry_ledger(
     from_addons: &Path,
     to_addons: &Path,
 ) -> std::io::Result<()> {
-    let (from, to) = (ledger_path(data_dir, from_addons, code), ledger_path(data_dir, to_addons, code));
+    let (from, to) = (Ledger::path_for(data_dir, from_addons, code), Ledger::path_for(data_dir, to_addons, code));
     if from == to {
         return Ok(());
     }
@@ -145,7 +152,7 @@ pub fn carry_ledger(
 /// same path finds every addon it names "up to date" with no folder on disk,
 /// and installing one again does nothing.
 pub fn forget_ledger(data_dir: &Path, code: &crate::product::ProductCode, addons_dir: &Path) -> std::io::Result<()> {
-    let ledger = ledger_path(data_dir, addons_dir, code);
+    let ledger = Ledger::path_for(data_dir, addons_dir, code);
     let history = History::path_for(&ledger);
     for path in [ledger, history] {
         match std::fs::remove_file(path) {
@@ -165,17 +172,20 @@ pub enum ManageError {
     Install(#[from] InstallError),
 
     #[error(transparent)]
+    Addon(#[from] crate::addons::AddonError),
+
+    #[error(transparent)]
     Net(#[from] crate::net::NetError),
 
     #[error("the catalog reported this addon as available but gave no download URL")]
     NoDownload,
 
-    /// Only CurseForge's packages come with a hash; over plain http any could
-    /// be swapped on the way.
+    /// Not every provider publishes a hash, and over plain http a package
+    /// without one could be swapped on the way.
     #[error("{0} is not an https address")]
     InsecureDownload(String),
 
-    #[error("{name} downloaded as {actual}, expected {expected} — the package is damaged")]
+    #[error("{name} downloaded as {actual}, expected {expected}: the package is damaged")]
     Checksum { name: String, expected: String, actual: String },
 
     #[error("i/o error at {path}")]

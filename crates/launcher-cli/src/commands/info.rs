@@ -3,8 +3,7 @@
 use crate::*;
 
 pub(crate) fn doctor(ctx: Ctx, json: bool) -> Result<()> {
-    let Ctx { layout, config } = ctx;
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
+    let Ctx { layout, config, dirs } = ctx;
     let checks = lightforge_core::doctor::run(&config, &layout, &dirs.proton_dir());
     match json {
         true => println!("{}", serde_json::to_string_pretty(&checks)?),
@@ -14,8 +13,7 @@ pub(crate) fn doctor(ctx: Ctx, json: bool) -> Result<()> {
 }
 
 pub(crate) fn paths(ctx: Ctx) -> Result<()> {
-    let Ctx { layout, .. } = ctx;
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
+    let Ctx { layout, dirs, .. } = ctx;
     println!("blizzard root   {}", layout.root().display());
     println!("compat data     {}", layout.compat_data().display());
     println!("prefix          {}", layout.prefix().display());
@@ -49,17 +47,14 @@ pub(crate) fn paths(ctx: Ctx) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn config() -> Result<()> {
-    // No loader here; show what a fresh install writes.
-    print!("{}", Config::with_default_products().to_toml()?);
+pub(crate) fn config(ctx: Ctx) -> Result<()> {
+    print!("{}", ctx.config.to_toml()?);
     Ok(())
 }
 
-pub(crate) async fn products(region: String, codes: Vec<String>, all: bool, concurrency: usize) -> Result<()> {
+pub(crate) async fn products(region: Region, codes: Vec<String>, all: bool, concurrency: usize) -> Result<()> {
     use lightforge_core::net::Http;
-    use lightforge_core::tact::version::{self, ProductStatus, Region, KNOWN_PRODUCTS};
-
-    let region: Region = region.parse().context("parsing --region")?;
+    use lightforge_core::tact::version::{self, ProductStatus, KNOWN_PRODUCTS};
 
     let mut candidates: Vec<&str> = KNOWN_PRODUCTS.iter().map(|(c, _)| *c).collect();
     for code in &codes {
@@ -104,13 +99,11 @@ pub(crate) async fn products(region: String, codes: Vec<String>, all: bool, conc
     Ok(())
 }
 
-pub(crate) async fn assets(code: ProductCode, source: Option<String>) -> Result<()> {
+pub(crate) async fn assets(ctx: Ctx, code: ProductCode, source: Option<String>) -> Result<()> {
     use lightforge_core::assets::{Origin, Pipeline, Store};
     use lightforge_core::net::Http;
 
-    let dirs = AppDirs::discover().context("resolving XDG directories")?;
-    let config = Config::load_or_default(&dirs.config_file())
-        .with_context(|| format!("reading {}", dirs.config_file().display()))?;
+    let Ctx { config, dirs, .. } = ctx;
     let origin = match source.as_deref().map(str::trim) {
         Some(s) if s.contains("://") => Origin::Http(s.to_owned()),
         Some(s) => Origin::Dir(PathBuf::from(s)),
@@ -133,7 +126,7 @@ pub(crate) async fn assets(code: ProductCode, source: Option<String>) -> Result<
             branding.label
         ),
         None => println!(
-            "cache-first     MISS in {:?} — the GUI opens unthemed",
+            "cache-first     MISS in {:?}: the GUI opens unthemed",
             started.elapsed()
         ),
     }
@@ -179,13 +172,11 @@ pub(crate) async fn assets(code: ProductCode, source: Option<String>) -> Result<
     Ok(())
 }
 
-pub(crate) async fn status(ctx: Ctx, code: ProductCode, region: String, offline: bool) -> Result<()> {
+pub(crate) async fn status(ctx: Ctx, code: ProductCode, region: Region, offline: bool) -> Result<()> {
     let Ctx { layout, .. } = ctx;
     use lightforge_core::net::Http;
     use lightforge_core::state::{decide, Local};
-    use lightforge_core::tact::version::{self, Region};
-
-    let region: Region = region.parse().context("parsing --region")?;
+    use lightforge_core::tact::version;
 
     let local = Local::inspect(&layout, &code);
     println!("product         {}", code.as_str());
@@ -224,13 +215,12 @@ pub(crate) async fn status(ctx: Ctx, code: ProductCode, region: String, offline:
     Ok(())
 }
 
-pub(crate) async fn update_check(ctx: Ctx, path: Option<PathBuf>, code: ProductCode, region: String) -> Result<()> {
+pub(crate) async fn update_check(ctx: Ctx, path: Option<PathBuf>, code: ProductCode, region: Region) -> Result<()> {
     let Ctx { layout, .. } = ctx;
     use lightforge_core::net::Http;
-    use lightforge_core::tact::version::{self, Region, Status};
+    use lightforge_core::tact::version::{self, Status};
 
-    let region: Region = region.parse().context("parsing --region")?;
-    let install = path.unwrap_or_else(|| layout.wow_install(&code));
+    let install = path.unwrap_or_else(|| layout.game_install(&code));
 
     // Local side: whatever .build.info records, if the product is
     // installed at all. A missing file is "not installed", not a fault.

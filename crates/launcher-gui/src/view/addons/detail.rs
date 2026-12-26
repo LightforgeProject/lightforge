@@ -175,7 +175,7 @@ impl Lightforge {
         let (document, missing) = match detail.tab {
             DetailTab::Changelog => (
                 loaded.changelog.as_ref(),
-                "This build ships no changelog — plenty of authors never write one.",
+                "This build ships no changelog; plenty of authors never write one.",
             ),
             DetailTab::About => (
                 loaded.description.as_ref(),
@@ -193,7 +193,7 @@ impl Lightforge {
         }
         if document.truncated {
             content = content.push(muted(
-                "This is longer than Lightforge shows — the rest is on the page.".to_owned(),
+                "This is longer than Lightforge shows; the rest is on the page.".to_owned(),
                 theme::CAPTION,
             ));
         }

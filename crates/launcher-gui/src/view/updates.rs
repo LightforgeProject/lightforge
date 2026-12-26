@@ -17,9 +17,9 @@ impl Lightforge {
             body = body.push(muted("No release notes in this build.".to_owned(), theme::BODY));
         }
 
-        for release in &releases {
+        for release in releases {
             let heading = match release.version == version {
-                true => format!("{} — this version", release.version),
+                true => format!("{} (this version)", release.version),
                 false => release.version.clone(),
             };
             body = body.push(

@@ -56,10 +56,24 @@ pub struct Art {
 }
 
 impl Art {
+    /// `known` if it is this branding already, or [`Art::decode`]. Blocking.
+    pub fn reuse(known: Option<Self>, branding: Branding) -> Self {
+        match known {
+            Some(art) if art.shows(&branding) => art,
+            _ => Self::decode(branding),
+        }
+    }
+
+    /// Whether `branding` is these very files. Not `==`: a file fetched in
+    /// this run is marked so, and the same one from the cache is not.
+    pub fn shows(&self, branding: &Branding) -> bool {
+        self.branding.logo.path == branding.logo.path && self.branding.background.path == branding.background.path
+    }
+
     /// Decode both images. Blocking and CPU-bound, call it off the UI thread.
     pub fn decode(branding: Branding) -> Self {
         let (logo, logo_aspect, logo_ink) = logo(&branding.logo.path);
-        let background = load(&branding.background.path, BACKGROUND_MAX_WIDTH);
+        let background = background(&branding.background.path);
         Self {
             branding,
             logo,
@@ -100,6 +114,20 @@ pub fn decode_bundled(bytes: &'static [u8]) -> Handle {
     }
 }
 
+/// [`decode_bundled`] for a one-colour mark, redrawn in `color`: the alpha
+/// is the shape, so only the colour of each pixel changes.
+pub fn decode_bundled_in(bytes: &'static [u8], color: iced::Color) -> Handle {
+    let Ok(decoded) = image::load_from_memory(bytes) else {
+        return decode_bundled(bytes);
+    };
+    let mut rgba = decoded.into_rgba8();
+    let [r, g, b, _] = color.into_rgba8();
+    for pixel in rgba.pixels_mut() {
+        pixel.0[..3].copy_from_slice(&[r, g, b]);
+    }
+    Handle::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
+}
+
 /// A product wordmark, cropped to the pixels that are actually drawn.
 ///
 /// Every logo shares a 704x440 canvas, but the marks inside differ (127px to
@@ -108,7 +136,7 @@ pub fn decode_bundled(bytes: &'static [u8]) -> Handle {
 /// Returns the image, its aspect, and its [`Art::logo_ink`] fraction.
 #[allow(clippy::cast_possible_truncation, reason = "a ratio, and a scaled-down height")]
 fn logo(path: &Path) -> (Handle, f32, f32) {
-    let decoded = match image::open(path) {
+    let decoded = match decode(path, LOGO_MAX_WIDTH) {
         Ok(decoded) => decoded,
         Err(e) => {
             crate::trace::mark(format_args!("decode failed for {}: {e}", path.display()));
@@ -185,6 +213,57 @@ fn ink_bounds(rgba: &image::RgbaImage, alpha: u8) -> Option<(u32, u32, u32, u32)
     }
 }
 
+/// A page's backdrop.
+///
+/// Blizzard's are upright, for a client with the game's panel on the left:
+/// the scene is at the left edge and fades into grey above, below and to the
+/// right. Mirrored, so that it does not lie under our wordmark, and each row
+/// carried on to the left in the colour it fades to.
+fn background(path: &Path) -> Handle {
+    let upright = decode(path, BACKGROUND_MAX_WIDTH).ok().filter(|art| art.height() > art.width());
+    let Some(art) = upright.map(image::DynamicImage::into_rgba8) else {
+        return load(path, BACKGROUND_MAX_WIDTH);
+    };
+    // The rows with something to see, in every background they have.
+    let (top, height) = (art.height() * 13 / 100, art.height() * 72 / 100);
+    let width = (height * 16 / 9).max(art.width());
+    // By row, not `from_fn`: that is most of a second in a debug build.
+    let (row, padding) = (art.width() as usize * 4, (width - art.width()) as usize);
+    let mut wide = Vec::with_capacity(width as usize * height as usize * 4);
+    for pixels in art.chunks_exact(row).skip(top as usize).take(height as usize) {
+        wide.extend_from_slice(&pixels[row - 4..].repeat(padding));
+        for pixel in pixels.rchunks_exact(4) {
+            wide.extend_from_slice(pixel);
+        }
+    }
+    Handle::from_rgba(width, height, wide)
+}
+
+/// The size a vector mark is drawn at before it is scaled like any other.
+const SVG_SIDE: u16 = 256;
+
+/// `None` for a file that is not an SVG.
+fn svg(path: &Path) -> Option<image::DynamicImage> {
+    use resvg::{tiny_skia, usvg};
+
+    let bytes = std::fs::read(path).ok()?;
+    if !bytes.trim_ascii_start().starts_with(b"<") {
+        return None;
+    }
+    let tree = usvg::Tree::from_data(&bytes, &usvg::Options::default()).ok()?;
+    let (side, size) = (f32::from(SVG_SIDE), tree.size());
+    let scale = side / size.width().max(size.height());
+    let centred = tiny_skia::Transform::from_scale(scale, scale)
+        .post_translate((side - size.width() * scale) / 2.0, (side - size.height() * scale) / 2.0);
+    let mut drawn = tiny_skia::Pixmap::new(SVG_SIDE.into(), SVG_SIDE.into())?;
+    resvg::render(&tree, centred, &mut drawn.as_mut());
+    let rgba = drawn.pixels().iter().flat_map(|pixel| {
+        let colour = pixel.demultiply();
+        [colour.red(), colour.green(), colour.blue(), colour.alpha()]
+    });
+    image::RgbaImage::from_raw(SVG_SIDE.into(), SVG_SIDE.into(), rgba.collect()).map(image::DynamicImage::ImageRgba8)
+}
+
 /// Decode and downscale one image. An image this can't read is drawn as
 /// [`placeholder`].
 fn load(path: &Path, max_width: u32) -> Handle {
@@ -206,6 +285,9 @@ fn decode(path: &Path, max_width: u32) -> image::ImageResult<image::DynamicImage
     file.seek_relative(-(magic.len() as i64))?;
 
     if !is_jpeg {
+        if let Some(mark) = svg(path) {
+            return Ok(mark);
+        }
         return image::ImageReader::new(file).with_guessed_format()?.decode();
     }
 
@@ -295,6 +377,31 @@ mod tests {
     }
 
     #[test]
+    fn upright_art_is_mirrored_to_the_right_and_its_edge_carried_on() {
+        let path = std::env::temp_dir().join(format!("lightforge-art-{}-upright.png", std::process::id()));
+        let (scene, faded) = (image::Rgba([200, 0, 0, 255]), image::Rgba([22, 23, 29, 255]));
+        image::RgbaImage::from_fn(768, 1000, |x, _| if x < 300 { scene } else { faded }).save(&path).unwrap();
+        let handle = background(&path);
+        let _ = std::fs::remove_file(&path);
+
+        let Handle::Rgba { width, height, pixels, .. } = handle else { panic!("not decoded") };
+        assert_eq!((width, height), (1280, 720));
+        assert_eq!(pixels[..4], faded.0);
+        assert_eq!(pixels[pixels.len() - 4..], scene.0);
+    }
+
+    #[test]
+    fn a_vector_mark_is_centred_in_a_square() {
+        let path = std::env::temp_dir().join(format!("lightforge-art-{}-mark", std::process::id()));
+        let svg = r##"<svg width="20" height="10" xmlns="http://www.w3.org/2000/svg"><rect width="20" height="10" fill="#0000ff"/></svg>"##;
+        std::fs::write(&path, svg).unwrap();
+        let mark = decode(&path, 80).unwrap().into_rgba8();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(mark.dimensions(), (256, 256));
+        assert_eq!((mark.get_pixel(128, 128).0, mark.get_pixel(128, 10).0), ([0, 0, 255, 255], [0; 4]));
+    }
+
+    #[test]
     fn wide_art_is_capped_keeping_its_aspect() {
         let path = write_jpeg("wide", 3840, 1600);
         let handle = load(&path, BACKGROUND_MAX_WIDTH);
@@ -314,7 +421,7 @@ mod tests {
 
         assert!(
             decoded.width() < 3840,
-            "decoded at full size ({}x{}) — the DCT scale was not applied",
+            "decoded at full size ({}x{}): the DCT scale was not applied",
             decoded.width(),
             decoded.height(),
         );
