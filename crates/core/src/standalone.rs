@@ -51,6 +51,8 @@ pub struct Standalone {
     pub store: bool,
     /// The folder of that store.
     data: &'static str,
+    /// What its manifests call Windows, where that is not `Windows x86_64`.
+    platform: Option<&'static str>,
     /// Its one account plays in the region the launcher names, not in the
     /// account's.
     regional: bool,
@@ -69,6 +71,7 @@ const GAMES: &[Standalone] = &[
         owned: &["Data", "x86"],
         store: false,
         data: "Data",
+        platform: None,
         regional: false,
     },
     Standalone {
@@ -98,6 +101,7 @@ const GAMES: &[Standalone] = &[
         ],
         store: false,
         data: "Data",
+        platform: None,
         regional: false,
     },
     Standalone {
@@ -123,6 +127,7 @@ const GAMES: &[Standalone] = &[
         ],
         store: true,
         data: "Data",
+        platform: None,
         regional: true,
     },
     Standalone {
@@ -150,6 +155,7 @@ const GAMES: &[Standalone] = &[
         ],
         store: true,
         data: "Data",
+        platform: None,
         // One world for all regions: its account says `GLOBAL`, and so does the launcher.
         regional: false,
     },
@@ -194,6 +200,7 @@ const GAMES: &[Standalone] = &[
         ],
         store: true,
         data: "Data",
+        platform: None,
         // It has an account in every region, of which the web site lists only the US one.
         regional: true,
     },
@@ -213,6 +220,7 @@ const GAMES: &[Standalone] = &[
         ],
         store: true,
         data: "Data",
+        platform: None,
         regional: false,
     },
     Standalone {
@@ -231,6 +239,7 @@ const GAMES: &[Standalone] = &[
         ],
         store: true,
         data: "HeroesData",
+        platform: None,
         // Its progress is kept per region, as Diablo III's.
         regional: true,
     },
@@ -245,7 +254,33 @@ const GAMES: &[Standalone] = &[
         owned: &["Data", "x86"],
         store: false,
         data: "Data",
+        platform: None,
         regional: false,
+    },
+    Standalone {
+        code: "pro",
+        uid: "prometheus",
+        arguments: &[],
+        folder: "Overwatch",
+        subfolder: "_retail_",
+        executable: "_retail_/Overwatch.exe",
+        started: None,
+        owned: &[
+            "data", "Overwatch Launcher.exe", ".patch.result", ".product.db", "Launcher.db",
+            "_retail_/.flavor.info", "_retail_/.build.db", "_retail_/BlizzardBrowser", "_retail_/D3D12",
+            "_retail_/ErrorReporting", "_retail_/GPUCache", "_retail_/Manifest", "_retail_/WebBrowserProxy",
+            "_retail_/cache", "_retail_/prism", "_retail_/sl", "_retail_/GameClientApp.exe",
+            "_retail_/Overwatch.exe", "_retail_/Overwatch Launcher.exe", "_retail_/Overwatch_loader.dll",
+            "_retail_/amd_fidelityfx_framegeneration_dx12.dll", "_retail_/amd_fidelityfx_loader_dx12.dll",
+            "_retail_/amd_fidelityfx_upscaler_dx12.dll", "_retail_/bink2w64.dll", "_retail_/ca-bundle.crt",
+            "_retail_/libxess.dll", "_retail_/nvngx_dlss.dll", "_retail_/ortp_x64.dll", "_retail_/pso.list",
+            "_retail_/vivoxsdk.dll", "_retail_/vivoxsdk_x64.dll",
+        ],
+        store: true,
+        data: "data/casc",
+        platform: Some("TPWin SPWin DevReg EExt DX11 DX12"),
+        // Battle.net's log signs it in as `Pro:retail region=EU`.
+        regional: true,
     },
 ];
 
@@ -267,6 +302,16 @@ pub fn cdn_code(code: &ProductCode) -> Option<ProductCode> {
 /// Whether `code` is a standalone game without a CASC store.
 pub fn is_plain_files(code: &ProductCode) -> bool {
     of(code).is_some_and(|game| !game.store)
+}
+
+/// The tags that say which platform's files of `code` to install.
+pub fn platform_tags(code: &ProductCode, cpu: Cpu) -> String {
+    of(code).and_then(|game| game.platform).map_or_else(|| format!("Windows {}", cpu.tag()), str::to_owned)
+}
+
+/// The config with the keys to the encrypted part of `code`'s `build`.
+pub fn key_ring<'a>(code: &ProductCode, build: &'a version::Version) -> Option<&'a str> {
+    of(code).and(build.key_ring.as_deref())
 }
 
 /// The folder in an install that `code`'s CASC store is in.
@@ -329,7 +374,7 @@ async fn served(http: &Http, code: &ProductCode, region: Region) -> Result<(vers
 }
 
 fn tag_column(region: Region, locale: &str) -> String {
-    agent_tags(Cpu::X86_64.tag(), region.as_str(), locale, "", "")
+    agent_tags("Windows x86_64", region.as_str(), locale, "", "")
 }
 
 /// The build `region` serves now, and where its files are. Fetches manifests
@@ -707,6 +752,35 @@ mod tests {
         }
     }
 
+    /// `pro` as the US CDN served it on 2026-12-25.
+    #[test]
+    fn overwatch_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("pro".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/pro.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "ngdp");
+        assert_eq!(text("/all/config/data_dir"), format!("{}/", game.data));
+        assert_eq!(text("/all/config/form/game_dir/dirname"), game.folder);
+        assert_eq!(text("/all/config/shared_container_default_subfolder"), game.subfolder);
+        let executable = text("/platform/win/config/binaries/game/relative_path");
+        assert_eq!(format!("{}/{executable}", game.subfolder), game.executable);
+        let tags: Vec<&str> = game.platform.unwrap().split(' ').collect();
+        assert_eq!(config.pointer("/platform/win/config/tags").unwrap(), &serde_json::json!(tags));
+        let steps = config.pointer("/platform/win/config/uninstall").and_then(Value::as_array).unwrap();
+        for step in steps.iter().filter_map(|step| step.get("delete_folder").or(step.get("delete_file"))) {
+            let below = match step["root"].as_str().unwrap() {
+                "%titlepath%" => "",
+                "%game%" => "_retail_/",
+                _ => continue,
+            };
+            for path in step["relative_paths"].as_array().unwrap().iter().map(|path| path.as_str().unwrap()) {
+                // The anti-cheat of the Chinese build, which no other region gets.
+                let chinese = path.contains("Neac");
+                assert!(chinese || game.owned.contains(&format!("{below}{path}").as_str()), "{path}");
+            }
+        }
+    }
+
     /// `w2r` as the US CDN served it on 2026-12-25.
     #[test]
     fn warcraft_2_is_what_its_product_config_says() {
@@ -797,6 +871,7 @@ mod tests {
         assert_eq!(region("osi", Region::Tw), Some("KR"));
         assert_eq!(region("d3", Region::Eu), Some("EU"));
         assert_eq!(region("hero", Region::Eu), Some("EU"));
+        assert_eq!(region("pro", Region::Us), Some("US"));
         assert_eq!(region("w1r", Region::Us), None);
         assert_eq!(region("w3", Region::Us), None);
         assert_eq!(region("hsb", Region::Us), None);

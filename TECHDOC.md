@@ -548,7 +548,8 @@ gilrs) and nothing else; Vulkan, Wayland and X11 are all loaded at runtime.
 - **Linux only.** No Windows build, and no abstraction layer for one.
 - **WoW first.** Other Blizzard games are handed off to Battle.net. The exceptions,
   while Lightforge signs in itself, are Hearthstone, Warcraft I and II: Remastered,
-  Diablo II: Resurrected, Diablo III, Diablo IV, Warcraft III: Reforged and Heroes of the Storm
+  Diablo II: Resurrected, Diablo III, Diablo IV, Warcraft III: Reforged,
+  Heroes of the Storm and Overwatch
   (`Kind::Standalone`, `core/src/standalone.rs`). Each has a folder of its own and no
   record in Agent's `product.db`; the first three are plain files, the others have a
   CASC store each. Diablo IV comes without its

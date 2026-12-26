@@ -182,6 +182,9 @@ pub async fn execute(
                 ("Version", &remote.versions_name),
             ],
         )?;
+        if let Some(key_ring) = crate::standalone::key_ring(code, &remote) {
+            info.set(code, "KeyRing", key_ring)?;
+        }
         info.save(&info_path)
             .map_err(|source| InstallError::Metadata { what: ".build.info", source })?;
         on_event(Event::BuildInfo {

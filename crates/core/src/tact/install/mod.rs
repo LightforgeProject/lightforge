@@ -20,6 +20,7 @@ pub use prepare::{offerings, prepare, Offerings, Prepared, StoreProbe};
 
 use std::path::{Path, PathBuf};
 
+use crate::product::ProductCode;
 use crate::tact::download::{self, Progress};
 use crate::tact::indices::Step;
 use crate::tact::version::Region;
@@ -139,9 +140,9 @@ impl Options {
     /// In Agent's form: `.build.info` must read as it writes it, or Agent marks
     /// the install unfinished and Battle.net will not start it. The `?`s select
     /// the same files.
-    fn tag_column_for(&self, locale: &str) -> String {
+    fn tag_column_for(&self, code: &ProductCode, locale: &str) -> String {
         crate::tact::productdb::agent_tags(
-            self.cpu.tag(),
+            &crate::standalone::platform_tags(code, self.cpu),
             self.region.as_str(),
             locale,
             &self.account_country,

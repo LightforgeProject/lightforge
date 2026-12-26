@@ -52,11 +52,12 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use wire::*;
 
-/// Agent's tag expression for a processor, region, locale and account.
+/// Agent's tag expression for a platform (`Windows x86_64`), region, locale
+/// and account.
 ///
 /// Both halves are identical but for the trailing `speech?` / `text?`.
-pub fn agent_tags(cpu: &str, region: &str, locale: &str, account: &str, geo: &str) -> String {
-    let mut common = format!("Windows {cpu} {}?", region.to_uppercase());
+pub fn agent_tags(platform: &str, region: &str, locale: &str, account: &str, geo: &str) -> String {
+    let mut common = format!("{platform} {}?", region.to_uppercase());
     if !account.is_empty() {
         common.push_str(&format!(" acct-{account}?"));
     }

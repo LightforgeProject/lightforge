@@ -159,7 +159,7 @@ pub async fn offerings(
     require_cpu(options.cpu, code, manifest.tags())?;
 
     let locale = shipped_locale(&options.locale, manifest.tags());
-    let base_tags = TagSet::parse(&options.tag_column_for(&locale));
+    let base_tags = TagSet::parse(&options.tag_column_for(code, &locale));
     let tags = base_tags.clone().with_optional(options.optional_tags.clone());
 
     let present = |ekey: &EKey| store.is_some_and(|probe| probe.has(ekey));
@@ -244,6 +244,11 @@ pub async fn prepare(
             tracing::warn!("could not seed {hash} into the store: {e}");
         }
     }
+    // Part of Overwatch is encrypted, with keys the game reads from this.
+    if let Some(key_ring) = crate::standalone::key_ring(code, &remote) {
+        let keys = client.fetch_config(http, key_ring).await?;
+        crate::tact::config::store(&data_dir, key_ring, keys.as_bytes())?;
+    }
     let build = BuildConfig::parse(&build_text)?;
     let cdn_config = CdnConfig::parse(&cdn_text)?;
     on_event(Event::Build {
@@ -274,7 +279,7 @@ pub async fn prepare(
     let install = InstallManifest::parse(&fetch_manifest(build.install, "install").await?)?;
     require_cpu(options.cpu, code, download_manifest.tags())?;
     let locale = shipped_locale(&options.locale, download_manifest.tags());
-    let tag_column = options.tag_column_for(&locale);
+    let tag_column = options.tag_column_for(code, &locale);
     let tags = TagSet::parse(&tag_column).with_optional(options.optional_tags.clone());
     on_event(Event::Manifests {
         download: download_manifest.len(),

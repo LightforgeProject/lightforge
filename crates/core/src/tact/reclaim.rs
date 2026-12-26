@@ -315,7 +315,7 @@ async fn build_config(http: &Http, install: &Path, build: &Build) -> Result<Buil
 }
 
 async fn config_text(http: &Http, install: &Path, build: &Build) -> Result<String, ReclaimError> {
-    let local = tact_config::config_path(&install.join("Data").join("config"), &build.build_key)
+    let local = tact_config::config_path(&crate::standalone::data_dir_in(install).join("config"), &build.build_key)
         .ok()
         .and_then(|path| std::fs::read_to_string(path).ok());
     if let Some(text) = local {

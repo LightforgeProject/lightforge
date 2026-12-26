@@ -79,7 +79,7 @@ impl ProductInstall {
         // The processor stays: Battle.net told x86_64 about an ARM install
         // would "repair" it into the x86 client.
         self.tags = agent_tags(
-            cpu_from_tags(&self.tags),
+            &format!("Windows {}", cpu_from_tags(&self.tags)),
             &self.region,
             &self.locale,
             &self.account_country,
