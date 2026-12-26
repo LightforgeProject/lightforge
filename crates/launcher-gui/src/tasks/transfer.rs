@@ -152,11 +152,11 @@ async fn download_standalone(
     let _ = tx.send(TransferState { stage: "checking the files on disk".to_owned(), ..TransferState::default() });
     let options = Options { concurrency: 32, limit, ..Options::default() };
     let mut progress = Progress::default();
-    let report = standalone::install(http, &dest, code, &build, &options, cancel, |file, total| {
-        progress.files_stored += 1;
-        progress.bytes_stored += file.bytes;
-        progress.bytes_total = total;
-        let _ = tx.send(TransferState { stage: "downloading".to_owned(), progress, remaining: Some(total) });
+    let report = standalone::install(http, &dest, code, &build, &options, cancel, |arrived| {
+        progress.files_stored += usize::from(arrived.file.is_some());
+        progress.bytes_stored += arrived.bytes;
+        progress.bytes_total = arrived.total;
+        let _ = tx.send(TransferState { stage: "downloading".to_owned(), progress, remaining: Some(arrived.total) });
     })
     .await
     .map_err(|e| Problem::of(&e))?;

@@ -2985,12 +2985,12 @@ fn no_client_means_no_question_about_it() {
 #[test]
 fn the_uninstall_offer_names_the_games_it_strands() {
     let (mut app, _scratch) = signed_in_app();
-    app.config.products.push(lightforge_core::Product::new("s2".to_owned().into(), "StarCraft II"));
-    for code in ["s2", "wow"] {
+    app.config.products.push(lightforge_core::Product::new("rtro".to_owned().into(), "Blizzard Arcade Collection"));
+    for code in ["rtro", "wow"] {
         app.installed_versions.insert(code.to_owned(), "1.0".to_owned());
     }
     let _ = app.update(Message::AskUninstallClient);
-    assert_eq!(app.uninstall_client_dialog.as_ref().unwrap().games, ["StarCraft II"]);
+    assert_eq!(app.uninstall_client_dialog.as_ref().unwrap().games, ["Blizzard Arcade Collection"]);
 }
 
 #[test]
@@ -3094,7 +3094,7 @@ fn the_games_page_keeps_what_lightforge_cannot_install_apart() {
     assert!(codes(&games.warcraft).contains(&"wow"));
     assert_eq!(codes(&games.others)[0], "osi", "owned first");
     let blocked = codes(&games.blocked);
-    assert!(["aqua", "W2", "s2"].iter().all(|code| blocked.contains(code)));
+    assert!(["aqua", "W2"].iter().all(|code| blocked.contains(code)));
     assert!(games.others.iter().all(|game| game.blocked.is_none()));
 }
 

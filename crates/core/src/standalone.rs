@@ -18,7 +18,7 @@ use crate::product::ProductCode;
 use crate::tact::archive::FileIndex;
 use crate::tact::cdn::Client;
 use crate::tact::config::{BuildConfig, CdnConfig};
-use crate::tact::download::{self, Cancel, Catalog, Extracted, InstallFile, InstallReport, Source};
+use crate::tact::download::{self, Arrived, Cancel, Catalog, InstallFile, InstallReport, Source};
 use crate::tact::encoding::Encoding;
 use crate::tact::indices::{IndexCache, Locations};
 use crate::tact::install::{Cpu, InstallError};
@@ -47,6 +47,8 @@ pub struct Standalone {
     started: Option<&'static str>,
     /// What an uninstall deletes there. The rest is the player's.
     owned: &'static [&'static str],
+    /// The player's own, inside what an uninstall deletes.
+    kept: &'static [&'static str],
     /// Its data is in a CASC store of its own, not in plain files.
     pub store: bool,
     /// The folder of that store.
@@ -69,6 +71,7 @@ const GAMES: &[Standalone] = &[
         executable: "x86/Warcraft.exe",
         started: None,
         owned: &["Data", "x86"],
+        kept: &[],
         store: false,
         data: "Data",
         platform: None,
@@ -99,6 +102,7 @@ const GAMES: &[Standalone] = &[
             // Installed since, and missing from the config's own list.
             "D3D12", "vcruntime140_1.dll",
         ],
+        kept: &[],
         store: false,
         data: "Data",
         platform: None,
@@ -125,6 +129,7 @@ const GAMES: &[Standalone] = &[
             // Installed since 3.4, and missing from the config's own list.
             "D2R_loader.dll",
         ],
+        kept: &[],
         store: true,
         data: "Data",
         platform: None,
@@ -153,6 +158,7 @@ const GAMES: &[Standalone] = &[
             "diablo_iv_loader.dll", "icudt71l.dat", "libxell.dll", "libxess_fg.dll", "sl.pcl.dll",
             "xess_sdk_license.txt",
         ],
+        kept: &[],
         store: true,
         data: "Data",
         platform: None,
@@ -198,6 +204,7 @@ const GAMES: &[Standalone] = &[
             "icuin57.dll", "icuuc57.dll", "msvcp140.dll", "ucrtbase.dll", "vcruntime140.dll",
             "TechSupport.url",
         ],
+        kept: &[],
         store: true,
         data: "Data",
         platform: None,
@@ -218,6 +225,7 @@ const GAMES: &[Standalone] = &[
             ".battle.net", ".patch.result", ".product.db", "Launcher.db",
             "_retail_/.flavor.info", "_retail_/x86", "_retail_/x86_64",
         ],
+        kept: &[],
         store: true,
         data: "Data",
         platform: None,
@@ -237,6 +245,7 @@ const GAMES: &[Standalone] = &[
             "Heroes of the Storm.exe", "Blizzard All-Stars.exe", "Blizzard All-Stars Editor.exe", "Launcher.db",
             "maps/Heroes/(10)TryMeMode.StormMap", "SetupWin.mpq",
         ],
+        kept: &[],
         store: true,
         data: "HeroesData",
         platform: None,
@@ -252,6 +261,7 @@ const GAMES: &[Standalone] = &[
         executable: "x86/Warcraft II.exe",
         started: None,
         owned: &["Data", "x86"],
+        kept: &[],
         store: false,
         data: "Data",
         platform: None,
@@ -276,11 +286,80 @@ const GAMES: &[Standalone] = &[
             "_retail_/libxess.dll", "_retail_/nvngx_dlss.dll", "_retail_/ortp_x64.dll", "_retail_/pso.list",
             "_retail_/vivoxsdk.dll", "_retail_/vivoxsdk_x64.dll",
         ],
+        kept: &[],
         store: true,
         data: "data/casc",
         platform: Some("TPWin SPWin DevReg EExt DX11 DX12"),
         // Battle.net's log signs it in as `Pro:retail region=EU`.
         regional: true,
+    },
+    Standalone {
+        code: "s2",
+        uid: "s2",
+        // As Heroes of the Storm.
+        arguments: &["-sso=1", "-launch"],
+        folder: "StarCraft II",
+        subfolder: ".",
+        executable: "Support64/SC2Switcher_x64.exe",
+        started: Some("SC2_x64.exe"),
+        owned: &[
+            "Battle.net", "Campaigns", "Interfaces", "Logs", "Mods/Core.SC2Mod", "Mods/Liberty.SC2Mod",
+            "Mods/LibertyMulti.SC2Mod", "Mods/Swarm.SC2Mod", "Mods/SwarmMulti.SC2Mod", "Mods/War3.SC2Mod",
+            "Mods/War3Data.SC2Mod", "Mods/War3Multi.SC2Mod", "SC2Data", "Support", "Support64", "Temp", "Updates",
+            "Versions", "Starcraft II.mfil", "StarCraft II.tfil", "StarCraft II.exe", "StarCraft II Beta.exe",
+            "StarCraft II Public Test.exe", "StarCraft II Editor.exe", "StarCraft II Editor_x64.exe",
+            "Mods/Challenges.SC2Mod", "Mods/Streamlined.SC2Interface", "Mods/Split_1v1.SC2Interface",
+            "Mods/WCS_2.0.SC2Interface", "Mods/WCS_2.2.SC2Interface", ".agent.db", ".build.db", ".patch.result",
+            "Launcher.db", "SetupWin.mpq",
+        ],
+        kept: &[],
+        store: true,
+        data: "SC2Data",
+        platform: None,
+        regional: true,
+    },
+    Standalone {
+        code: "s1",
+        uid: "s1",
+        arguments: &["-launch"],
+        folder: "StarCraft",
+        subfolder: ".",
+        executable: "x86_64/StarCraft.exe",
+        started: None,
+        owned: &[
+            "Assets", "Maps", "StarEditHelp", "cef", "Data", "locales", "ShadersGLSL", "Telemetry", "ShadersHLSL",
+            "x86", "x86_64", "BlizzardError.exe", "BrooDat.mpq", "BroodWar.mpq", "ClientSdk.dll",
+            "ClientSdkFirewallHelper.exe", "ClientSdkMDNSHost.exe", "D3DX9_42.dll", "D3DCompiler_42.dll",
+            "EditLocal.dll", "Launcher.db", "License.html", "License.txt", "Local.dll", "Release Notes.txt",
+            "Riched20.dll", "SEditDEU.loc", "SEditENU.loc", "SEditESP.loc", "SEditFRA.loc", "SEditITA.loc",
+            "SEditPTB.loc", "SEditPTG.loc", "StarCraft Launcher.exe", "StarCraft Manual.pdf", "StarCraft.exe",
+            "StarDat.mpq", "StarEdit.exe", "Starcraft.mpq", "SystemSurvey.exe", "patch_rt.mpq", "patch_ed.mpq",
+            "storm.dll", "BlizzardPrepatch.exe", "msvcr120.dll", "msvcp120.dll", "bncache.dat", "BnetLog.txt",
+            "bnupdate.log", "bnupdate.exe", "StarCraft Install Log.html", "InstCC.exe", "noboot.dat",
+            "scr-gameLimitsLog.txt",
+        ],
+        // Blizzard's own uninstall deletes the last: maps other players sent.
+        kept: &["Maps/save", "Maps/replays", "Maps/download"],
+        store: true,
+        data: "Data",
+        // Without the last, the files for internet cafes come too.
+        platform: Some("Windows x86_64 noigr"),
+        regional: false,
+    },
+    Standalone {
+        code: "anbs",
+        uid: "anbs",
+        arguments: &["--dx11", "--sound-api=wwise", "--start=Python"],
+        folder: "Diablo Immortal",
+        subfolder: ".",
+        executable: "Engine/Binaries/Win64/DiabloImmortal.exe",
+        started: None,
+        owned: &["BlizzardBrowser", "Data", "Engine", "LocalData", "Package", "Diablo Immortal Launcher.exe"],
+        kept: &[],
+        store: false,
+        data: "Data",
+        platform: None,
+        regional: false,
     },
 ];
 
@@ -434,7 +513,7 @@ async fn install_manifest(http: &Http, client: &Client, build: &BuildConfig) -> 
 
 /// Make `dest` hold `build`, fetching only what is missing or different.
 /// `.build.info` is written last, and only when every file is there. `on_file`
-/// also hears how many bytes this run fetches in all.
+/// hears of every file, and of the parts of large ones.
 pub async fn install(
     http: &Http,
     dest: &Path,
@@ -442,7 +521,7 @@ pub async fn install(
     build: &Build,
     options: &download::Options,
     cancel: &Cancel,
-    on_file: impl FnMut(&Extracted, u64),
+    on_file: impl FnMut(Arrived<'_>),
 ) -> Result<InstallReport, InstallError> {
     crate::paths::ensure_writable(dest)
         .map_err(|source| InstallError::Unwritable { dir: dest.to_path_buf(), source })?;
@@ -590,6 +669,17 @@ impl Standalone {
         self.regional.then(|| region_name(configured))
     }
 
+    /// `name` below `dest`, or what is in it when some of that is the player's.
+    fn without_kept(&self, dest: &Path, name: &str) -> Vec<PathBuf> {
+        let folder = dest.join(name);
+        let kept: Vec<PathBuf> = self.kept.iter().map(|path| dest.join(path)).collect();
+        if !kept.iter().any(|path| path.starts_with(&folder)) {
+            return vec![folder];
+        }
+        let inside = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path());
+        inside.filter(|path| !kept.contains(path)).collect()
+    }
+
     /// Touches nothing. An unfinished download has no `.build.info`, so the
     /// caller vouches for `dest` being this game's.
     pub fn plan_removal(&self, dest: &Path) -> Removal {
@@ -597,7 +687,7 @@ impl Standalone {
             .owned
             .iter()
             .chain(&[".build.info", REPLACED, crate::tact::staged::FILE])
-            .map(|name| dest.join(name))
+            .flat_map(|name| self.without_kept(dest, name))
             .filter(|path| path.symlink_metadata().is_ok())
             .collect();
         let size = |path: &PathBuf| match path.symlink_metadata() {
@@ -781,6 +871,80 @@ mod tests {
         }
     }
 
+    /// What `game`'s config has an uninstall delete below its folder, without
+    /// the patterns: those are for files of old versions.
+    fn deleted_by(config: &Value) -> Vec<String> {
+        let steps = config.pointer("/platform/win/config/uninstall").and_then(Value::as_array).unwrap();
+        steps
+            .iter()
+            .filter_map(|step| step.get("delete_folder").or(step.get("delete_file")))
+            .filter(|step| step["root"] == "%game%")
+            .flat_map(|step| step["relative_paths"].as_array().unwrap())
+            .map(|path| path.as_str().unwrap().to_owned())
+            .filter(|path| !path.contains('*') && path != ".build.info")
+            .collect()
+    }
+
+    /// `s2` as the US CDN served it on 2026-12-26.
+    #[test]
+    fn starcraft_2_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("s2".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/s2.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "ngdp");
+        assert_eq!(text("/all/config/data_dir"), format!("{}/", game.data));
+        assert_eq!(text("/all/config/form/game_dir/dirname"), game.folder);
+        assert_eq!(text("/platform/win/config/binaries/game/relative_path_64"), game.executable);
+        assert!(text("/platform/win/config/binaries/game/regex").contains("SC2(_x64)?"));
+        assert_eq!(game.process(), "SC2_x64.exe");
+        let sso = text("/all/config/opaque_product_specific/sso_launch_argument");
+        assert_eq!(game.arguments, [sso, text("/platform/win/config/binaries/game/launch_arguments/0")]);
+        assert_eq!(deleted_by(&config), game.owned);
+    }
+
+    /// `s1` as the US CDN served it on 2026-12-26.
+    #[test]
+    fn starcraft_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("s1".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/s1.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "ngdp");
+        assert_eq!(text("/all/config/data_dir"), format!("{}/", game.data));
+        assert_eq!(text("/platform/win/config/form/game_dir/dirname"), game.folder);
+        assert_eq!(text("/platform/win/config/binaries/game/relative_path_64"), game.executable);
+        assert_eq!(game.arguments, [text("/platform/win/config/binaries/game/launch_arguments/0")]);
+        assert!(game.platform.unwrap().ends_with(text("/all/config/noigr_tags/0")));
+        assert_eq!(deleted_by(&config), game.owned);
+    }
+
+    /// `anbs` as the US CDN served it on 2026-12-26.
+    #[test]
+    fn diablo_immortal_is_what_its_product_config_says() {
+        let game = of(&ProductCode::from("anbs".to_owned())).unwrap();
+        let config: Value = serde_json::from_str(include_str!("../tests/fixtures/product-config/anbs.json")).unwrap();
+        let text = |pointer: &str| config.pointer(pointer).and_then(Value::as_str).unwrap();
+        assert_eq!(text("/all/config/update_method"), "containerless ngdp");
+        assert_eq!(text("/all/config/form/game_dir/dirname"), game.folder);
+        assert_eq!(text("/platform/win/config/binaries/game/relative_path"), game.executable);
+        let arguments = config.pointer("/platform/win/config/binaries/game/launch_arguments").unwrap();
+        assert_eq!(arguments, &serde_json::json!(game.arguments));
+        assert_eq!(deleted_by(&config), game.owned);
+    }
+
+    #[test]
+    fn removing_starcraft_keeps_saves_replays_and_downloaded_maps() {
+        let game = of(&ProductCode::from("s1".to_owned())).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(game.folder);
+        for file in ["Maps/(2)Boxer.scm", "Maps/ladder/a.scx", "Maps/save/b.snx", "Maps/replays/c.rep", "Maps/download/d.scx"] {
+            std::fs::create_dir_all(dest.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dest.join(file), b"x").unwrap();
+        }
+        remove(&dest, &game.plan_removal(&dest)).unwrap();
+        assert!(!dest.join("Maps/ladder").exists() && !dest.join("Maps/(2)Boxer.scm").exists());
+        assert!(["save/b.snx", "replays/c.rep", "download/d.scx"].iter().all(|file| dest.join("Maps").join(file).is_file()));
+    }
+
     /// `w2r` as the US CDN served it on 2026-12-25.
     #[test]
     fn warcraft_2_is_what_its_product_config_says() {
@@ -872,6 +1036,7 @@ mod tests {
         assert_eq!(region("d3", Region::Eu), Some("EU"));
         assert_eq!(region("hero", Region::Eu), Some("EU"));
         assert_eq!(region("pro", Region::Us), Some("US"));
+        assert_eq!(region("s2", Region::Eu), Some("EU"));
         assert_eq!(region("w1r", Region::Us), None);
         assert_eq!(region("w3", Region::Us), None);
         assert_eq!(region("hsb", Region::Us), None);
@@ -880,7 +1045,7 @@ mod tests {
 
     #[test]
     fn world_of_warcraft_and_untried_games_are_not_standalone() {
-        for code in ["wow", "wowf", "osit", "s2", "w3t"] {
+        for code in ["wow", "wowf", "osit", "s2t", "w3t"] {
             assert_eq!(of(&ProductCode::from(code.to_owned())), None, "{code}");
         }
     }
@@ -952,7 +1117,7 @@ mod tests {
         for (build, still_installed) in [(&old, true), (&new, false)] {
             let options = download::Options::default();
             let report =
-                install(&http, dir.path(), &code, build, &options, &Cancel::new(), |_, _| {}).await.unwrap();
+                install(&http, dir.path(), &code, build, &options, &Cancel::new(), |_| {}).await.unwrap();
             assert!(!report.is_complete());
             assert_eq!(dir.path().join(".build.info").exists(), still_installed);
         }

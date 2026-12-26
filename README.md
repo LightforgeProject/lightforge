@@ -192,7 +192,8 @@ Steam, Lutris or a system Wine.
   sees is listed in [DISCLAIMER.md](DISCLAIMER.md#what-leaves-your-machine).
 - **WoW first.** Other Blizzard games are installed and run by Battle.net. With Lightforge's own
   Battle.net sign-in on, it installs and starts Hearthstone, Heroes of the Storm, Overwatch,
-  Diablo II: Resurrected, III and IV, Warcraft I and II: Remastered and Warcraft III: Reforged itself.
+  StarCraft: Remastered and II, Diablo II: Resurrected, III, IV and Immortal, Warcraft I and II:
+  Remastered and Warcraft III: Reforged itself.
 - **Linux only.**
 
 ## How it was built

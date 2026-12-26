@@ -541,7 +541,7 @@ mod extracting {
             dest,
             &Options::default(),
             cancel,
-            |_, _| {},
+            |_| {},
         )
         .await
         .unwrap()

@@ -23,6 +23,7 @@
 mod downloader;
 mod guard;
 mod install_files;
+mod large_file;
 mod rate;
 #[cfg(test)]
 mod tests;
@@ -30,7 +31,7 @@ mod tests;
 pub use downloader::Downloader;
 pub use guard::Downloads;
 pub use install_files::{
-    extract_install, locate_install, write_flavor_info, Catalog, Extracted, InstallFile, InstallReport,
+    extract_install, locate_install, write_flavor_info, Arrived, Catalog, Extracted, InstallFile, InstallReport,
 };
 pub(crate) use install_files::on_disk;
 pub use rate::RateLimit;

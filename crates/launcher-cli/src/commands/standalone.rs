@@ -43,9 +43,9 @@ pub(crate) async fn download(ctx: &Ctx, game: &Standalone, dest: Option<PathBuf>
     let started = Instant::now();
     let mut last_line = Instant::now();
     let (mut files, mut bytes) = (0usize, 0u64);
-    let report = standalone::install(&http, &dest, code, &build, &options, &Cancel::new(), |written, _| {
-        files += 1;
-        bytes += written.bytes;
+    let report = standalone::install(&http, &dest, code, &build, &options, &Cancel::new(), |arrived| {
+        files += usize::from(arrived.file.is_some());
+        bytes += arrived.bytes;
         if last_line.elapsed().as_secs() >= 2 {
             last_line = Instant::now();
             println!("  {files} files, {:.1} MiB", bytes as f64 / MIB);

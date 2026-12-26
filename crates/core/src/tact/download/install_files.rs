@@ -3,7 +3,7 @@ use std::pin::pin;
 use futures_util::future::{self, Either};
 use futures_util::{stream, StreamExt};
 
-use super::{cancelled, Cancel, DownloadError, Options, Source};
+use super::{cancelled, large_file, Cancel, DownloadError, Options, Source};
 use crate::text::hex;
 
 /// The three lookups that turn a content key into a fetch: what it encodes
@@ -20,6 +20,17 @@ pub struct Catalog<'a> {
 pub struct Extracted {
     pub path: std::path::PathBuf,
     pub bytes: u64,
+}
+
+/// How far [`extract_install`] has come since it last said so.
+#[derive(Debug, Clone, Copy)]
+pub struct Arrived<'a> {
+    /// Decoded bytes, of a file or of a part of a large one.
+    pub bytes: u64,
+    /// The file they completed, if any.
+    pub file: Option<&'a Extracted>,
+    /// Bytes this run fetches in all.
+    pub total: u64,
 }
 
 /// What extracting the install-manifest files achieved.
@@ -89,14 +100,14 @@ pub(crate) fn on_disk(dest: &std::path::Path, entry: &crate::tact::manifest::Ins
 /// Write the install manifest's files (`Wow.exe`, `wow_loader.dll`, CEF) as
 /// plain files into `dest`, the flavor directory (`<install>/_retail_`) or a
 /// standalone game's own, each verified against its content key. One already
-/// right is left alone. `progress` also gets the bytes to fetch in all.
+/// right is left alone.
 pub async fn extract_install(
     source: Source<'_>,
     files: &[InstallFile],
     dest: &std::path::Path,
     options: &Options,
     cancel: &Cancel,
-    mut progress: impl FnMut(&Extracted, u64),
+    mut progress: impl FnMut(Arrived<'_>),
 ) -> Result<InstallReport, DownloadError> {
     let mut report = InstallReport::default();
     let mut to_fetch = Vec::new();
@@ -132,8 +143,12 @@ pub async fn extract_install(
 
     let total = to_fetch.iter().map(|(entry, ..)| u64::from(entry.size)).sum();
 
+    let (large, whole): (Vec<_>, Vec<_>) = to_fetch
+        .into_iter()
+        .partition(|(entry, from, _)| entry.size >= large_file::LARGE && matches!(from, OnCdn::Loose(_)));
+
     // In order: where two entries share a path, the later one stays.
-    let mut fetches = stream::iter(to_fetch)
+    let mut fetches = stream::iter(whole)
         .map(|(entry, from, path)| async move {
             options.limit.acquire(entry.size.into()).await;
             (entry, path, fetch_install_file(source, entry, from).await)
@@ -146,7 +161,7 @@ pub async fn extract_install(
             Either::Left((fetched, _)) => fetched,
             Either::Right(_) => {
                 report.cancelled = true;
-                break;
+                return Ok(report);
             }
         };
         let Some((entry, path, content)) = fetched else { break };
@@ -156,7 +171,30 @@ pub async fn extract_install(
         });
         match written {
             Ok(written) => {
-                progress(&written, total);
+                progress(Arrived { bytes: written.bytes, file: Some(&written), total });
+                report.written.push(written);
+            }
+            Err(reason) => report.failed.push((entry.path.clone(), reason)),
+        }
+    }
+
+    // One at a time: the parts of one already use every connection.
+    for (entry, from, path) in large {
+        let OnCdn::Loose(ekey) = from else { unreachable!("only loose files are fetched in parts") };
+        let fetch = large_file::fetch(source, entry, ekey, &path, options, |bytes| {
+            progress(Arrived { bytes, file: None, total });
+        });
+        let fetched = match future::select(pin!(fetch), pin!(cancelled(cancel))).await {
+            Either::Left((fetched, _)) => fetched,
+            Either::Right(_) => {
+                report.cancelled = true;
+                return Ok(report);
+            }
+        };
+        match fetched {
+            Ok(()) => {
+                let written = Extracted { path, bytes: entry.size.into() };
+                progress(Arrived { bytes: 0, file: Some(&written), total });
                 report.written.push(written);
             }
             Err(reason) => report.failed.push((entry.path.clone(), reason)),
