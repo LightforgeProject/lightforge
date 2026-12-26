@@ -1,6 +1,29 @@
 # Lightforge release notes
 
 
+## 1.0.0-beta.16
+
+Lightforge 1.0.0-beta.16 can work without Battle.net. With the new, experimental sign-in it signs you in to World of Warcraft when you press Play, and it installs, updates and starts twelve more Blizzard games itself. It is off until you switch it on, and it is at your own risk: Blizzard's terms do not allow it, and your account could be suspended.
+
+- New: Sign in without Battle.net, in Settings, Account. You sign in once on Blizzard's own page in your browser, and Lightforge never sees your password. After that Play starts your games signed in. The sign-in is kept in your desktop's keyring, and without a keyring it does not work. Sign out, or switch it off, and it is deleted. DISCLAIMER.md on GitHub says exactly what it does with your account: read it before you switch it on.
+- New: with that sign-in on, Lightforge installs, updates, repairs and starts these games without Battle.net: Hearthstone, Diablo II: Resurrected, Diablo III, Diablo IV, Diablo Immortal, Warcraft I: Remastered, Warcraft II: Remastered, Warcraft III: Reforged, Heroes of the Storm, Overwatch, StarCraft: Remastered and StarCraft II. With it off they run through Battle.net as before.
+- Tested with a real account so far: World of Warcraft, Hearthstone, Diablo II: Resurrected, Warcraft I: Remastered and Warcraft III: Reforged. The other games are new and have not been played yet, so please report how they go.
+- If you have several World of Warcraft accounts, you pick the one a game plays on next to its region, and Lightforge remembers it for each game.
+- Lightforge renews the sign-in by itself. After a longer break Blizzard wants one of its pages loaded first. That happens out of sight if Chrome or Chromium is installed, otherwise Play opens your browser.
+- While the sign-in is on, Battle.net is hidden in Lightforge, and Lightforge offers to uninstall it. Your games stay. Call of Duty and other games Lightforge cannot start itself still need Battle.net, so switch the sign-in off to play those.
+- New: a Games page. It shows every game with its icon, which ones you own and have installed, and which come with Xbox Game Pass. It replaces the All Games list.
+- Logos, icons and backgrounds now come straight from Blizzard, not from Lightforge's own server.
+- Switching games is smoother. One game's background fades into the next, and Play shows as soon as Lightforge has looked at the disk, without waiting for Blizzard's version server.
+- Starting Lightforge without a network no longer loses the artwork it had already saved.
+- Deleting leftover high-resolution textures now keeps downloads, repairs and Play waiting until it is done. Before, they could run at the same time and damage the game's files.
+- Repair Battle.net now stops if it cannot read Battle.net's list of games, instead of reinstalling without them.
+- Uninstalling one WoW version no longer drops what Battle.net had recorded about the others in the same folder.
+- A download that fails half way, for example on a full disk, keeps what it had already fetched.
+- Changing an addon's settings while addons are updating no longer loses the change or the update. Fast typing in the addon search always ends on results for what you typed last, and never on another game's.
+- Closing Lightforge waits for a move of the Wine prefix to finish, and Setup no longer runs while a game or a download is using the prefix.
+- Downloads and scans do less repeated work, and Lightforge no longer writes its settings to disk on every key you press.
+- Command line: lightforge uninstall now does the same as the launcher. It refuses while the game runs, frees the space the game no longer shares, and removes the game from Battle.net's list.
+
 ## 1.0.0-beta.15
 
 Lightforge 1.0.0-beta.15 is a fix update. The high-resolution texture switch is gone, addons no longer update the moment Lightforge opens, and multi-boxing works in Seamless Battle.net Mode when a game has a Proton build of its own.
