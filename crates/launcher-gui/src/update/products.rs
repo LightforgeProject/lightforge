@@ -47,8 +47,13 @@ impl Lightforge {
                 // A drive can go away between two refreshes, and this is the
                 // moment the panel is being rebuilt anyway.
                 self.check_drives();
-                self.seen.insert(code, (*refreshed).clone());
+                self.seen.insert(code.clone(), (*refreshed).clone());
+                let status = std::mem::take(&mut self.status);
                 self.show_refreshed(*refreshed);
+                // PLAY does not wait for this, and says how the start is going.
+                if self.launching.as_ref() == Some(&code) {
+                    self.status = status;
+                }
                 Task::none()
             }
 
@@ -113,10 +118,12 @@ impl Lightforge {
                     self.icons = themed.icons;
                 }
                 if read && code == self.selected.code {
-                    // Only different art, compared by [`Branding`]: new handles
+                    // Only different art, compared by [`Art::shows`]: new handles
                     // re-upload and the page blinks.
-                    let same = self.branding.as_ref().map(|art| &art.branding)
-                        == themed.branding.as_ref().map(|art| &art.branding);
+                    let same = match (&self.branding, &themed.branding) {
+                        (Some(art), Some(new)) => art.shows(&new.branding),
+                        (art, new) => art.is_none() && new.is_none(),
+                    };
                     trace::mark(match same {
                         true => "branding unchanged, keeping the decoded art",
                         false => "branding changed, swapping the art",

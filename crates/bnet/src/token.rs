@@ -9,7 +9,7 @@ pub struct Token(Zeroizing<String>);
 
 impl Token {
     /// `None` unless `text` has a token's form, `US-<32 hex>-<number>`.
-    pub fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let plain = text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
         (plain && (16..=128).contains(&text.len())).then(|| Self(Zeroizing::new(text.to_owned())))
     }

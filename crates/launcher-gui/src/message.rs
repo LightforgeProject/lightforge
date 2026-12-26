@@ -14,7 +14,7 @@ pub(crate) enum Message {
     GamesFilter(GamesFilter),
     ToggleStrip,
     ToggleHints,
-    /// What Battle.net reports as installed, for the catalog's labels.
+    /// What [`tasks::installed_versions`] found.
     InstalledVersions(HashMap<String, String>),
     /// Time to look at Agent's registry again; see [`RegistryWatch`].
     RegistryPoll,

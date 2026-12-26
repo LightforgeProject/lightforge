@@ -59,9 +59,15 @@ impl Art {
     /// `known` if it is this branding already, or [`Art::decode`]. Blocking.
     pub fn reuse(known: Option<Self>, branding: Branding) -> Self {
         match known {
-            Some(art) if art.branding == branding => art,
+            Some(art) if art.shows(&branding) => art,
             _ => Self::decode(branding),
         }
+    }
+
+    /// Whether `branding` is these very files. Not `==`: a file fetched in
+    /// this run is marked so, and the same one from the cache is not.
+    pub fn shows(&self, branding: &Branding) -> bool {
+        self.branding.logo.path == branding.logo.path && self.branding.background.path == branding.background.path
     }
 
     /// Decode both images. Blocking and CPU-bound, call it off the UI thread.

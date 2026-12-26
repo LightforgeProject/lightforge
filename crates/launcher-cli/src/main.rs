@@ -174,29 +174,7 @@ async fn run() -> Result<()> {
         Command::AddonRemove { id, provider, product } => commands::addons::addon_remove(ctx, id, provider, product),
         Command::AddonToken { token } => commands::addons::addon_token(token),
         Command::Verify { path, product: Some(code), deep, repair, all } => {
-            let Some(game) = lightforge_core::standalone::of(&code) else {
-                anyhow::bail!("{code} shares one store with the other World of Warcraft games: leave --product out");
-            };
-            let region = ctx.region_for(&code, None);
-            let broken = commands::standalone::verify(&ctx, path.clone(), &code, region, all).await?;
-            if game.store {
-                if broken {
-                    println!("\n`lightforge download --product {code}` fetches these again.\n");
-                }
-                let install = path.or_else(|| ctx.layout.standalone_install(&code));
-                return commands::storage::verify(ctx, install, deep, repair, all);
-            }
-            match (broken, repair) {
-                (false, _) => Ok(()),
-                (true, false) => {
-                    println!("\nRun again with --repair to fetch these again.");
-                    Ok(())
-                }
-                (true, true) => {
-                    let locale = ctx.config.locale_for(&code).to_owned();
-                    commands::standalone::download(&ctx, game, path, &code, region, &locale, 32, false).await
-                }
-            }
+            commands::standalone::verify(ctx, path, &code, deep, repair, all).await
         }
         Command::Verify { path, product: None, deep, repair, all } => commands::storage::verify(ctx, path, deep, repair, all),
         Command::Reindex { path } => commands::storage::reindex(ctx, path),

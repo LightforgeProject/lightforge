@@ -149,7 +149,10 @@ pub async fn uninstall_plan(
 ) -> Result<UninstallPreview, String> {
     if let Some(game) = standalone::of(&code) {
         let dest = layout.game_install(&code);
-        let removal = game.plan_removal(&dest);
+        let removal = {
+            let dest = dest.clone();
+            tokio::task::spawn_blocking(move || game.plan_removal(&dest)).await.map_err(|e| chain(&e))?
+        };
         let plan = lightforge_core::tact::uninstall::Plan {
             flavor_dir: (!removal.paths.is_empty()).then_some(dest),
             store: None,
@@ -229,7 +232,7 @@ pub(super) async fn remove_standalone(
     game: &'static Standalone,
 ) -> Result<u64, Problem> {
     tokio::task::spawn_blocking(move || {
-        if lightforge_core::preflight::games_running(&layout).iter().any(|p| p.name.eq_ignore_ascii_case(game.process())) {
+        if game.running(&layout).is_some() {
             return Err(format!("close {} first", game.folder).into());
         }
         let dest = layout.game_install(&code);

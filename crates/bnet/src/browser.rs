@@ -24,8 +24,18 @@ const DONE: &str = "You are signed in. You can close this tab and go back to Lig
 
 pub(crate) async fn token_from(page: Url) -> Result<Token> {
     let callback = Callback::bind().await.map_err(Error::Callback)?;
-    open(&callback.sign_in_address(page)).await?;
-    callback.token().await
+    let address = callback.sign_in_address(page);
+    let token = callback.token();
+    tokio::pin!(token);
+    // Both at once: outside KDE and GNOME `xdg-open` runs the browser itself,
+    // and ends when that does.
+    tokio::select! {
+        token = &mut token => token,
+        opened = open(&address) => {
+            opened?;
+            token.await
+        }
+    }
 }
 
 async fn open(address: &Url) -> Result<()> {

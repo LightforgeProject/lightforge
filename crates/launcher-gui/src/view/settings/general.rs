@@ -193,7 +193,7 @@ impl Lightforge {
                     "Close Battle.net when I press Play",
                     "Off while Seamless Battle.net Mode is on.",
                     None,
-                    fixed_switch(false),
+                    iced::widget::toggler(false).size(theme::tap_text(20.0)).style(theme::switch),
                 ),
                 false => setting(
                     "Close Battle.net when I press Play",

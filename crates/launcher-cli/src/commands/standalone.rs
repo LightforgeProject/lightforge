@@ -8,7 +8,7 @@ use lightforge_core::standalone::{self, Standalone};
 use lightforge_core::buildinfo::COL_BUILD_KEY;
 use lightforge_core::tact::version;
 use lightforge_core::tact::download::{Cancel, Options, RateLimit};
-use lightforge_core::{preflight, storage};
+use lightforge_core::storage;
 
 use crate::*;
 
@@ -91,8 +91,33 @@ pub(crate) async fn update_before_play(ctx: &Ctx, game: &Standalone, code: &Prod
     download(ctx, game, None, code, region, locale, Options::default().concurrency, false).await
 }
 
-/// Whether the install at `path` needs a repair.
-pub(crate) async fn verify(ctx: &Ctx, path: Option<PathBuf>, code: &ProductCode, region: Region, all: bool) -> Result<bool> {
+pub(crate) async fn verify(ctx: Ctx, path: Option<PathBuf>, code: &ProductCode, deep: bool, repair: bool, all: bool) -> Result<()> {
+    let Some(game) = standalone::of(code) else {
+        anyhow::bail!("{code} shares one store with the other World of Warcraft games: leave --product out");
+    };
+    let region = ctx.region_for(code, None);
+    let broken = needs_repair(&ctx, path.clone(), code, region, all).await?;
+    if game.store {
+        if broken {
+            println!("\n`lightforge download --product {code}` fetches these again.\n");
+        }
+        let install = path.or_else(|| ctx.layout.standalone_install(code));
+        return super::storage::verify(ctx, install, deep, repair, all);
+    }
+    match (broken, repair) {
+        (false, _) => Ok(()),
+        (true, false) => {
+            println!("\nRun again with --repair to fetch these again.");
+            Ok(())
+        }
+        (true, true) => {
+            let locale = ctx.config.locale_for(code);
+            download(&ctx, game, path, code, region, locale, 32, false).await
+        }
+    }
+}
+
+async fn needs_repair(ctx: &Ctx, path: Option<PathBuf>, code: &ProductCode, region: Region, all: bool) -> Result<bool> {
     let dest = install_dir(ctx, path, code)?;
     let check = standalone::verify(&Http::new()?, &dest, code, region).await?;
     println!("install         {}", dest.display());
@@ -147,7 +172,7 @@ fn install_dir(ctx: &Ctx, given: Option<PathBuf>, code: &ProductCode) -> Result<
 }
 
 pub(crate) fn not_running(layout: &Layout, game: &Standalone) -> Result<()> {
-    match preflight::games_running(layout).iter().find(|running| running.name.eq_ignore_ascii_case(game.process())) {
+    match game.running(layout) {
         Some(running) => anyhow::bail!("{} is running (pid {}): close it first", game.folder, running.pid),
         None => Ok(()),
     }

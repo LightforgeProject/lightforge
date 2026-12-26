@@ -3,6 +3,7 @@
 use lightforge_core::product::{self, Ownership, ProductCode};
 use lightforge_core::standalone;
 use lightforge_core::tact::version::Region;
+use tokio::sync::Mutex;
 
 use crate::keyring::Saved;
 use crate::server::CLIENT_PROGRAM;
@@ -34,6 +35,10 @@ pub async fn refresh() -> Result<()> {
 }
 
 async fn connect_with(may_ask: bool) -> Result<LoginServer> {
+    // From the read to the renewal: a spare works once, so a second reader
+    // would come with one that is spent.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
+    let _turn = ONE_AT_A_TIME.lock().await;
     let saved = keyring::on_thread(move || keyring::load(may_ask)).await?.ok_or(Error::NotSignedIn)?;
     let mut check = None;
     // The spare first: it is the newer one, and works only once anyway.
@@ -120,7 +125,11 @@ pub async fn game_accounts(server: &mut LoginServer) -> Result<Vec<GameAccount>>
 /// the paid games the web site leaves out. It lists a game once it was played,
 /// so one from Xbox Game Pass can be missing (Diablo IV, 2026-12-25); the login
 /// server knows.
-pub async fn playable(server: &mut LoginServer, accounts: &[GameAccount]) -> Vec<String> {
+///
+/// # Errors
+/// When the connection fails part-way: a short list would read as games the
+/// account does not have.
+pub async fn playable(server: &mut LoginServer, accounts: &[GameAccount]) -> Result<Vec<String>> {
     let mut programs = listed_programs(accounts);
     for program in product::paid_programs() {
         if programs.iter().any(|listed| listed == program) {
@@ -128,11 +137,12 @@ pub async fn playable(server: &mut LoginServer, accounts: &[GameAccount]) -> Vec
         }
         match server.game_token(program).await {
             Ok(_) => programs.push(program.to_owned()),
-            Err(e) => tracing::info!("{program} is not on this account: {e}"),
+            Err(e @ (Error::Refused { .. } | Error::Protocol(_))) => tracing::info!("{program} is not on this account: {e}"),
+            Err(e) => return Err(e),
         }
     }
     programs.sort();
-    programs
+    Ok(programs)
 }
 
 fn listed_programs(accounts: &[GameAccount]) -> Vec<String> {

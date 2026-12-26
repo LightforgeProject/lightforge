@@ -185,7 +185,7 @@ pub(crate) fn link_square(
 /// The A and B on the console's button hints.
 pub(crate) const HINT_GLYPH: f32 = 22.0;
 
-/// A product's mark in the Add a game list.
+/// A product's mark in a menu or the wizard's list of games.
 ///
 /// Smaller than [`theme::TILE`], to fit inside a two-line row.
 pub(crate) const BROWSE_MARK: f32 = theme::TILE * 0.6;
@@ -581,11 +581,6 @@ pub(crate) fn switch<'a>(key: &'static str, on: bool, message: fn(bool) -> Messa
             .size(theme::tap_text(20.0))
             .style(theme::switch),
     )
-}
-
-/// A [`switch`] another setting decides.
-pub(crate) fn fixed_switch<'a>(on: bool) -> Element<'a, Message> {
-    iced::widget::toggler(on).size(theme::tap_text(20.0)).style(theme::switch).into()
 }
 
 /// A checkbox, with a bigger box and a little more air beside it on a

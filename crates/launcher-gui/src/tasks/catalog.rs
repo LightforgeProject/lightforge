@@ -56,7 +56,8 @@ pub async fn refresh(
     };
 
     let bgdl = match (&http, &remote) {
-        (Some(http), Some(_)) => version::bgdl(http, region, code.as_str())
+        // A game of plain files cannot be staged beside the installed build.
+        (Some(http), Some(_)) if !standalone::is_plain_files(&code) => version::bgdl(http, region, code.as_str())
             .await
             .ok()
             .and_then(|rows| version::for_region(&rows, region, |v| &v.region).cloned()),
@@ -218,7 +219,7 @@ pub async fn latest_build(http: Option<Http>, layout: Layout, code: ProductCode)
 }
 
 /// What is installed, keyed by product code: Battle.net's record, and the
-/// standalone games it knows nothing of.
+/// games it knows nothing of. Without Battle.net that is every one of ours.
 pub async fn installed_versions(config: Config, layout: Layout) -> HashMap<String, String> {
     tokio::task::spawn_blocking(move || {
         use lightforge_core::tact::productdb;
@@ -229,6 +230,11 @@ pub async fn installed_versions(config: Config, layout: Layout) -> HashMap<Strin
                 Some(version) => found.insert(code.as_str().to_owned(), version),
                 None => found.remove(code.as_str()),
             };
+        }
+        if !config.uses_battle_net() {
+            for code in config.products.iter().map(|p| &p.code).filter(|code| config.kind_of(code) == Kind::Managed) {
+                found.extend(Local::version_of(&layout, code).map(|version| (code.as_str().to_owned(), version)));
+            }
         }
         found
     })

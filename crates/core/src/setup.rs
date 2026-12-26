@@ -10,6 +10,7 @@ use crate::config::Config;
 use crate::net::Http;
 use crate::paths::{AppDirs, Layout};
 use crate::prefix::{self, PrefixStatus, ProtonRunner};
+use crate::product::ProductCode;
 use crate::proton::{self, ProtonRelease};
 use crate::runtime;
 use crate::tact::productdb;
@@ -204,6 +205,11 @@ pub async fn run(
     };
 
     if status.battle_net {
+        // From a setup cut off right after the installer. A running client
+        // would write its own copy over the games put back.
+        if crate::preflight::scan(layout).is_empty() {
+            restore_registry(&layout.agent_dir())?;
+        }
         on_event(Event::Finished {
             step: Step::BattleNet,
             skipped: true,
@@ -211,12 +217,8 @@ pub async fn run(
         });
     } else {
         on_event(Event::Started(Step::BattleNet));
-        let agent_dir = layout.agent_dir();
-        set_registry_aside(&agent_dir)?;
-        let installed =
-            install_battle_net(&http, layout, dirs, config, &runner, container.as_deref(), &mut on_event).await;
-        restore_registry(&agent_dir)?;
-        let report = installed?;
+        let report =
+            install_battle_net(&http, layout, dirs, config, &runner, container.as_deref(), &mut on_event).await?;
         on_event(Event::Finished {
             step: Step::BattleNet,
             skipped: false,
@@ -265,6 +267,7 @@ pub async fn repair_battle_net(
     }
 
     let agent_dir = layout.agent_dir();
+    restore_registry(&agent_dir)?;
     let registry = agent_dir.join(REGISTRY);
     let games = match std::fs::read(&registry) {
         Ok(bytes) => game_records(&bytes),
@@ -334,13 +337,14 @@ pub fn uninstall_battle_net(layout: &Layout) -> Result<u64, SetupError> {
     }
 
     let agent_dir = layout.agent_dir();
+    restore_registry(&agent_dir)?;
     let mut program = client_dirs(layout);
     program.push(layout.drive_c().join("ProgramData/Microsoft/Windows/Start Menu/Programs/Battle.net"));
     match std::fs::read_dir(&agent_dir) {
         Ok(entries) => {
             for entry in entries {
                 let entry = entry.map_err(io(&agent_dir))?;
-                if entry.file_name() != REGISTRY {
+                if entry.file_name() != REGISTRY && entry.file_name() != REGISTRY_ASIDE {
                     program.push(entry.path());
                 }
             }
@@ -352,7 +356,7 @@ pub fn uninstall_battle_net(layout: &Layout) -> Result<u64, SetupError> {
         return Err(SetupError::GameInside { game, dir });
     }
 
-    let bytes = program.iter().map(|dir| crate::fsutil::dir_size(dir)).sum();
+    let bytes = program.iter().map(|path| crate::fsutil::entry_size(path)).sum();
     // Renamed away together first, so a failure part-way leaves no half client.
     let drive_c = layout.drive_c();
     let aside = crate::staging::create_in(&drive_c).map_err(io(&drive_c))?;
@@ -392,7 +396,13 @@ fn set_registry_aside(agent_dir: &Path) -> Result<(), SetupError> {
     if !registry.is_file() || agent_dir.join("Agent.exe").is_file() {
         return Ok(());
     }
-    std::fs::rename(&registry, agent_dir.join(REGISTRY_ASIDE)).map_err(io(&registry))
+    let aside = agent_dir.join(REGISTRY_ASIDE);
+    match aside.is_file() {
+        // [`restore_registry`] could not read the newer one, and the games are in the older.
+        true => std::fs::remove_file(&registry),
+        false => std::fs::rename(&registry, &aside),
+    }
+    .map_err(io(&registry))
 }
 
 /// Undo [`set_registry_aside`]: the games go into the new client's registry,
@@ -538,7 +548,7 @@ async fn install_battle_net(
         })
         .await?;
     }
-    Ok(battlenet::provision(
+    provision_client(
         runner,
         container,
         layout,
@@ -546,7 +556,27 @@ async fn install_battle_net(
         &config.locale,
         &installer,
         &config.managed_products(),
-    )?)
+    )
+}
+
+/// [`battlenet::provision`], with the games an earlier client knew carried
+/// over into the new one's registry.
+pub fn provision_client(
+    runner: &ProtonRunner,
+    container: Option<&Path>,
+    layout: &Layout,
+    user: &str,
+    locale: &str,
+    installer: &Path,
+    products: &[ProductCode],
+) -> Result<SetupReport, SetupError> {
+    let agent_dir = layout.agent_dir();
+    // What a run that was cut off left aside.
+    restore_registry(&agent_dir)?;
+    set_registry_aside(&agent_dir)?;
+    let provisioned = battlenet::provision(runner, container, layout, user, locale, installer, products);
+    restore_registry(&agent_dir)?;
+    Ok(provisioned?)
 }
 
 /// Where a path came from, for the settings UI.
@@ -807,6 +837,33 @@ mod tests {
         let now: Vec<String> = productdb::read(&registry).unwrap().into_iter().map(|i| i.product).collect();
         assert_eq!(now, ["agent", "battle.net", "hs_beta"]);
         assert_eq!(entries(dir.path()), [REGISTRY]);
+    }
+
+    #[test]
+    fn a_setup_cut_off_in_the_installer_does_not_lose_the_games() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = dir.path().join(REGISTRY);
+        std::fs::write(&registry, registry_of(&["agent", "hs_beta"])).unwrap();
+        set_registry_aside(dir.path()).unwrap();
+        std::fs::write(&registry, registry_of(&["agent", "battle.net"])).unwrap();
+
+        restore_registry(dir.path()).unwrap();
+        set_registry_aside(dir.path()).unwrap();
+        std::fs::write(&registry, registry_of(&["agent", "battle.net"])).unwrap();
+        restore_registry(dir.path()).unwrap();
+        assert!(productdb::read(&registry).unwrap().iter().any(|record| record.product == "hs_beta"));
+    }
+
+    #[test]
+    fn an_unreadable_new_registry_never_replaces_the_games_kept_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, aside) = (dir.path().join(REGISTRY), dir.path().join(REGISTRY_ASIDE));
+        let games = registry_of(&["hs_beta"]);
+        std::fs::write(&aside, &games).unwrap();
+        std::fs::write(&registry, b"").unwrap();
+        set_registry_aside(dir.path()).unwrap();
+        assert_eq!(std::fs::read(&aside).unwrap(), games);
+        assert!(!registry.exists());
     }
 
     #[test]

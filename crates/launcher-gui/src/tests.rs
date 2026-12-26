@@ -3324,6 +3324,29 @@ fn returning_to_a_game_shows_its_last_state_at_once() {
 }
 
 #[test]
+fn a_version_check_does_not_talk_over_a_launch() {
+    let (mut app, _scratch, retail, _) = app_with_two_games();
+    app.launching = Some(retail.code.clone());
+    app.status = "pre-flight…".to_owned();
+    let refreshed = tasks::Refreshed {
+        local: lightforge_core::state::Local::default(),
+        remote: None,
+        bgdl: None,
+        offline: Some("no route".to_owned()),
+    };
+    let _ = app.update(Message::Refreshed(retail.code, app.refreshes, Box::new(refreshed)));
+    assert_eq!(app.status, "pre-flight…");
+}
+
+#[test]
+fn signing_out_leaves_the_filter_that_goes_with_it() {
+    let (mut app, _scratch) = test_app();
+    app.games_filter = GamesFilter::Mine;
+    let _ = app.update(Message::AccountSignOut);
+    assert!(app.games_filter == GamesFilter::All);
+}
+
+#[test]
 fn versions_sharing_their_art_do_not_fade() {
     let (mut app, _scratch, _, era) = app_with_two_games();
     let _ = app.select(era);

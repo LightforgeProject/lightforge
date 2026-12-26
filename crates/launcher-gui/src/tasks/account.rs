@@ -24,13 +24,13 @@ pub(crate) struct AccountGames {
     pub(crate) owned: Vec<String>,
 }
 
-/// `None` when Battle.net no longer takes the saved sign-in.
+/// `None` when there is no saved sign-in, or Battle.net no longer takes it.
 pub(crate) async fn account_games() -> Result<Option<AccountGames>, Problem> {
     match lightforge_bnet::connect().await {
         Ok(mut server) => {
             let games = async {
                 let accounts = lightforge_bnet::game_accounts(&mut server).await?;
-                let owned = lightforge_bnet::playable(&mut server, &accounts).await;
+                let owned = lightforge_bnet::playable(&mut server, &accounts).await?;
                 Ok(AccountGames { wow_accounts: accounts.iter().filter_map(GameAccount::wow_account).collect(), owned })
             }
             .await;
@@ -62,21 +62,20 @@ pub(crate) async fn standalone_login(code: &ProductCode, region: Region) -> Resu
 /// asked: PLAY asks again.
 pub(crate) async fn may_play(code: &ProductCode) -> bool {
     let Some(program) = lightforge_core::product::program(code) else { return true };
-    let answer = match lightforge_bnet::connect().await {
-        Ok(mut server) => {
-            let token = server.game_token(program).await;
-            server.close().await;
-            token
-        }
-        Err(e) => Err(e),
+    let unknown = |e: Error| {
+        tracing::warn!("could not ask whether {code} is on the account: {}", Problem::of(&e).message);
+        true
     };
-    match answer {
-        Err(Error::Refused { .. }) => false,
-        Err(e) => {
-            tracing::warn!("could not ask whether {code} is on the account: {}", Problem::of(&e).message);
-            true
-        }
+    let mut server = match lightforge_bnet::connect().await {
+        Ok(server) => server,
+        Err(e) => return unknown(e),
+    };
+    let token = server.game_token(program).await;
+    server.close().await;
+    match token {
         Ok(_) => true,
+        Err(Error::Refused { .. }) => false,
+        Err(e) => unknown(e),
     }
 }
 

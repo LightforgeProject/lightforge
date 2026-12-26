@@ -21,8 +21,7 @@ pub enum Method {
     Window,
 }
 
-/// How long a game waits for its user to sign in again before it starts
-/// without.
+/// How long a game waits for its user to sign in again.
 const RENEWAL_PATIENCE: Duration = Duration::from_secs(3 * 60);
 
 /// Let the user sign in, check the result with the login server and keep it

@@ -108,8 +108,8 @@ impl Lightforge {
 
     /// Every product whose mark the UI may draw.
     ///
-    /// Not just the configured ones: the browse panel lists the whole catalog
-    /// and wants each row to wear the same mark its tile would, so a game you
+    /// Not just the configured ones: the Games page lists the whole catalog
+    /// and wants each card to wear the same mark its tile would, so a game you
     /// have not added yet is still recognisable at a glance. Marks are small,
     /// content-addressed and cached immutably, so the extra ones cost one
     /// fetch each, once, and nothing thereafter.

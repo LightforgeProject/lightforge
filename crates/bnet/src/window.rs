@@ -36,20 +36,25 @@ const UNATTENDED: Duration = Duration::from_secs(10);
 
 /// The token `page` ends with when nobody touches it. Shows nothing.
 pub(crate) async fn token_unattended(page: Url) -> Result<Token> {
-    timeout(UNATTENDED, run(page, "--headless=new")).await.map_err(|_| Error::SignInTimeout)?
+    run(page, "--headless=new", UNATTENDED).await
 }
 
 pub(crate) async fn token_from(page: Url) -> Result<Token> {
-    run(page, "--new-window").await
+    run(page, "--new-window", Duration::MAX).await
 }
 
-async fn run(page: Url, shown: &str) -> Result<Token> {
+/// `patience` is for the page: the browser gets to close and leave its folder
+/// either way.
+async fn run(page: Url, shown: &str, patience: Duration) -> Result<Token> {
     let program = find().ok_or(Error::NoChromium)?;
     // Private to the user, and gone with the session it holds.
     let profile = tempfile::Builder::new().prefix("lightforge-sign-in-").tempdir().map_err(Error::Window)?;
     let mut browser = start(&program, profile.path(), &page, shown).map_err(Error::Window)?;
     let token = match (browser.stdin.take(), browser.stdout.take()) {
-        (Some(commands), Some(answers)) => watch(commands, BufReader::new(answers)).await,
+        (Some(commands), Some(answers)) => {
+            let watched = timeout(patience, watch(commands, BufReader::new(answers))).await;
+            watched.unwrap_or(Err(Error::SignInTimeout))
+        }
         _ => Err(Error::Window(io::ErrorKind::BrokenPipe.into())),
     };
     // The pipe is closed by now, which tells it to go.
@@ -60,8 +65,7 @@ async fn run(page: Url, shown: &str) -> Result<Token> {
 }
 
 fn find() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    PROGRAMS.iter().find_map(|name| std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| p.is_file()))
+    PROGRAMS.iter().find_map(|name| lightforge_core::tweaks::on_path(name))
 }
 
 fn start(program: &Path, profile: &Path, page: &Url, shown: &str) -> io::Result<Child> {

@@ -74,7 +74,7 @@ const EXTERNAL_CHALLENGE: Method = method("bnet.protocol.challenge.ChallengeNoti
 
 /// What the server says to a login token.
 #[derive(Debug)]
-pub enum Verdict {
+pub(crate) enum Verdict {
     SignedIn,
     /// It wants a new one from the sign-in page.
     Refused,
@@ -109,7 +109,7 @@ pub struct LoginServer<S = TlsStream<TcpStream>> {
 
 impl LoginServer {
     /// Waits for an earlier connection of this program to be done.
-    pub async fn connect() -> Result<Self> {
+    pub(crate) async fn connect() -> Result<Self> {
         static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
         let turn = ONE_AT_A_TIME.lock().await;
         let name = ServerName::try_from(HOST).expect("a constant host name");
@@ -165,7 +165,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> LoginServer<S> {
         Ok(server)
     }
 
-    pub async fn sign_in(&mut self, login: &Token) -> Result<Verdict> {
+    pub(crate) async fn sign_in(&mut self, login: &Token) -> Result<Verdict> {
         let verify = Message::new().bytes(1, login.secret().as_bytes());
         self.call("the sign-in", VERIFY_WEB_CREDENTIALS, verify).await?;
         let (called, body) = self.called(&[LOGON_COMPLETE, EXTERNAL_CHALLENGE]).await?;
@@ -230,8 +230,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> LoginServer<S> {
     }
 
     async fn wait(&mut self, wanted: impl Fn(&Incoming) -> bool) -> Result<Incoming> {
-        if let Some(at) = self.unread.iter().position(&wanted) {
-            return self.unread.remove(at).ok_or(Error::Protocol("lost a message"));
+        let waiting = self.unread.iter().position(&wanted);
+        if let Some(message) = waiting.and_then(|at| self.unread.remove(at)) {
+            return Ok(message);
         }
         timeout(PATIENCE, async {
             loop {

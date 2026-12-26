@@ -149,8 +149,10 @@ impl Lightforge {
         self.branding = art;
         // Two versions of a game can share their art, and a mark fading into
         // itself dips.
-        let files = |art: &Art| (art.branding.logo.path.clone(), art.branding.background.path.clone());
-        let same = from.as_ref().map(files) == self.drawn_art().map(files);
+        let same = match (&from, self.drawn_art()) {
+            (Some(from), Some(art)) => from.shows(&art.branding),
+            (from, art) => from.is_none() && art.is_none(),
+        };
         self.art_fade = (!same).then(|| ArtFade { from, began: Some(Instant::now()) });
     }
 

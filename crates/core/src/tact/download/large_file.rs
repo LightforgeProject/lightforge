@@ -84,9 +84,16 @@ pub(super) async fn fetch(
             let get = &get;
             async move {
                 options.limit.acquire(part.bytes.len() as u64).await;
-                let mut encoded = part.table;
-                encoded.extend(get(part.bytes).await?);
-                blte::decode(&encoded).map_err(|e| e.to_string())
+                let fetched = || async {
+                    let mut encoded = part.table.clone();
+                    encoded.extend(get(part.bytes.clone()).await?);
+                    Ok::<_, String>(blte::decode(&encoded))
+                };
+                if let Ok(decoded) = fetched().await? {
+                    return Ok(decoded);
+                }
+                // Damaged on the way. Once more, or 800 MB start over.
+                fetched().await?.map_err(|e| e.to_string())
             }
         })
         .buffered(options.concurrency.max(1));

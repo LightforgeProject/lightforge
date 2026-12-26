@@ -55,7 +55,7 @@ pub(crate) fn battlenet_setup(ctx: Ctx, proton: Option<String>, locale: String, 
         println!("running setup: this takes a few minutes");
     }
 
-    let report = battlenet::provision(
+    let report = lightforge_core::setup::provision_client(
         &runner, container.as_deref(), &layout, user, &locale, &installer_path, &config.managed_products(),
     )
     .context("setting Battle.net up")?;

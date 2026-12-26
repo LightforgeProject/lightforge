@@ -27,6 +27,7 @@ mod wire;
 
 pub use account::{connect, connect_or_renew, game_accounts, game_login, playable, refresh, wow_token, RISK};
 pub use error::{Error, Result};
-pub use server::{LoginServer, Verdict};
+pub use server::LoginServer;
+pub(crate) use server::Verdict;
 pub use signin::{sign_in, Method};
 pub use token::Token;

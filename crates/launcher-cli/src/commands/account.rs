@@ -24,8 +24,9 @@ pub(crate) async fn sign_in(window: bool, accept_risk: bool) -> Result<()> {
 
 pub(crate) async fn games() -> Result<()> {
     let mut server = connect().await?;
-    let accounts = game_accounts(&mut server).await?;
+    let accounts = game_accounts(&mut server).await;
     server.close().await;
+    let accounts = accounts?;
     for account in &accounts {
         println!("{:<8} {:<14} {:<10} {}", account.program, account.label(), account.status, account.game);
     }
@@ -63,9 +64,13 @@ pub(crate) async fn hand_over(
 ) -> Result<Handoff> {
     let helper = launch::helper(dirs.data_dir())?;
     let mut server = connect().await?;
-    let account = choose(&game_accounts(&mut server).await?, wanted)?;
-    let token = wow_token(&mut server).await?;
+    let signed_in = async {
+        let account = choose(&game_accounts(&mut server).await?, wanted)?;
+        anyhow::Ok((account, wow_token(&mut server).await?))
+    }
+    .await;
     server.close().await;
+    let (account, token) = signed_in?;
     println!("signed in       {account}");
     Ok(launch::sign_in(launch, helper, layout, code, &account, &token)?)
 }
@@ -74,8 +79,9 @@ pub(crate) async fn hand_over(
 pub(crate) async fn hand_over_other(launch: &mut DirectLaunch, layout: &Layout, config: &Config, dirs: &AppDirs, code: &ProductCode) -> Result<Handoff> {
     let helper = launch::helper(dirs.data_dir())?;
     let mut server = connect().await?;
-    let (account, token) = game_login(&mut server, code, config.region).await?;
+    let login = game_login(&mut server, code, config.region).await;
     server.close().await;
+    let (account, token) = login?;
     println!("signed in       {} ({})", account.program, account.label());
     Ok(launch::sign_in_other(launch, helper, layout, code, &account, config.locale_for(code), &token)?)
 }

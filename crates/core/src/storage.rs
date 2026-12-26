@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::fsutil::dir_size;
+use crate::fsutil::{dir_size, entry_size};
 use crate::paths::{AppDirs, Layout};
 
 #[derive(Debug, thiserror::Error)]
@@ -446,14 +446,6 @@ fn dir_size_besides(dir: &Path, measured: &[(&Path, u64)]) -> u64 {
             _ => 0,
         })
         .sum()
-}
-
-fn entry_size(path: &Path) -> u64 {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => dir_size(path),
-        Ok(meta) if meta.is_file() => meta.len(),
-        _ => 0,
-    }
 }
 
 #[cfg(test)]

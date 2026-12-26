@@ -55,7 +55,7 @@ impl Lightforge {
                         Account::SignedOut
                     }
                 };
-                // Either way it is renewed: every connection does that.
+                // Reading the games renews the sign-in as well.
                 match self.config.owned_games.is_none() {
                     true => self.read_missing_accounts(),
                     false => self.refresh_sign_in(),
@@ -81,6 +81,8 @@ impl Lightforge {
                 }
                 match outcome {
                     Ok(()) => {
+                        // PLAY may have asked for this.
+                        self.error = None;
                         // Only now: until a sign-in worked, the client is the way in.
                         if self.setup.as_ref().is_some_and(|status| status.battle_net) {
                             self.offer_client_uninstall();
@@ -110,7 +112,7 @@ impl Lightforge {
                     }
                     Ok(None) => {
                         self.account = Account::SignedOut;
-                        self.account_problem = Some("Battle.net no longer accepts the saved sign-in".into());
+                        self.account_problem = Some("the saved sign-in is gone or no longer accepted: sign in again".into());
                     }
                     Err(e) => self.account_problem = Some(e),
                 }
@@ -139,6 +141,8 @@ impl Lightforge {
                     }
                 }
                 self.save_config();
+                // PLAY may have asked for this.
+                self.error = None;
                 Task::none()
             }
 
@@ -204,6 +208,9 @@ impl Lightforge {
         self.account = Account::SignedOut;
         self.config.wow_accounts.clear();
         self.config.owned_games = None;
+        if self.games_filter == GamesFilter::Mine {
+            self.games_filter = GamesFilter::All;
+        }
         for product in &mut self.config.products {
             product.profile.wow_account = None;
         }

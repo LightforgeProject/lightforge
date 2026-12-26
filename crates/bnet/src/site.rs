@@ -57,7 +57,7 @@ impl GameAccount {
 
 /// Every game account of whoever `token` signs in. The token must be one made
 /// for the client itself; it is spent.
-pub async fn game_accounts(token: &Token) -> Result<Vec<GameAccount>> {
+pub(crate) async fn game_accounts(token: &Token) -> Result<Vec<GameAccount>> {
     let client = Client::builder()
         .user_agent(USER_AGENT)
         .cookie_store(true)
@@ -159,7 +159,7 @@ fn program_code(title_id: u32) -> Option<String> {
 mod tests {
     use super::*;
 
-    // The shape openbnet reads from the live site; no answer of our own yet.
+    // The shape openbnet reads from the live site.
     const ANSWER: &str = r#"{"gameAccounts":[
         {"titleId":5730135,"localizedGameName":"World of Warcraft®","gameAccountName":"WoW1","gameAccountRegion":"EU","gameAccountStatus":"Good"},
         {"titleId":5730135,"localizedGameName":"World of Warcraft®","gameAccountName":"WoW2","gameAccountRegion":"EU","gameAccountStatus":"Trial"},

@@ -227,7 +227,7 @@ pub async fn prepare(
                 Some(game) => game.subfolder.to_owned(),
                 None => code.install_dir().into_owned(),
             };
-            tracing::info!("no product config for {}: installing into {derived}, derived from the code", code.as_str());
+            tracing::info!("no folder in the product config of {}: installing into {derived}", code.as_str());
             derived
         }
     };

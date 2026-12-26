@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use crate::buildinfo::{self, BuildInfo, BuildInfoError};
 use crate::library::Library;
 use crate::net::Http;
+use crate::paths::Layout;
+use crate::preflight::{games_running, GameProcess};
 use crate::product::ProductCode;
 use crate::tact::archive::FileIndex;
 use crate::tact::cdn::Client;
@@ -576,7 +578,11 @@ async fn drop_leftovers(
 }
 
 fn leftovers(old: &InstallManifest, tags: &TagSet, kept: &HashSet<PathBuf>) -> Vec<PathBuf> {
-    old.select(tags).into_iter().filter_map(|entry| entry.relative_path()).filter(|path| !kept.contains(path)).collect()
+    // A file whose name only changed case was written over the old one.
+    let folded = |path: &Path| path.to_string_lossy().to_ascii_lowercase();
+    let kept: HashSet<String> = kept.iter().map(|path| folded(path)).collect();
+    let paths = old.select(tags).into_iter().filter_map(|entry| entry.relative_path());
+    paths.filter(|path| !kept.contains(&folded(path))).collect()
 }
 
 fn record(dest: &Path, code: &ProductCode, build: &Build) -> Result<(), BuildInfoError> {
@@ -621,16 +627,17 @@ pub async fn verify(http: &Http, dest: &Path, code: &ProductCode, region: Region
     let build_key = info.get(code, buildinfo::COL_BUILD_KEY)?;
     let build = BuildConfig::parse(&client.fetch_config(http, build_key).await?)?;
     let manifest = install_manifest(http, &client, &build).await?;
-    Ok(check(dest, &manifest, &TagSet::parse(info.get(code, "Tags")?)))
+    let dest = dest.join(of(code).map_or(".", |game| game.subfolder));
+    Ok(check(&dest, &manifest, &TagSet::parse(info.get(code, "Tags")?)))
 }
 
 fn check(dest: &Path, manifest: &InstallManifest, tags: &TagSet) -> Check {
     let mut check = Check::default();
     for entry in manifest.select(tags) {
         check.files += 1;
-        match download::on_disk(dest, entry) {
-            Some(bytes) if *md5::compute(&bytes) == entry.ckey => {}
-            Some(_) => check.damaged.push(entry.path.clone()),
+        match download::is_right_on_disk(dest, entry) {
+            Some(true) => {}
+            Some(false) => check.damaged.push(entry.path.clone()),
             None => check.missing.push(entry.path.clone()),
         }
     }
@@ -659,6 +666,11 @@ impl Standalone {
         self.started.unwrap_or_else(|| self.executable.rsplit('/').next().unwrap_or(self.executable))
     }
 
+    /// The game's process in the prefix, while it is up.
+    pub fn running(&self, layout: &Layout) -> Option<GameProcess> {
+        games_running(layout).into_iter().find(|running| running.name.eq_ignore_ascii_case(self.process()))
+    }
+
     /// Whether the executable ends once the game itself is up.
     pub fn is_started_by_another(&self) -> bool {
         self.started.is_some()
@@ -677,7 +689,9 @@ impl Standalone {
             return vec![folder];
         }
         let inside = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path());
-        inside.filter(|path| !kept.contains(path)).collect()
+        // The game is a Windows program, and those mix case.
+        let is_kept = |path: &PathBuf| kept.iter().any(|kept| kept.as_os_str().eq_ignore_ascii_case(path));
+        inside.filter(|path| !is_kept(path)).collect()
     }
 
     /// Touches nothing. An unfinished download has no `.build.info`, so the
@@ -690,11 +704,7 @@ impl Standalone {
             .flat_map(|name| self.without_kept(dest, name))
             .filter(|path| path.symlink_metadata().is_ok())
             .collect();
-        let size = |path: &PathBuf| match path.symlink_metadata() {
-            Ok(meta) if meta.is_file() => meta.len(),
-            _ => crate::fsutil::dir_size(path),
-        };
-        let bytes = paths.iter().map(size).sum();
+        let bytes = paths.iter().map(|path| crate::fsutil::entry_size(path)).sum();
         Removal { paths, bytes }
     }
 }
@@ -936,13 +946,13 @@ mod tests {
         let game = of(&ProductCode::from("s1".to_owned())).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join(game.folder);
-        for file in ["Maps/(2)Boxer.scm", "Maps/ladder/a.scx", "Maps/save/b.snx", "Maps/replays/c.rep", "Maps/download/d.scx"] {
+        for file in ["Maps/(2)Boxer.scm", "Maps/ladder/a.scx", "Maps/save/b.snx", "Maps/Replays/c.rep", "Maps/download/d.scx"] {
             std::fs::create_dir_all(dest.join(file).parent().unwrap()).unwrap();
             std::fs::write(dest.join(file), b"x").unwrap();
         }
         remove(&dest, &game.plan_removal(&dest)).unwrap();
         assert!(!dest.join("Maps/ladder").exists() && !dest.join("Maps/(2)Boxer.scm").exists());
-        assert!(["save/b.snx", "replays/c.rep", "download/d.scx"].iter().all(|file| dest.join("Maps").join(file).is_file()));
+        assert!(["save/b.snx", "Replays/c.rep", "download/d.scx"].iter().all(|file| dest.join("Maps").join(file).is_file()));
     }
 
     /// `w2r` as the US CDN served it on 2026-12-25.
@@ -1026,6 +1036,13 @@ mod tests {
         let kept = HashSet::from([PathBuf::from("Data/Win/cards2.unity3d")]);
         let gone = leftovers(&old, &TagSet::parse("Windows"), &kept);
         assert_eq!(gone, [PathBuf::from("Data/Win/cards1.unity3d")]);
+    }
+
+    #[test]
+    fn a_file_whose_name_only_changed_case_is_not_left_behind() {
+        let old = manifest(&[("Data\\foo.dll", b"a")]);
+        let kept = HashSet::from([PathBuf::from("Data/Foo.dll")]);
+        assert!(leftovers(&old, &TagSet::parse("Windows"), &kept).is_empty());
     }
 
     #[test]

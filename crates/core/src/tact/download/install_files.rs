@@ -92,9 +92,21 @@ pub fn locate_install(entries: &[&crate::tact::manifest::InstallEntry], catalog:
     entries.iter().map(|entry| InstallFile { entry: (*entry).clone(), from: locate(entry) }).collect()
 }
 
-/// What is at `entry`'s place below `dest`, if anything readable is.
-pub(crate) fn on_disk(dest: &std::path::Path, entry: &crate::tact::manifest::InstallEntry) -> Option<Vec<u8>> {
-    std::fs::read(resolve_windows_path(dest, &entry.relative_path()?)).ok()
+/// Whether the file at `entry`'s place below `dest` is the one it names.
+/// `None` without a readable one.
+pub(crate) fn is_right_on_disk(dest: &std::path::Path, entry: &crate::tact::manifest::InstallEntry) -> Option<bool> {
+    is_right(&resolve_windows_path(dest, &entry.relative_path()?), entry).ok()
+}
+
+/// Hashed as it is read: some are 800 MB.
+fn is_right(path: &std::path::Path, entry: &crate::tact::manifest::InstallEntry) -> std::io::Result<bool> {
+    let mut file = std::fs::File::open(path)?;
+    if file.metadata()?.len() != u64::from(entry.size) {
+        return Ok(false);
+    }
+    let mut content = md5::Context::new();
+    std::io::copy(&mut file, &mut content)?;
+    Ok(content.finalize().0 == entry.ckey)
 }
 
 /// Write the install manifest's files (`Wow.exe`, `wow_loader.dll`, CEF) as
@@ -124,7 +136,7 @@ pub async fn extract_install(
         let path = resolve_windows_path(dest, &relative);
         // Otherwise every repair and update fetches them all again: 275
         // files, 340 MB for wowf (2026-11-10).
-        if std::fs::read(&path).is_ok_and(|on_disk| *md5::compute(&on_disk) == entry.ckey) {
+        if is_right(&path, entry).unwrap_or(false) {
             report.unchanged += 1;
             continue;
         }

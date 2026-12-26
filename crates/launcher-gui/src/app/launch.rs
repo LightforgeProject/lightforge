@@ -371,7 +371,17 @@ impl Lightforge {
             Launch::Game => {
                 let slot = self.free_slot(&code);
                 let runs = self.runs_for(what, &code);
-                let login = self.sign_in_for(&code).unwrap_or_default();
+                // Signed out while pre-flight ran.
+                let login = match self.sign_in_for(&code) {
+                    Ok(login) => login,
+                    Err(why) => {
+                        self.busy = false;
+                        self.launching = None;
+                        self.more_clients = 0;
+                        self.error = Some(why.into());
+                        return self.pump();
+                    }
+                };
                 self.status = match (slot, &login) {
                     (_, Some(tasks::Login::Wow(account))) => format!("signing in {account} and starting the game…"),
                     (_, Some(tasks::Login::Standalone)) => "signing in and starting the game…".to_owned(),
@@ -478,6 +488,7 @@ impl Lightforge {
     /// either way; Launch via Lightforge is the direct start.
     pub(crate) fn plays_via_battle_net(&self, code: &ProductCode) -> bool {
         self.config.battle_net_in_background
+            && self.config.uses_battle_net()
             && self.kind_of(code) == Kind::Managed
             && (self.installed_versions.contains_key(code.as_str())
                 || self.installed_versions.contains_key(&self.install_uid_of(code)))
@@ -493,8 +504,6 @@ impl Lightforge {
             .to_owned()
     }
 
-    /// Whether Lightforge installs this product or hands it to Battle.net.
-    ///
     /// Whether removing `code`'s line leaves a game in the header: Remove takes
     /// the whole line, and with nothing tracked there is no way back.
     pub(crate) fn leaves_a_game(&self, code: &ProductCode) -> bool {
@@ -502,6 +511,8 @@ impl Lightforge {
         self.choices.iter().any(|c| self.catalog.line_of(&c.code) != line)
     }
 
+    /// Whether Lightforge installs this product or hands it to Battle.net.
+    ///
     /// The catalog's answer where it has one, the code's shape otherwise, so a
     /// product added before the manifest was read is still classified.
     pub(crate) fn kind_of(&self, code: &ProductCode) -> Kind {

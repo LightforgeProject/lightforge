@@ -63,7 +63,7 @@ fn attributes() -> HashMap<&'static str, &'static str> {
 ///
 /// # Errors
 /// [`Error::NoKeyring`] when no program provides one.
-pub fn available() -> Result<()> {
+pub(crate) fn available() -> Result<()> {
     connect().map(|_| ())
 }
 
@@ -146,7 +146,11 @@ pub(crate) async fn on_thread<T: Send + 'static>(work: impl FnOnce() -> Result<T
 pub(crate) async fn save_unless_cancelled(login: Token) -> Result<()> {
     let (answer, answered) = oneshot::channel();
     std::thread::spawn(move || {
-        if let Err(Ok(())) = answer.send(save(&Saved { login, spare: None })) {
+        let saved = {
+            let _turn = changing();
+            save(&Saved { login, spare: None })
+        };
+        if let Err(Ok(())) = answer.send(saved) {
             if let Err(e) = delete() {
                 tracing::warn!("a cancelled sign-in is still in the keyring: {e}");
             }

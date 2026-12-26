@@ -349,7 +349,7 @@ struct Lightforge {
     scan_for: Option<ProductCode>,
     /// A repair of damaged entries is rewriting the store's indices.
     repairing: Option<ProductCode>,
-    /// Versions Battle.net reports installed, read when the catalog opens.
+    /// What is installed, by [`tasks::installed_versions`].
     installed_versions: HashMap<String, String>,
     /// Agent's registry is being watched for Battle.net writing to it.
     registry_watch: Option<RegistryWatch>,
