@@ -1,5 +1,6 @@
 //! Signing in through a Chromium window with a throw-away profile, for when
-//! the user's own browser does not find its way back.
+//! the user's own browser does not find its way back. Without the window, for
+//! a page that needs nobody.
 //!
 //! Driven over `--remote-debugging-pipe`: a debugging port would let every
 //! local program into a browser that is signed in.
@@ -29,11 +30,24 @@ const LIST_PAGES: &[u8] = b"{\"id\":1,\"method\":\"Target.getTargets\"}\0";
 /// which in Rust would take an unsafe hook between fork and exec.
 const ON_DEBUG_PIPE: &str = r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null 2>&1"#;
 
+/// Long enough for a page that finishes on its own: the official client's
+/// takes 2 s (its log, 2026-11-07).
+const UNATTENDED: Duration = Duration::from_secs(10);
+
+/// The token `page` ends with when nobody touches it. Shows nothing.
+pub(crate) async fn token_unattended(page: Url) -> Result<Token> {
+    timeout(UNATTENDED, run(page, "--headless=new")).await.map_err(|_| Error::SignInTimeout)?
+}
+
 pub(crate) async fn token_from(page: Url) -> Result<Token> {
+    run(page, "--new-window").await
+}
+
+async fn run(page: Url, shown: &str) -> Result<Token> {
     let program = find().ok_or(Error::NoChromium)?;
     // Private to the user, and gone with the session it holds.
     let profile = tempfile::Builder::new().prefix("lightforge-sign-in-").tempdir().map_err(Error::Window)?;
-    let mut browser = start(&program, profile.path(), &page).map_err(Error::Window)?;
+    let mut browser = start(&program, profile.path(), &page, shown).map_err(Error::Window)?;
     let token = match (browser.stdin.take(), browser.stdout.take()) {
         (Some(commands), Some(answers)) => watch(commands, BufReader::new(answers)).await,
         _ => Err(Error::Window(io::ErrorKind::BrokenPipe.into())),
@@ -50,7 +64,7 @@ fn find() -> Option<PathBuf> {
     PROGRAMS.iter().find_map(|name| std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| p.is_file()))
 }
 
-fn start(program: &Path, profile: &Path, page: &Url) -> io::Result<Child> {
+fn start(program: &Path, profile: &Path, page: &Url, shown: &str) -> io::Result<Child> {
     let mut user_data = std::ffi::OsString::from("--user-data-dir=");
     user_data.push(profile);
     Command::new("sh")
@@ -59,7 +73,7 @@ fn start(program: &Path, profile: &Path, page: &Url) -> io::Result<Child> {
         .arg(user_data)
         .args(["--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-sync"])
         // Or it asks the keyring for a key to a profile that is deleted.
-        .args(["--password-store=basic", "--new-window"])
+        .args(["--password-store=basic", shown])
         .arg(page.as_str())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -159,13 +173,25 @@ mod tests {
         assert!(matches!(ended, Err(Error::WindowClosed)));
     }
 
+    /// Blizzard's page ends at an address nothing listens on.
+    #[tokio::test]
+    #[ignore = "starts an installed Chrome or Chromium"]
+    async fn a_page_that_finishes_alone_needs_no_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("check.html");
+        let script = format!("<script>setTimeout(() => location = 'http://localhost:0/?ST={TOKEN}', 500)</script>");
+        std::fs::write(&file, script).unwrap();
+        let token = token_unattended(Url::from_file_path(&file).unwrap()).await.unwrap();
+        assert_eq!(token.secret(), TOKEN);
+    }
+
     #[tokio::test]
     #[ignore = "starts an installed Chrome or Chromium"]
     async fn a_real_browser_reports_its_page() {
         let program = find().expect("a Chromium on PATH");
         let profile = tempfile::tempdir().unwrap();
         let page = "about:blank".parse().unwrap();
-        let mut browser = start(&program, profile.path(), &page).unwrap();
+        let mut browser = start(&program, profile.path(), &page, "--new-window").unwrap();
         browser.stdin.as_mut().unwrap().write_all(LIST_PAGES).await.unwrap();
         let mut frame = Vec::new();
         BufReader::new(browser.stdout.as_mut().unwrap()).read_until(0, &mut frame).await.unwrap();

@@ -185,7 +185,7 @@ sudo make install                     # or system-wide, into /usr/local
 installed. Every icon and the window decorations are compiled into the
 binaries, so there's no data directory either way.
 
-A plain build can't sign World of Warcraft in by itself. That needs
+A plain build can't sign you in to your games. That needs
 `lightforge-gamelogin.exe`, a small Windows program that runs inside the Wine
 prefix. With `podman`, this builds it and puts it beside your binaries:
 
@@ -279,13 +279,16 @@ it isn't.
 **You can skip Battle.net.** Decline it during setup. WoW works without it,
 but you won't have the in-game shop, the Token or the other games.
 
-### To sign World of Warcraft in from Lightforge
+### To sign in to your games from Lightforge
 
 Only for the optional sign-in in Settings › Account, which is off by
 default; [read about the risk first](DISCLAIMER.md#the-optional-battlenet-sign-in).
 It needs a **keyring**: GNOME Keyring, KWallet, or KeePassXC with its Secret
 Service integration switched on. GNOME and KDE Plasma come with one. On a bare
 window manager, install and start one yourself.
+
+**Chrome or Chromium** is optional. With one of them installed, Lightforge can
+renew an older sign-in without opening your browser when you press Play.
 
 ## A binary that runs on other machines
 

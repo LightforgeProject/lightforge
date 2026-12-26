@@ -87,8 +87,12 @@ pub(crate) async fn refresh_sign_in(layout: Layout) {
     if lightforge_core::preflight::client_running(&layout) {
         return;
     }
-    if let Err(e) = lightforge_bnet::refresh().await {
-        tracing::warn!("could not renew the Battle.net sign-in: {}", Problem::of(&e).message);
+    match lightforge_bnet::refresh().await {
+        Ok(()) => {}
+        Err(Error::SignInExpired) => {
+            tracing::info!("the saved Battle.net sign-in is too old to renew quietly: the next PLAY opens the browser");
+        }
+        Err(e) => tracing::warn!("could not renew the Battle.net sign-in: {}", Problem::of(&e).message),
     }
 }
 

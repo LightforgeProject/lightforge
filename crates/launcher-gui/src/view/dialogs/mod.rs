@@ -213,9 +213,9 @@ pub(crate) fn own_login_risk_card<'a>(seamless: bool) -> Element<'a, Message> {
             text("Use at your own risk").size(theme::HEADING + 2.0),
             muted(lightforge_bnet::RISK.to_owned(), theme::BODY),
             muted(
-                "While it is on, Lightforge works without Battle.net and hides it. World of Warcraft, \
-                 Hearthstone, Warcraft I: Remastered and Diablo II: Resurrected are the only games it can start that \
-                 way so far. You can switch it off at any time."
+                "While it is on, Lightforge works without Battle.net and hides it. It installs and starts \
+                 World of Warcraft and most other Blizzard games itself; the Games page dims the ones it cannot. You \
+                 can switch it off at any time."
                     .to_owned(),
                 theme::BODY,
             ),
@@ -257,7 +257,7 @@ pub(crate) fn uninstall_client_card(dialog: &UninstallClientDialog) -> Element<'
         column![
             text("Uninstall Battle.net?").size(theme::HEADING + 2.0),
             muted(
-                "Lightforge signs you in itself now, so World of Warcraft no longer needs it. Your games stay, \
+                "Lightforge signs you in itself now, so the games it starts no longer need it. Your games stay, \
                  and so do Battle.net's settings, in case you install it again."
                     .to_owned(),
                 theme::BODY,

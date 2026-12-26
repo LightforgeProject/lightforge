@@ -369,7 +369,10 @@ kept. `lightforge-bnet` does it in three steps:
    token (`?ST=…`). The fallback is a Chromium window whose address is watched
    over a pipe. The token is tried against the login server
    (`us.actual.battle.net:1119`, protobuf messages in a WebSocket) and kept in
-   the keyring only if it was accepted.
+   the keyring only if it was accepted. After a break of about a day the server
+   answers with a page to load first, as it does to the official client. That
+   page finishes by itself, so it is loaded in a headless Chromium; if that
+   fails, Play opens the browser at the login page again.
 2. **A token for the game, on every Play.** The login server trades the login
    token for one that signs a single program (`WoW`) in, once. Another one,
    for `App`, opens the account site for the list of games: the

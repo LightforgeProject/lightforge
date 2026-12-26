@@ -8,7 +8,7 @@ impl Lightforge {
     pub(crate) fn own_login_group(&self) -> Element<'_, Message> {
         let mut rows = vec![setting(
             "Sign in without Battle.net (Experimental)",
-            "Play signs World of Warcraft in by itself, and Battle.net is no longer needed.",
+            "Play signs you in to your games by itself, and Battle.net is no longer needed.",
             self.hint(
                 "You sign in on Blizzard's page in your browser, and Lightforge never sees the \
                  password. The sign-in is kept in your keyring. Switching this off deletes it.",
@@ -20,7 +20,7 @@ impl Lightforge {
             if self.setup.as_ref().is_some_and(|status| status.battle_net) {
                 rows.push(setting(
                     "Battle.net is still installed",
-                    "World of Warcraft no longer needs it.",
+                    "The games Lightforge starts itself no longer need it.",
                     None,
                     secondary("Uninstall", Message::AskUninstallClient)
                         .enabled(matches!(self.account, Account::SignedIn) && !self.setup_running),

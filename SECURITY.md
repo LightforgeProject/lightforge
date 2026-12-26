@@ -105,7 +105,8 @@ tokens, and both are as good as a password while they last:
   Requests for any other host name are refused.
 - **The sign-in window**, the fallback, is Chrome or Chromium with a throw-away
   profile. It's driven over a pipe, not a debugging port other programs could
-  connect to, and the profile is deleted afterwards.
+  connect to, and the profile is deleted afterwards. The same browser runs
+  without a window when Blizzard wants a page loaded to renew a sign-in.
 - **The game's token works once.** It crosses into Wine as a file only you can
   read, in `$XDG_RUNTIME_DIR`, which `lightforge-gamelogin.exe` deletes as it
   reads it. In the registry it's encrypted with Windows' own DPAPI, as the

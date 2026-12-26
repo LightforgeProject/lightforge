@@ -50,8 +50,8 @@ account, such as which games you own.
 
 ## The optional Battle.net sign-in
 
-Lightforge can sign World of Warcraft in by itself, without the Battle.net
-client. It is experimental and **off until you switch it on**, for this reason:
+Lightforge can sign you in to World of Warcraft and Blizzard's other games by
+itself, without the Battle.net client. It is experimental and **off until you switch it on**, for this reason:
 
 **Use it at your own risk: your account could be suspended.** Blizzard's licence
 agreement (section 1.C.ix) only allows programs Blizzard has authorised to
@@ -72,6 +72,10 @@ If you do switch it on, this is what happens with your account:
 - **Lightforge renews the sign-in by itself**, so you don't have to sign in
   again every day. For that it connects to Blizzard's login server when it
   starts and every few hours while it's open, not only when you press Play.
+  After a longer break Blizzard wants a page of its sign-in site loaded first.
+  Lightforge loads it in Chrome or Chromium without showing a window, with a
+  throw-away profile. Without one of the two, or if the page wants something
+  from you, Play opens your browser instead.
 - **Play trades it for a second token that works once.** That one reaches the
   game through your session's memory-backed runtime folder and the Wine
   registry, where the official client leaves it too, encrypted the same way. It
@@ -89,7 +93,7 @@ Lightforge's runs in the Wine prefix, puts the token where the game looks for
 it, and starts the game. It doesn't touch the game's memory or its files.
 
 **Lightforge offers to uninstall Battle.net** once you have signed in, because
-World of Warcraft no longer needs it. It only does that if you say yes. That
+the games Lightforge starts itself no longer need it. It only does that if you say yes. That
 deletes the client and its Agent from the Wine prefix. Your games stay, and so
 do Battle.net's settings and its own saved sign-in, in case you install it again.
 

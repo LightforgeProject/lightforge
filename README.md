@@ -24,7 +24,9 @@ folder and it adopts it, no re-download.
 
 For everything else (Diablo, Overwatch, Hearthstone, StarCraft) it sets up
 one Battle.net prefix and hands the launch to the client. Those games get a
-tile here and start with one press.
+tile here and start with one press. With the optional, experimental
+[Battle.net sign-in](DISCLAIMER.md#the-optional-battlenet-sign-in) on,
+Lightforge installs and starts most of them itself, without the client.
 
 ## Install
 
@@ -168,8 +170,8 @@ Steam, Lutris or a system Wine.
   Wayland backend and your own environment variables.
 - **Sets Battle.net up for you**, then launches its games with one press. The
   in-game shop works too ([how](TECHDOC.md#the-in-game-shop)).
-- **Signs World of Warcraft in for you** when you press Play, without the
-  Battle.net client. Experimental, off by default and at your own risk:
+- **Signs you in to your games** when you press Play, without the Battle.net
+  client. Experimental, off by default and at your own risk:
   Blizzard's terms don't allow it, and your account could be suspended;
   [read this first](DISCLAIMER.md#the-optional-battlenet-sign-in).
 - **Plays well on a controller**, with a handheld mode for the Steam Deck and

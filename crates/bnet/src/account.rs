@@ -7,7 +7,7 @@ use lightforge_core::tact::version::Region;
 use crate::keyring::Saved;
 use crate::server::CLIENT_PROGRAM;
 use crate::site::{self, GameAccount, TEST_REALMS};
-use crate::{keyring, signin, Error, LoginServer, Result, Token, Verdict};
+use crate::{keyring, signin, window, Error, LoginServer, Result, Token, Verdict};
 
 /// Every World of Warcraft version, test realms included.
 pub(crate) const WOW: &str = "WoW";
@@ -35,41 +35,73 @@ pub async fn refresh() -> Result<()> {
 
 async fn connect_with(may_ask: bool) -> Result<LoginServer> {
     let saved = keyring::on_thread(move || keyring::load(may_ask)).await?.ok_or(Error::NotSignedIn)?;
+    let mut check = None;
     // The spare first: it is the newer one, and works only once anyway.
     for (login, which) in saved.spare.iter().map(|spare| (spare, "renewed")).chain([(&saved.login, "original")]) {
         let mut server = LoginServer::connect().await?;
         match server.sign_in(login).await? {
             Verdict::SignedIn => {
                 tracing::info!("signed in to the login server with the {which} sign-in");
-                keep_spare(&mut server, saved.login.clone()).await;
+                keep(&mut server, saved.login.clone(), saved.login.clone()).await;
                 return Ok(server);
             }
             Verdict::Refused => tracing::info!("the login server refused the {which} sign-in"),
-            Verdict::Checkpoint(_) => {
+            Verdict::Checkpoint(page) => {
                 tracing::info!("the login server wants a page seen before it takes the {which} sign-in");
+                check = Some(page);
             }
         }
         server.close().await;
     }
-    Err(Error::SignInExpired)
+
+    // The official client gets this page after a break too. It loads it, and
+    // the page finishes by itself.
+    let login = match check {
+        Some(page) => window::token_unattended(page).await,
+        None => return Err(Error::SignInExpired),
+    };
+    let login = match login {
+        Ok(login) => login,
+        Err(e) => {
+            tracing::info!("the login server's page did not finish by itself: {e}");
+            return Err(Error::SignInExpired);
+        }
+    };
+    let mut server = LoginServer::connect().await?;
+    match server.sign_in(&login).await? {
+        Verdict::SignedIn => {
+            tracing::info!("signed in to the login server after its page, which needed nobody");
+            keep(&mut server, saved.login, login).await;
+            Ok(server)
+        }
+        Verdict::Refused | Verdict::Checkpoint(_) => {
+            tracing::info!("the login server did not take the sign-in its own page gave");
+            server.close().await;
+            Err(Error::SignInExpired)
+        }
+    }
 }
 
-/// Never fatal: without one the original login is tried again.
-async fn keep_spare(server: &mut LoginServer, login: Token) {
-    let kept = async {
-        let spare = server.game_token(CLIENT_PROGRAM).await?;
-        keyring::on_thread(move || keyring::replace(&login, &Saved { login: login.clone(), spare: Some(spare) })).await
+/// Put `login` and a fresh spare where `old` was. Never fatal: at worst the
+/// next connection takes longer.
+async fn keep(server: &mut LoginServer, old: Token, login: Token) {
+    let spare = match server.game_token(CLIENT_PROGRAM).await {
+        Ok(spare) => Some(spare),
+        Err(e) => {
+            tracing::warn!("could not renew the saved sign-in: {e}");
+            None
+        }
     };
-    if let Err(e) = kept.await {
-        tracing::warn!("could not renew the saved sign-in: {e}");
+    if let Err(e) = keyring::on_thread(move || keyring::replace(&old, &Saved { login, spare })).await {
+        tracing::warn!("could not keep the renewed sign-in: {e}");
     }
 }
 
 /// [`connect`], with the user's browser opened for a new sign-in when the
 /// saved one is turned down.
 ///
-/// Not at the checkpoint's own page: that returns to an address of
-/// Blizzard's, where only the official client can pick the token up.
+/// At the sign-in page, not the one the server asked for: that one returns to
+/// an address of Blizzard's, where the user's browser cannot pass the token on.
 pub async fn connect_or_renew() -> Result<LoginServer> {
     match connect().await {
         Err(Error::SignInExpired) => {}
