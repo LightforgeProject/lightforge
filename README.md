@@ -16,17 +16,20 @@
 
 ---
 
-Lightforge installs, patches, verifies and launches World of Warcraft on Linux
-without the Battle.net client. It speaks Blizzard's own distribution protocols
-(TACT and NGDP for the CDN, CASC for local storage), reimplemented in Rust, so
-your game lands in a store the real client can read: point Battle.net at the
-folder and it adopts it, no re-download.
+Lightforge installs, updates and starts World of Warcraft on Linux without the
+Battle.net client. It downloads straight from Blizzard's servers and keeps the
+game the way Blizzard's own client does. If you ever want Battle.net back,
+point it at the folder and it takes the game over, no re-download.
 
-For everything else (Diablo, Overwatch, Hearthstone, StarCraft) it sets up
-one Battle.net prefix and hands the launch to the client. Those games get a
-tile here and start with one press. With the optional, experimental
-[Battle.net sign-in](DISCLAIMER.md#the-optional-battlenet-sign-in) on,
-Lightforge installs and starts most of them itself, without the client.
+Blizzard's other games, such as Diablo, Overwatch, Hearthstone and StarCraft,
+get a tile here too. You choose how they run:
+
+- **Through Battle.net**, the default. Lightforge sets the client up for you
+  and starts your games in it with one press.
+- **Without Battle.net**, experimental. Sign in once on Blizzard's page, and
+  Lightforge installs and starts these games itself and signs you in to WoW
+  too. Blizzard's terms don't allow this and your account could be suspended,
+  so [read this first](DISCLAIMER.md#the-optional-battlenet-sign-in).
 
 ## Install
 
