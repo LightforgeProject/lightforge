@@ -126,6 +126,36 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # blocks Play, and only the reference encoder is fast at a useful ratio.
 zstd = { version = "0.14", default-features = false }
 
+# Unoptimized, a debug build decodes artwork for over two seconds at start.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.jpeg-decoder]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.resvg]
+opt-level = 3
+[profile.dev.package.usvg]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.kurbo]
+opt-level = 3
+[profile.dev.package.md5]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

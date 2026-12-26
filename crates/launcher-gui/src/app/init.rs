@@ -87,6 +87,8 @@ impl Lightforge {
             remote: None,
             bgdl: None,
             branding: None,
+            art_fade: None,
+            seen: HashMap::new(),
             queue: Vec::new(),
             manager_open: false,
             games_filter: GamesFilter::All,

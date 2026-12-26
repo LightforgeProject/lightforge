@@ -56,6 +56,14 @@ pub struct Art {
 }
 
 impl Art {
+    /// `known` if it is this branding already, or [`Art::decode`]. Blocking.
+    pub fn reuse(known: Option<Self>, branding: Branding) -> Self {
+        match known {
+            Some(art) if art.branding == branding => art,
+            _ => Self::decode(branding),
+        }
+    }
+
     /// Decode both images. Blocking and CPU-bound, call it off the UI thread.
     pub fn decode(branding: Branding) -> Self {
         let (logo, logo_aspect, logo_ink) = logo(&branding.logo.path);
@@ -213,9 +221,16 @@ fn background(path: &Path) -> Handle {
     // The rows with something to see, in every background they have.
     let (top, height) = (art.height() * 13 / 100, art.height() * 72 / 100);
     let width = (height * 16 / 9).max(art.width());
-    let edge = art.width() - 1;
-    let wide = image::RgbaImage::from_fn(width, height, |x, y| *art.get_pixel((width - 1 - x).min(edge), top + y));
-    Handle::from_rgba(width, height, wide.into_raw())
+    // By row, not `from_fn`: that is most of a second in a debug build.
+    let (row, padding) = (art.width() as usize * 4, (width - art.width()) as usize);
+    let mut wide = Vec::with_capacity(width as usize * height as usize * 4);
+    for pixels in art.chunks_exact(row).skip(top as usize).take(height as usize) {
+        wide.extend_from_slice(&pixels[row - 4..].repeat(padding));
+        for pixel in pixels.rchunks_exact(4) {
+            wide.extend_from_slice(pixel);
+        }
+    }
+    Handle::from_rgba(width, height, wide)
 }
 
 /// The size a vector mark is drawn at before it is scaled like any other.

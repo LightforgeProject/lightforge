@@ -10,6 +10,7 @@ pub async fn cached_theme(
     codes: Vec<ProductCode>,
     code: ProductCode,
     known: HashMap<ProductCode, Mark>,
+    art: Option<Art>,
 ) -> Themed {
     let Some(pipeline) = pipeline else {
         return Themed::default();
@@ -17,7 +18,7 @@ pub async fn cached_theme(
 
     // Reads and hashes every image it returns; off the UI thread.
     tokio::task::spawn_blocking(move || {
-        let branding = pipeline.cached(&code).map(Art::decode);
+        let branding = pipeline.cached(&code).map(|branding| Art::reuse(art, branding));
         let manifest = pipeline.cached_manifest();
         let codes = manifest.as_ref().map_or_else(Vec::new, |manifest| with_unsupported(codes, manifest));
         let icons = match &manifest {
@@ -198,6 +199,7 @@ pub async fn theme(
     codes: Vec<ProductCode>,
     code: ProductCode,
     known: HashMap<ProductCode, Mark>,
+    art: Option<Art>,
 ) -> Themed {
     let (Some(http), Some(pipeline)) = (http, pipeline) else {
         crate::trace::mark("theme skipped: no client or no asset source configured");
@@ -244,7 +246,9 @@ pub async fn theme(
 
     // Decoded here, off the UI thread, so the dashboard never decodes on
     // draw; see [`crate::art`].
-    let decoded = tokio::task::spawn_blocking(move || (branding.map(Art::decode), marks(&known, found))).await;
+    let decoded = tokio::task::spawn_blocking(move || {
+        (branding.map(|branding| Art::reuse(art, branding)), marks(&known, found))
+    }).await;
     let Ok((branding, icons)) = decoded else {
         return Themed { manifest: Some(manifest), ..Themed::default() };
     };

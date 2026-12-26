@@ -13,43 +13,56 @@ impl Lightforge {
         self.refreshes += 1;
         let generation = self.refreshes;
         Task::batch([
+            // The disk answers at once and the version service may not, so
+            // PLAY does not wait for it.
+            Task::perform(tasks::inspect(self.layout.clone(), code.clone()), |local| local).then({
+                let (http, code, region) = (self.http.clone(), code.clone(), self.build_region(&code));
+                let check_remote = self.kind_of(&code) != Kind::HandOff;
+                move |local| {
+                    let read = Message::LocalRead(code.clone(), generation, Box::new(local.clone()));
+                    let refreshed = {
+                        let code = code.clone();
+                        move |r| Message::Refreshed(code.clone(), generation, Box::new(r))
+                    };
+                    Task::done(read).chain(Task::perform(
+                        tasks::refresh(http.clone(), local, code.clone(), region, check_remote),
+                        refreshed,
+                    ))
+                }
+            }),
+            // The cache first, so the page has its art without the network,
+            // then the revalidation, which decodes only what that changed.
             Task::perform(
-                tasks::refresh(
-                    self.http.clone(),
-                    self.layout.clone(),
-                    code.clone(),
-                    self.build_region(&code),
-                    self.kind_of(&code) != Kind::HandOff,
-                ),
-                {
-                    let code = code.clone();
-                    move |r| Message::Refreshed(code.clone(), generation, Box::new(r))
-                },
-            ),
-            // Fires first and usually lands first: it reads the cache and
-            // nothing else, so the window opens themed instead of snapping
-            // to art once the revalidation below comes back.
-            Task::perform(
-                tasks::cached_theme(self.pipeline.clone(), self.product_codes(), code.clone(), self.icons.clone()),
-                {
-                    let code = code.clone();
-                    move |t| Message::CachedTheme(code.clone(), Box::new(t))
-                },
-            ),
-            Task::perform(
-                tasks::theme(
-                    self.http.clone(),
+                tasks::cached_theme(
                     self.pipeline.clone(),
-                    self.manifest.clone(),
                     self.product_codes(),
                     code.clone(),
                     self.icons.clone(),
+                    self.branding.clone(),
                 ),
-                {
-                    let code = code.clone();
-                    move |t| Message::Themed(code.clone(), Box::new(t))
-                },
-            ),
+                |cached| cached,
+            )
+            .then({
+                let (http, pipeline, manifest) = (self.http.clone(), self.pipeline.clone(), self.manifest.clone());
+                let (codes, code) = (self.product_codes(), code.clone());
+                move |cached| {
+                    let revalidated = tasks::theme(
+                        http.clone(),
+                        pipeline.clone(),
+                        manifest.clone(),
+                        codes.clone(),
+                        code.clone(),
+                        cached.icons.clone(),
+                        cached.branding.clone(),
+                    );
+                    let themed = {
+                        let code = code.clone();
+                        move |t| Message::Themed(code.clone(), Box::new(t))
+                    };
+                    Task::done(Message::CachedTheme(code.clone(), Box::new(cached)))
+                        .chain(Task::perform(revalidated, themed))
+                }
+            }),
             Task::perform(addonwork::list(self.layout.clone(), code.clone()), |listing| {
                 Message::AddonsListed(Box::new(listing))
             }),

@@ -47,19 +47,20 @@ impl Lightforge {
                 // A drive can go away between two refreshes, and this is the
                 // moment the panel is being rebuilt anyway.
                 self.check_drives();
-                self.local = refreshed.local.clone();
-                self.remote = refreshed.remote.clone();
-                self.bgdl = refreshed.bgdl.clone();
-                self.status = match &refreshed.offline {
-                    // Rule 2 of the resolver: offline never blocks a launch, so
-                    // it is a note, not an error.
-                    Some(_) => "version service unreachable: offline".to_owned(),
-                    None => refreshed
-                        .remote
-                        .as_ref()
-                        .map(|r| format!("latest {}", r.versions_name))
-                        .unwrap_or_default(),
-                };
+                self.seen.insert(code, (*refreshed).clone());
+                self.show_refreshed(*refreshed);
+                Task::none()
+            }
+
+            Message::LocalRead(code, generation, local) => {
+                if code == self.selected.code && generation == self.refreshes {
+                    self.local = *local;
+                }
+                Task::none()
+            }
+
+            Message::ArtFrame => {
+                self.art_fade.take_if(|fade| fade.began.is_some_and(|began| began.elapsed() >= ART_FADE));
                 Task::none()
             }
 
@@ -73,8 +74,8 @@ impl Lightforge {
                     },
                     themed.icons.len(),
                 ));
-                // Strictly a gap-filler: the revalidated answer wins whenever
-                // it happens to arrive first, so none of this overwrites it.
+                // Strictly a gap-filler: an earlier pass may have revalidated
+                // already, so none of this overwrites it.
                 if self.manifest.is_none() {
                     self.manifest = themed.manifest;
                     self.refresh_catalog();
@@ -84,7 +85,7 @@ impl Lightforge {
                 }
                 let selected = code == self.selected.code;
                 if selected && self.branding.is_none() {
-                    self.branding = themed.branding;
+                    self.show_art(themed.branding);
                 }
                 match selected {
                     true => self.splash_decide(themed.warm),
@@ -101,7 +102,9 @@ impl Lightforge {
                 ));
                 // The manifest describes every product, so it is kept even
                 // when a switch has already moved on from the one it themed.
-                if themed.manifest.is_some() {
+                // Without one the catalogue was out of reach: the cached art stays.
+                let read = themed.manifest.is_some();
+                if read {
                     self.manifest = themed.manifest;
                     self.refresh_catalog();
                 }
@@ -109,7 +112,7 @@ impl Lightforge {
                 if !themed.icons.is_empty() && !tasks::same_marks(&self.icons, &themed.icons) {
                     self.icons = themed.icons;
                 }
-                if code == self.selected.code {
+                if read && code == self.selected.code {
                     // Only different art, compared by [`Branding`]: new handles
                     // re-upload and the page blinks.
                     let same = self.branding.as_ref().map(|art| &art.branding)
@@ -119,7 +122,7 @@ impl Lightforge {
                         false => "branding changed, swapping the art",
                     });
                     if !same {
-                        self.branding = themed.branding;
+                        self.show_art(themed.branding);
                     }
                 }
                 Task::none()

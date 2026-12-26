@@ -97,12 +97,22 @@ impl Lightforge {
             return Task::none();
         }
         self.last_branch.insert(self.catalog.line_of(&choice.code), choice.code.clone());
-        self.selected = choice.clone();
-        self.local = Local::default();
-        self.remote = None;
-        self.bgdl = None;
+        // The art on screen stays until the next game's has been read. Mid-way
+        // through an earlier switch, that is still the one from before it.
+        let waiting = self.art_fade.take().filter(|fade| fade.began.is_none());
+        let from = waiting.map_or_else(|| self.drawn_art().cloned(), |fade| fade.from);
+        self.art_fade = Some(ArtFade { from, began: None });
         self.branding = None;
-        self.status = "checking…".to_owned();
+        self.selected = choice.clone();
+        match self.seen.get(&choice.code).cloned() {
+            Some(seen) => self.show_refreshed(seen),
+            None => {
+                self.local = Local::default();
+                self.remote = None;
+                self.bgdl = None;
+                self.status = "checking…".to_owned();
+            }
+        }
         // These are per-product, so they follow the selection instead of
         // carrying Retail's frame cap over to Classic's panel.
         self.load_tweak_inputs();
@@ -117,6 +127,44 @@ impl Lightforge {
                 false => Task::none(),
             },
         ])
+    }
+
+    /// The selected game's art, if its page wears any.
+    ///
+    /// A hand-off does only when the manifest names it itself: the `default`
+    /// fallback would dress Hearthstone in Retail's art.
+    pub(crate) fn drawn_art(&self) -> Option<&Art> {
+        let themed_itself = || {
+            let theme = self.manifest.as_ref().and_then(|manifest| manifest.own_theme(&self.selected.code));
+            theme.is_some_and(|theme| theme.logo.is_some())
+        };
+        let managed = self.kind_of(&self.selected.code) == Kind::Managed;
+        self.branding.as_ref().filter(|_| managed || themed_itself())
+    }
+
+    /// Put `art` on the page, fading from what is there.
+    pub(crate) fn show_art(&mut self, art: Option<Art>) {
+        let waiting = self.art_fade.take().filter(|fade| fade.began.is_none());
+        let from = waiting.map_or_else(|| self.drawn_art().cloned(), |fade| fade.from);
+        self.branding = art;
+        // Two versions of a game can share their art, and a mark fading into
+        // itself dips.
+        let files = |art: &Art| (art.branding.logo.path.clone(), art.branding.background.path.clone());
+        let same = from.as_ref().map(files) == self.drawn_art().map(files);
+        self.art_fade = (!same).then(|| ArtFade { from, began: Some(Instant::now()) });
+    }
+
+    pub(crate) fn show_refreshed(&mut self, refreshed: tasks::Refreshed) {
+        self.status = match (&refreshed.offline, &refreshed.remote) {
+            // Rule 2 of the resolver: offline never blocks a launch, so it is
+            // a note, not an error.
+            (Some(_), _) => "version service unreachable: offline".to_owned(),
+            (None, Some(remote)) => format!("latest {}", remote.versions_name),
+            (None, None) => String::new(),
+        };
+        self.local = refreshed.local;
+        self.remote = refreshed.remote;
+        self.bgdl = refreshed.bgdl;
     }
 
     /// Load the popular list, unless a search is already in flight: its reply

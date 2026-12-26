@@ -101,7 +101,12 @@ impl Lightforge {
             false => Subscription::none(),
         };
 
-        Subscription::batch([resizes, registry, upgrade, client, sign_in])
+        let fade = match self.art_fade.as_ref().is_some_and(|fade| fade.began.is_some()) {
+            true => iced::window::frames().map(|_| Message::ArtFrame),
+            false => Subscription::none(),
+        };
+
+        Subscription::batch([fade, resizes, registry, upgrade, client, sign_in])
     }
 
     /// The clock the progress bars and the splash animate off.

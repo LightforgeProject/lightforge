@@ -74,6 +74,24 @@ pub(crate) enum UpgradeStage {
     Failed(Problem),
 }
 
+/// One game's art giving way to the next one's.
+#[derive(Debug, Clone)]
+pub(crate) struct ArtFade {
+    /// What was on screen; `None` for a page that had no art.
+    pub(crate) from: Option<Art>,
+    /// `None` until the next game's art has been read.
+    pub(crate) began: Option<Instant>,
+}
+
+impl ArtFade {
+    /// How far the next game's art has come up, 0 to 1.
+    pub(crate) fn shown(&self) -> f32 {
+        let Some(began) = self.began else { return 0.0 };
+        let left = 1.0 - (began.elapsed().as_secs_f32() / ART_FADE.as_secs_f32()).min(1.0);
+        1.0 - left * left
+    }
+}
+
 /// What the splash window is waiting on.
 #[derive(Debug, Clone)]
 pub(crate) struct Splash {

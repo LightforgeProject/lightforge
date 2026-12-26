@@ -93,6 +93,9 @@ const SPLASH: iced::Size = iced::Size::new(460.0, 280.0);
 /// The splash card's minimum time on screen: shorter reads as a glitch.
 const SPLASH_FLOOR: Duration = Duration::from_millis(350);
 
+/// How long one game's art takes to give way to the next one's.
+const ART_FADE: Duration = Duration::from_millis(220);
+
 /// A ceiling on the splash fetch, for a machine with no network; the rest is
 /// fetched on demand.
 const SPLASH_BUDGET: Duration = Duration::from_secs(12);
@@ -228,6 +231,9 @@ struct Lightforge {
     /// The build `/bgdl` lists for the selected product, if any.
     bgdl: Option<lightforge_core::tact::version::Version>,
     branding: Option<Art>,
+    art_fade: Option<ArtFade>,
+    /// Each game's last refresh, shown on returning to it until the next one.
+    seen: HashMap<ProductCode, tasks::Refreshed>,
 
     /// Every transfer this session knows about, in queue order. At most one
     /// is [`Stage::Running`].

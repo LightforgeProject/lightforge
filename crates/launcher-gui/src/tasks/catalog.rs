@@ -21,27 +21,25 @@ pub struct Refreshed {
 /// Returned in place of a network error when the shared client never built.
 pub const NO_HTTP: &str = "no HTTP client available";
 
-/// Read the disk and, when `check_remote`, ask the version service what is
-/// current.
+/// Read what is installed off the disk.
+///
+/// Opening the store to count files is an index read, but on a 123 GB install
+/// it is still tens of milliseconds, off the UI thread.
+pub async fn inspect(layout: Layout, code: ProductCode) -> Local {
+    tokio::task::spawn_blocking(move || Local::inspect(&layout, &code)).await.unwrap_or_default()
+}
+
+/// Ask the version service what is current, when `check_remote`, for the
+/// `local` just read.
 ///
 /// `check_remote` is `false` where Blizzard serves us no builds.
 pub async fn refresh(
     http: Option<Http>,
-    layout: Layout,
+    local: Local,
     code: ProductCode,
     region: Region,
     check_remote: bool,
 ) -> Refreshed {
-    let local = {
-        let layout = layout.clone();
-        let code = code.clone();
-        // Opening the store to count files is an index read, but on a 123 GB
-        // install it is still tens of milliseconds, off the UI thread.
-        tokio::task::spawn_blocking(move || Local::inspect(&layout, &code))
-            .await
-            .unwrap_or_default()
-    };
-
     if !check_remote {
         return Refreshed { local, remote: None, bgdl: None, offline: None };
     }

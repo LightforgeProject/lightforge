@@ -3245,3 +3245,88 @@ fn scan_and_repair_reads_diablo_2s_store_and_only_downloads_warcraft_1() {
     let _ = app.update(Message::ScanAndRepair);
     assert!(!app.scanning && app.queue.len() == 1);
 }
+
+fn art_named(name: &str) -> Art {
+    let asset = |slot: &str| lightforge_core::assets::Asset { path: format!("/cache/{name}-{slot}").into(), fetched: false, height: None };
+    Art {
+        branding: lightforge_core::assets::Branding {
+            label: name.to_owned(),
+            logo: asset("logo"),
+            background: asset("background"),
+            icon: None,
+        },
+        logo: art::placeholder(),
+        logo_aspect: 1.0,
+        logo_ink: 1.0,
+        background: art::placeholder(),
+    }
+}
+
+/// The app on Retail with its art up, and Classic Era to switch to.
+fn app_with_two_games() -> (Lightforge, tempfile::TempDir, Choice, Choice) {
+    let (mut app, scratch) = test_app();
+    let choice = |code: &str| Choice { code: ProductCode::from(code.to_owned()), label: code.to_owned() };
+    let (retail, era) = (choice("wow"), choice("wow_classic_era"));
+    app.choices = vec![retail.clone(), era.clone()];
+    app.selected = retail.clone();
+    app.branding = Some(art_named("retail"));
+    (app, scratch, retail, era)
+}
+
+#[test]
+fn the_old_art_stays_until_the_next_games_is_read() {
+    let (mut app, _scratch, _, era) = app_with_two_games();
+    let _ = app.select(era.clone());
+    let fade = app.art_fade.as_ref().unwrap();
+    assert_eq!(fade.from.as_ref().unwrap().branding.label, "retail");
+    assert!(fade.began.is_none());
+
+    let themed = tasks::Themed { branding: Some(art_named("era")), ..Default::default() };
+    let _ = app.update(Message::CachedTheme(era.code, Box::new(themed)));
+    let fade = app.art_fade.as_ref().unwrap();
+    assert_eq!(fade.from.as_ref().unwrap().branding.label, "retail");
+    assert!(fade.began.is_some());
+    assert_eq!(app.branding.as_ref().unwrap().branding.label, "era");
+}
+
+#[test]
+fn a_finished_fade_lets_go_of_the_old_art() {
+    let (mut app, _scratch, _, _) = app_with_two_games();
+    app.show_art(Some(art_named("era")));
+    let _ = app.update(Message::ArtFrame);
+    assert!(app.art_fade.is_some());
+    app.art_fade.as_mut().unwrap().began = Instant::now().checked_sub(ART_FADE);
+    let _ = app.update(Message::ArtFrame);
+    assert!(app.art_fade.is_none());
+}
+
+#[test]
+fn an_unreachable_catalogue_keeps_the_cached_art() {
+    let (mut app, _scratch, retail, _) = app_with_two_games();
+    let _ = app.update(Message::Themed(retail.code, Box::default()));
+    assert!(app.branding.is_some());
+}
+
+#[test]
+fn returning_to_a_game_shows_its_last_state_at_once() {
+    let (mut app, _scratch, retail, era) = app_with_two_games();
+    let refreshed = tasks::Refreshed {
+        local: lightforge_core::state::Local { version: Some("11.2.7.65000".to_owned()), ..Default::default() },
+        remote: None,
+        bgdl: None,
+        offline: None,
+    };
+    let _ = app.update(Message::Refreshed(retail.code.clone(), app.refreshes, Box::new(refreshed)));
+    let _ = app.select(era);
+    assert_eq!(app.local.version, None);
+    let _ = app.select(retail);
+    assert_eq!(app.local.version.as_deref(), Some("11.2.7.65000"));
+}
+
+#[test]
+fn versions_sharing_their_art_do_not_fade() {
+    let (mut app, _scratch, _, era) = app_with_two_games();
+    let _ = app.select(era);
+    app.show_art(Some(art_named("retail")));
+    assert!(app.art_fade.is_none() && app.branding.is_some());
+}

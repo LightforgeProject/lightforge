@@ -147,6 +147,10 @@ pub(crate) enum Message {
     ResizeTraced(iced::Size),
     /// The optimistic, cache-only paint that precedes [`Message::Themed`].
     CachedTheme(ProductCode, Box<tasks::Themed>),
+    /// A frame of the fade from one game's art to the next.
+    ArtFrame,
+    /// What is installed, ahead of the version service's half.
+    LocalRead(ProductCode, u64, Box<Local>),
     Primary,
     Tick,
     Downloaded(ProductCode, Result<Box<Complete>, Problem>),
