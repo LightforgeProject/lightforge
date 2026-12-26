@@ -344,7 +344,9 @@ where
     }
 }
 
-#[cfg(test)]
+// iced implements its renderer for `()` in debug builds only, and the packages
+// run the tests in release.
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
     use iced::widget::{Container, Space};

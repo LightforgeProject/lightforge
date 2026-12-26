@@ -64,8 +64,9 @@ check() {
   export CARGO_TARGET_DIR=target
   export LIGHTFORGE_GAMELOGIN_EXE="$srcdir/lightforge-gamelogin-$pkgver.exe"
   # The tests that reach Blizzard's CDN are `#[ignore]`d; what runs here is
-  # offline and takes seconds.
-  cargo test --frozen --release --workspace
+  # offline and takes seconds. Without the GUI: its tests in beta.16 only
+  # compile in a debug build.
+  cargo test --frozen --release --workspace --exclude lightforge-gui
 }
 
 package() {

@@ -30,6 +30,11 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      # The packages run the tests in release, where code behind
+      # debug_assertions is gone.
+      - name: Check the tests in release
+        run: cargo check --release --workspace --tests --locked
+
   clippy:
     name: Clippy
     runs-on: ubuntu-24.04

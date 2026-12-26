@@ -94,7 +94,8 @@ export CARGO_HOME=%{_builddir}/cargo-home
 export LIGHTFORGE_GAMELOGIN_EXE=$PWD/target/x86_64-pc-windows-gnu/release/lightforge-gamelogin.exe
 # The tests that reach Blizzard's CDN are #[ignore]d; what runs here is
 # offline and takes seconds.
-cargo test --release --locked --workspace
+# Without the GUI: its tests in beta.16 only compile in a debug build.
+cargo test --release --locked --workspace --exclude lightforge-gui
 
 %files
 %license LICENSE
