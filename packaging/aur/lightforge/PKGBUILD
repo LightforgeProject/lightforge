@@ -40,7 +40,8 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/$_tag.tar.gz"
 # byte-identical to anything produced locally. Regenerate with `updpkgsums`
 # once the tag is pushed, before uploading. On one line: the in-app update
 # waits while that line says SKIP.
-sha256sums=('SKIP' 'SKIP')
+sha256sums=('66c78d164fe35d40232f446a6e66e4ff76b95d0a6a575ec0d3f4b294c12684c8'
+            'e496974982190faf14e6d1bd05721309652baba19fc2b9fd135dc2192f5a03ce')
 _srcdir="$pkgname-${_tag#v}"
 
 prepare() {
