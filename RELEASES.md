@@ -1,9 +1,8 @@
 # Lightforge release notes
 
-
 ## 1.0.0-beta.16
 
-Lightforge 1.0.0-beta.16 can work without Battle.net. With the new, experimental sign-in it signs you in to World of Warcraft when you press Play, and it installs, updates and starts twelve more Blizzard games itself. It is off until you switch it on, and it is at your own risk: Blizzard's terms do not allow it, and your account could be suspended.
+Lightforge 1.0.0-beta.16 can work without Battle.net. With the new, experimental sign-in it signs you in to World of Warcraft when you press Play, and it installs, updates and starts twelve more Blizzard games itself. It is off until you switch it on, and it is at your own risk: Blizzard's terms do not allow it.
 
 - New: Sign in without Battle.net, in Settings, Account. You sign in once on Blizzard's own page in your browser, and Lightforge never sees your password. After that Play starts your games signed in. The sign-in is kept in your desktop's keyring, and without a keyring it does not work. Sign out, or switch it off, and it is deleted. DISCLAIMER.md on GitHub says exactly what it does with your account: read it before you switch it on.
 - New: with that sign-in on, Lightforge installs, updates, repairs and starts these games without Battle.net: Hearthstone, Diablo II: Resurrected, Diablo III, Diablo IV, Diablo Immortal, Warcraft I: Remastered, Warcraft II: Remastered, Warcraft III: Reforged, Heroes of the Storm, Overwatch, StarCraft: Remastered and StarCraft II. With it off they run through Battle.net as before.
@@ -249,7 +248,6 @@ your bug reports. Thank you to everyone who sent one.
 - Under the hood, the code is now split into smaller files, to make future
   changes easier and safer.
 
-
 ## 1.0.0-beta.5
 
 Lightforge 1.0.0-beta.5 is a big one: full controller support for the Steam
@@ -312,7 +310,6 @@ error messages that tell you how to fix the problem.
   launcher.
 - General stability and bug fixes.
 
-
 ## 1.0.0-beta.4
 
 - Added the WoW: Forever stress test. It sits beside the beta in Forever's
@@ -321,7 +318,6 @@ error messages that tell you how to fix the problem.
 - A game Blizzard offers as a pre-install says so: the button reads
   PRE-INSTALL, and a line under it says when the servers open. You can still
   start it before then to check the install works; the login is what waits.
-
 
 ## 1.0.0-beta.3
 
